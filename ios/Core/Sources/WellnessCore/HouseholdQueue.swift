@@ -96,12 +96,11 @@ public struct HouseholdFile<Value: Codable>: Sendable {
     }
     public func load() -> Value? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(Value.self, from: data)
+        // Default date coding (seconds as a Double) keeps full precision, unlike ISO 8601 strings.
+        return try? JSONDecoder().decode(Value.self, from: data)
     }
     public func save(_ value: Value) {
-        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(value) else { return }
+        guard let data = try? JSONEncoder().encode(value) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
 #if os(iOS)
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
