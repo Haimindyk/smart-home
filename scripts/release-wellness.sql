@@ -73,3 +73,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261130100000','task_reminders',array['Applied from reviewed Git merge; see repository migration 20261130100000_task_reminders.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130110000') as retention_applied \gset
+\if :retention_applied
+\echo 'Activity log retention already applied.'
+\else
+\ir ../supabase/migrations/20261130110000_activity_log_retention.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130110000','activity_log_retention',array['Applied from reviewed Git merge; see repository migration 20261130110000_activity_log_retention.sql']);
+\endif
