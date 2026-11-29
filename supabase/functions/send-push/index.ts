@@ -180,6 +180,60 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+type ReminderPayload = {
+  kind: "reminder";
+  reminder_id: string;
+  member_id: string;
+  task_id: string;
+  title: string | null;
+  emoji: string | null;
+};
+
+// deno-lint-ignore no-explicit-any
+async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{ sent: number; skipped: number }> {
+  const [{ data: member }, { data: subscriptions }, { data: devices }] = await Promise.all([
+    supabase.from("members").select("locale").eq("id", reminder.member_id).maybeSingle(),
+    supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").eq("member_id", reminder.member_id),
+    supabase.from("apns_devices").select("id, member_id, token, environment").eq("member_id", reminder.member_id),
+  ]);
+  const english = (member as { locale?: string | null } | null)?.locale === "en";
+  const note = {
+    title: english ? "⏰ Reminder" : "⏰ תזכורת",
+    body: truncateForPush([reminder.emoji, reminder.title].filter(Boolean).join(" ") || (english ? "Your task" : "המשימה שלך")),
+    tag: `reminder-${reminder.task_id}`,
+  };
+  let sent = 0;
+  let skipped = 0;
+  for (const sub of (subscriptions ?? []) as PushSubscriptionRow[]) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        JSON.stringify({ ...note, url: "/" }),
+      );
+      sent++;
+    } catch (err) {
+      const statusCode = (err as { statusCode?: number })?.statusCode;
+      if (statusCode === 410 || statusCode === 404) await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+      console.error(`send-push: reminder failed for subscription ${sub.id}`, statusCode, err);
+      skipped++;
+    }
+  }
+  for (const device of (devices ?? []) as ApnsDeviceRow[]) {
+    try {
+      const result = await sendApns(device, note);
+      if (result === "ok") sent++;
+      else {
+        if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);
+        skipped++;
+      }
+    } catch (err) {
+      console.error(`send-push: reminder APNs failed for device ${device.id}`, err);
+      skipped++;
+    }
+  }
+  return { sent, skipped };
+}
+
 Deno.serve(async (req) => {
   const secret = getBearerToken(req);
   if (!secret) return json({ error: "missing bearer token" }, 401);
@@ -210,6 +264,14 @@ Deno.serve(async (req) => {
     activity = await req.json();
   } catch {
     return json({ error: "invalid body" }, 400);
+  }
+
+  // A "remind me" a member set for themselves (send_due_reminders, see
+  // 20261130100000_task_reminders.sql): delivered to that member only, on
+  // every device they have, whatever their other notification preferences.
+  const reminder = activity as unknown as ReminderPayload;
+  if (reminder.kind === "reminder") {
+    return json(await sendReminder(supabase, reminder));
   }
 
   const { entity_type: entityType, entity_id: entityId, action, actor_id: actorId, summary } = activity;

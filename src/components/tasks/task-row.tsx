@@ -3,7 +3,8 @@
 import { useRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from "lucide-react";
+import { Bell, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from "lucide-react";
+import { useReminders } from "@/lib/reminders/store";
 import { useAppStore } from "@/lib/store/app-store";
 import { useIdentity } from "@/lib/identity";
 import { useLocaleStore, useT } from "@/lib/i18n/store";
@@ -207,6 +208,7 @@ function TaskRowContent({
   const createTask = useAppStore((s) => s.createTask);
   const actingMemberId = useIdentity((s) => s.actingMemberId);
   const t = useT();
+  const hasReminder = useReminders((st) => Boolean(st.byTask[node.id]));
   const locale = useLocaleStore((s) => s.locale);
   const dateLocale = locale === "he" ? "he-IL" : "en-US";
   const [expanded, setExpanded] = useState(true);
@@ -301,6 +303,9 @@ function TaskRowContent({
                 />
               ) : null}
               {node.emoji && <span>{node.emoji}</span>}
+              {hasReminder && !node.is_completed && (
+                <Bell className="size-3.5 shrink-0 text-primary" aria-label={t("reminderPending")} />
+              )}
               <LinkifiedText
                 text={node.title || "…"}
                 className={cn(

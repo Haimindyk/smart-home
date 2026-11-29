@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   closestCenter,
@@ -19,6 +19,7 @@ import type { Section } from "@/types/domain";
 import { TaskRow } from "@/components/tasks/task-row";
 import { TaskEditorSheet } from "@/components/tasks/task-editor-sheet";
 import { QuickAddInput } from "@/components/tasks/quick-add-input";
+import { useReminders } from "@/lib/reminders/store";
 
 export function TaskList({ section }: { section: Section }) {
   const tasksById = useAppStore((s) => s.tasks);
@@ -26,6 +27,10 @@ export function TaskList({ section }: { section: Section }) {
   const actingMemberId = useIdentity((s) => s.actingMemberId);
   const t = useT();
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const loadReminders = useReminders((s) => s.load);
+  useEffect(() => {
+    if (actingMemberId && navigator.onLine) void loadReminders(actingMemberId);
+  }, [actingMemberId, loadReminders]);
 
   const topLevel = useMemo(() => {
     const all = Object.values(tasksById).filter((task) => task.section_id === section.id && !task.deleted_at);

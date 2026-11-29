@@ -64,3 +64,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261130090000','household_member_auth',array['Applied from reviewed Git merge; see repository migration 20261130090000_household_member_auth.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130100000') as reminders_applied \gset
+\if :reminders_applied
+\echo 'Task reminders already applied.'
+\else
+\ir ../supabase/migrations/20261130100000_task_reminders.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130100000','task_reminders',array['Applied from reviewed Git merge; see repository migration 20261130100000_task_reminders.sql']);
+\endif
