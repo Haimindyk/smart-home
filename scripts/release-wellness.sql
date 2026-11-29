@@ -82,3 +82,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261130110000','activity_log_retention',array['Applied from reviewed Git merge; see repository migration 20261130110000_activity_log_retention.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130120000') as ai_quality_applied \gset
+\if :ai_quality_applied
+\echo 'AI quality summary already applied.'
+\else
+\ir ../supabase/migrations/20261130120000_wellness_ai_quality.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130120000','wellness_ai_quality',array['Applied from reviewed Git merge; see repository migration 20261130120000_wellness_ai_quality.sql']);
+\endif

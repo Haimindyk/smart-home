@@ -31,7 +31,7 @@ import { MealCamera } from "./meal-camera";
 import { MealDetails } from "./meal-details";
 import { MealImage } from "./meal-image";
 import { RecentMeals } from "./recent-meals";
-import { repeatedMealData } from "@/lib/health/meal-editing";
+import { copyMealsFromDay, mealsOnDay, previousDay, repeatedMealData } from "@/lib/health/meal-editing";
 const kinds = ["breakfast", "lunch", "dinner", "snack"] as const;
 export function Nutrition({ date, initialAdd=false, addRequest=0, onAddClosed }: { date: string; initialAdd?:boolean; addRequest?:number; onAddClosed?:()=>void }) {
   const h = useHealthText();
@@ -76,6 +76,21 @@ export function Nutrition({ date, initialAdd=false, addRequest=0, onAddClosed }:
       setWeight("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "failed");
+    }
+  }
+  const yesterdayMeals = mealsOnDay(data.meals, owner, previousDay(date));
+  const [copying, setCopying] = useState(false);
+  async function copyYesterday() {
+    if (copying) return;
+    setCopying(true);
+    setError(null);
+    try {
+      await copyMealsFromDay(previousDay(date), date);
+      closeAdd();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed");
+    } finally {
+      setCopying(false);
     }
   }
   async function deleteMeal(row: HealthRow<"meals">) {
@@ -137,7 +152,7 @@ export function Nutrition({ date, initialAdd=false, addRequest=0, onAddClosed }:
         <button onClick={()=>openEntry("search")}><span><Search/></span>{h("מאגר מזון", "Food database")}</button>
         <button onClick={()=>{closeAdd();setRecentMode("recent");setRecentOpen(true)}}><span><Utensils/></span>{h("ארוחה קודמת", "Previous meal")}</button>
         <button onClick={()=>openEntry("saved")}><span><Bookmark/></span>{h("שמורים", "Saved foods")}</button>
-      </div><div className="meal-action-footer"><Button variant="ghost" onClick={()=>openEntry("manual")}>{h("הזנה ידנית", "Manual entry")}</Button><Button variant="ghost" onClick={()=>{closeAdd();setRecentMode("favorites");setRecentOpen(true)}}>{h("ארוחות מועדפות", "Favorite meals")}</Button><Button variant="ghost" onClick={closeAdd}>{h("סגירה", "Close")}</Button></div></DialogContent></Dialog>
+      </div><div className="meal-action-footer">{yesterdayMeals.length>0&&<Button variant="ghost" disabled={copying} onClick={()=>void copyYesterday()}>{h(`כמו אתמול (${yesterdayMeals.length})`, `Same as yesterday (${yesterdayMeals.length})`)}</Button>}<Button variant="ghost" onClick={()=>openEntry("manual")}>{h("הזנה ידנית", "Manual entry")}</Button><Button variant="ghost" onClick={()=>{closeAdd();setRecentMode("favorites");setRecentOpen(true)}}>{h("ארוחות מועדפות", "Favorite meals")}</Button><Button variant="ghost" onClick={closeAdd}>{h("סגירה", "Close")}</Button></div></DialogContent></Dialog>
       {editor && (
         <MealEditor
           capture={capture}

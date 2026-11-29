@@ -7,6 +7,7 @@ import { csvEscape } from "@/lib/health/calculations";
 import { useHealthText } from "@/lib/health/i18n";
 import { healthFunction } from "@/lib/health/api";
 import { TrainingData } from "./training-data";
+import { AiQualityPanel } from "./ai-quality";
 import { ProfileJourney } from "./profile-journey";
 import { Field, Panel, SelectField, ErrorText, Disclosure } from "./shared";
 export function HealthSettings() {
@@ -142,6 +143,7 @@ export function HealthSettings() {
           </p>
 <Button disabled={busy} onClick={()=>void persist()}>{h("שמירת העדפות", "Save preferences")}</Button></div></Disclosure>
       {data.nutrition_goals.length>0 && <Disclosure title={h("היסטוריית יעדים", "Goal history")} value={String(data.nutrition_goals.length)}>{[...data.nutrition_goals].sort((a,b)=>b.data.date.localeCompare(a.data.date)).map(g=><p className="mt-3 text-sm" key={g.id}>{g.data.date} · {g.data.kcal} kcal · P {g.data.protein} / C {g.data.carbs} / F {g.data.fat}</p>)}</Disclosure>}
+      {row?.data.aiProviderConsent && <Disclosure title={h("איכות הערכות ה־AI", "AI estimate quality")}><AiQualityPanel/></Disclosure>}
       <Disclosure title={h("עזרה בשיפור המודלים · לבחירתך", "Help improve our models · optional")}><TrainingData/></Disclosure>
       <Panel title={h("הנתונים שלך", "Your data")}>
         <Button variant="outline" onClick={exportCsv}>
