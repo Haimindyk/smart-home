@@ -100,3 +100,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261130130000','client_errors',array['Applied from reviewed Git merge; see repository migration 20261130130000_client_errors.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130140000') as maintenance_applied \gset
+\if :maintenance_applied
+\echo 'Database maintenance already applied.'
+\else
+\ir ../supabase/migrations/20261130140000_db_maintenance.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130140000','db_maintenance',array['Applied from reviewed Git merge; see repository migration 20261130140000_db_maintenance.sql']);
+\endif
