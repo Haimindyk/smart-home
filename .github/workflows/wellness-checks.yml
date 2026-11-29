@@ -24,10 +24,12 @@ jobs:
       - run: PYTHONPATH=ml python -m wellness.smoke "$RUNNER_TEMP/wellness-model-smoke"
       - run: pnpm typecheck
       - run: pnpm lint
+      # Every Edge Function is released from the merge commit, so all of them are checked here first.
+      # --node-modules-dir=none: resolve npm: imports from Deno's cache, not this repo's node_modules (send-push's web-push).
+      - run: pnpm dlx deno@2.9.6 check --node-modules-dir=none supabase/functions/*/index.ts
       - run: pnpm build
         env:
           NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: test-public-placeholder
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:wellness:ui
-      - run: pnpm dlx deno@2.9.6 check supabase/functions/food-lookup/index.ts supabase/functions/nutrition-analyze/index.ts supabase/functions/wellness-chat/index.ts supabase/functions/wellness-training/index.ts supabase/functions/wellness-ai/index.ts supabase/functions/health-account/index.ts supabase/functions/health-maintenance/index.ts

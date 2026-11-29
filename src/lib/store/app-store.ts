@@ -357,7 +357,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return { error: code === "pin_taken" ? "pin_taken" : "unknown" };
     }
-    const member = { ...data, pin: null };
+    const member = data as Member;
     set((s) => ({ members: { ...s.members, [member.id]: member } }));
     return { member };
   },

@@ -7,11 +7,11 @@
 // in-app calendar).
 //
 // Any member can subscribe from Google/Apple/Outlook Calendar instead of
-// only ever seeing events inside this app. Matches this app's whole
-// philosophy — anyone with the URL can read it, no login, same as
-// everything else (see 0002_open_access.sql) — subscription URLs from
-// calendar apps can't easily carry a custom Authorization header anyway, so
-// this had to be public to work at all.
+// only ever seeing events inside this app. Subscription URLs from calendar
+// apps can't carry an Authorization header, so each member gets their own
+// secret link (?token=…, see my_calendar_feed_token() in
+// 20261130090000_household_member_auth.sql) that they can replace at any
+// time; the feed shows what that member can see in the app.
 //
 // This is a Deno module (Supabase Edge Runtime), not part of the Next.js
 // app's TypeScript project — see tsconfig.json / eslint.config.mjs, both of
@@ -119,27 +119,28 @@ function buildIcs(items: IcsItem[]): string {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
 
+  // Each member subscribes with their own secret link (?token=…, issued by
+  // my_calendar_feed_token()). Without a valid token there is nothing to see.
+  const token = new URL(req.url).searchParams.get("token") ?? "";
+  if (!/^[0-9a-f]{64}$/.test(token)) {
+    return new Response("not found", { status: 404, headers: CORS_HEADERS });
+  }
+
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-  const supabase = createClient(supabaseUrl, supabaseAnonKey);
+  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabase = createClient(supabaseUrl, supabaseServiceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
 
-  const [{ data: events, error: eventsError }, { data: tasks, error: tasksError }] = await Promise.all([
-    supabase
-      .from("family_events")
-      .select("id, title, emoji, event_date, end_date, recurrence, notes, updated_at")
-      .is("deleted_at", null),
-    supabase
-      .from("tasks")
-      .select("id, title, emoji, due_at, due_end_at, notes, updated_at")
-      .is("deleted_at", null)
-      .eq("is_note", false)
-      .not("due_at", "is", null),
-  ]);
-
-  if (eventsError || tasksError) {
-    console.error("calendar-feed: query failed", eventsError ?? tasksError);
+  const { data: feed, error: feedError } = await supabase.rpc("calendar_feed_items", { p_token: token });
+  if (feedError) {
+    console.error("calendar-feed: query failed", feedError);
     return new Response("calendar feed unavailable", { status: 500, headers: CORS_HEADERS });
   }
+  if (!feed) {
+    return new Response("not found", { status: 404, headers: CORS_HEADERS });
+  }
+  const { events, tasks } = feed as { events: FamilyEventRow[]; tasks: TaskDueRow[] };
 
   const items: IcsItem[] = [
     ...((events ?? []) as FamilyEventRow[]).map((e): IcsItem => ({
@@ -172,7 +173,7 @@ Deno.serve(async (req) => {
   return new Response(ics, {
     headers: {
       "Content-Type": "text/calendar; charset=utf-8",
-      "Cache-Control": "public, max-age=900",
+      "Cache-Control": "private, max-age=900",
       ...CORS_HEADERS,
     },
   });

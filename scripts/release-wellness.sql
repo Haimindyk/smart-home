@@ -55,3 +55,12 @@ insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261118120000','apns_devices',array['Applied from reviewed Git merge; see repository migration 20261118120000_apns_devices.sql']);
 \endif
 
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130090000') as member_auth_applied \gset
+\if :member_auth_applied
+\echo 'Household member authorization already applied.'
+\else
+\ir ../supabase/migrations/20261130090000_household_member_auth.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130090000','household_member_auth',array['Applied from reviewed Git merge; see repository migration 20261130090000_household_member_auth.sql']);
+\endif

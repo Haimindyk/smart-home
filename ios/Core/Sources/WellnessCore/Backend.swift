@@ -25,11 +25,6 @@ public enum BackendError: Error, Equatable {
 
 public actor Backend {
     private let root: URL
-    /// Public ICS feed of family events (the Edge Function `calendar-feed`), subscribable from Calendar apps.
-    public nonisolated var calendarFeedURL: URL? {
-        guard let host = root.host, host.hasSuffix(".supabase.co") else { return nil }
-        return URL(string: "https://" + host.replacingOccurrences(of: ".supabase.co", with: ".functions.supabase.co") + "/calendar-feed")
-    }
     private let key: String
     private let vault: any SessionVault
     private let network: URLSession
@@ -277,6 +272,21 @@ public actor Backend {
             let (_, created) = try await authorized("/rest/v1/notification_prefs", method: "POST", expectedOwner: owner, body: .object(fields))
             guard (200..<300).contains(created) else { throw BackendError.server(created) }
         }
+    }
+    /// The signed-in member's private ICS feed link (the Edge Function `calendar-feed`), subscribable from Calendar
+    /// apps. The token in it is the member's secret; `rotate` replaces it, so the previous link stops working.
+    public func calendarFeedURL(owner: String, rotate: Bool = false) async throws -> URL {
+        let (data, status) = try await authorized("/rest/v1/rpc/my_calendar_feed_token", method: "POST", expectedOwner: owner, body: .object(["p_rotate": .bool(rotate)]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard let token = try json(data).stringValue, token.count == 64, token.allSatisfy(\.isHexDigit) else { throw BackendError.invalidResponse }
+        // Same link the web app hands out: the project's functions host, which calendar apps can fetch without headers.
+        var parts = URLComponents(url: root, resolvingAgainstBaseURL: false)!
+        if let host = root.host, host.hasSuffix(".supabase.co") {
+            parts.host = host.replacingOccurrences(of: ".supabase.co", with: ".functions.supabase.co"); parts.path = "/calendar-feed"
+        } else { parts.path = "/functions/v1/calendar-feed" }
+        parts.queryItems = [URLQueryItem(name: "token", value: token)]; parts.fragment = nil
+        guard let url = parts.url else { throw BackendError.configuration }
+        return url
     }
     /// Read-only RPCs that return rows (allow-listed).
     public func rpcRows(_ name: String, owner: String, args: [String: JSONValue]) async throws -> [JSONValue] {

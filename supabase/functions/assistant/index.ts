@@ -1,6 +1,6 @@
 // Jessica ("ג'סיקה") — the K&H family's AI assistant. Reads the household's live data
-// server-side with the anon key (the same reach any browser already has —
-// see the "no real auth" note in 0002_open_access.sql) and calls a
+// server-side as the signed-in member who is asking (their own session, so
+// private boards stay private) and calls a
 // free-tier LLM (Google Gemini) to turn a chat message — optionally with a
 // receipt/recipe photo — into a short reply plus a list of *proposed*
 // actions. It never writes application data itself: see
@@ -22,23 +22,27 @@
 // app's TypeScript project — see tsconfig.json / eslint.config.mjs, both of
 // which exclude supabase/functions/**.
 //
-// Deployed with verify_jwt disabled: chat has no auth by design (same anon
-// reach as the rest of this app), so a gateway-level JWT check would reject
-// every real caller. The daily call cap below is what bounds abuse.
+// Deployed with verify_jwt disabled (like every function in this project);
+// the handler verifies the caller's session itself and only answers
+// signed-in household members. Daily caps per member and per household bound
+// cost and runaway loops.
 //
 // Everything this assistant writes is Hebrew-only by design — this
 // household's whole app is Hebrew-first.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-// This endpoint has no auth (matches the rest of the app — anyone with the
-// link can use it), so a daily cap is a cheap safety net against a runaway
-// loop exhausting the free Gemini tier. Tracked in ai_usage via the
-// increment_ai_usage() RPC (see migration 0022). This is *our own*
-// self-imposed ceiling, not Gemini's actual free-tier quota (which is far
-// higher) — it only exists to bound a worst-case bug/abuse loop, so it can
-// safely be generous for a small household.
+// Self-imposed ceilings, not Gemini's actual free-tier quota (which is far
+// higher): they only bound a worst-case bug/abuse loop, so they can be
+// generous. The household cap is tracked in ai_usage (increment_ai_usage, see
+// migration 0022); the member cap in ai_member_usage
+// (increment_ai_member_usage, see 20261130090000_household_member_auth.sql),
+// so one member cannot use up everyone's day.
 const DAILY_CALL_CAP = 300;
+const MEMBER_DAILY_CALL_CAP = 120;
+// A photographed receipt as base64 plus the message; anything larger is not
+// something the client sends.
+const MAX_BODY_BYTES = 8_000_000;
 
 // Tried in order. gemini-2.0-flash (this app's original choice) had its
 // free-tier quota reduced to zero at some point after it shipped — Google
@@ -387,22 +391,37 @@ Deno.serve(async (req) => {
     return json({ error: "assistant_not_configured" }, 503);
   }
 
+  // Only signed-in household members may talk to Jessica.
+  const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+  if (!token) return json({ error: "unauthorized" }, 401);
+  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+  const admin = createClient(supabaseUrl, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data: { user }, error: userError } = await admin.auth.getUser(token);
+  if (userError || !user) return json({ error: "unauthorized" }, 401);
+  const { data: caller } = await admin.from("members").select("id").eq("user_id", user.id).maybeSingle();
+  if (!caller) return json({ error: "unauthorized" }, 401);
+  // Reads (and the family-facts memory) run as the caller, so Jessica sees
+  // exactly what this member sees in the app, private boards included or not.
+  const supabase = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+
   let body: {
     intent?: "chat";
     message?: string;
     imageBase64?: string;
     imageMimeType?: string;
-    memberId?: string;
   };
   try {
-    body = await req.json();
+    const text = await req.text();
+    if (text.length > MAX_BODY_BYTES) return json({ error: "body_too_large" }, 413);
+    body = JSON.parse(text);
   } catch {
     return json({ error: "invalid_body" }, 400);
   }
-
-  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-  const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
   // The scheduled intents (insights/digest/personal_checkin/shabbat_greeting)
   // were removed in migration 0031 — their cron jobs are gone, so a caller
@@ -413,40 +432,62 @@ Deno.serve(async (req) => {
     return json({ error: "unsupported_intent" }, 400);
   }
 
-  // Reject an empty request before it is counted against the daily cap.
+  // Reject an empty request before it is counted against the daily caps.
   if (!body.message && !(body.imageBase64 && body.imageMimeType)) {
     return json({ error: "empty_message" }, 400);
   }
 
-  const { data: callsToday, error: usageError } = await supabase.rpc("increment_ai_usage");
-  if (usageError) {
-    console.error("assistant: increment_ai_usage failed", usageError);
+  const { data: memberCalls, error: memberUsageError } = await admin.rpc("increment_ai_member_usage", {
+    p_member_id: caller.id,
+  });
+  const { data: callsToday, error: usageError } = memberUsageError
+    ? { data: null, error: memberUsageError }
+    : await admin.rpc("increment_ai_usage");
+  if (memberUsageError || usageError) {
+    console.error("assistant: usage check failed", memberUsageError ?? usageError);
     return json({ error: "usage_check_failed" }, 500);
   }
-  if ((callsToday as number) > DAILY_CALL_CAP) {
+  if ((memberCalls as number) > MEMBER_DAILY_CALL_CAP || (callsToday as number) > DAILY_CALL_CAP) {
     return json({ error: "rate_limited" }, 429);
   }
 
-  // Full household context — Jessica should know everything a human already
-  // sees in the app, not a narrowed-down subset.
-  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const [{ data: sections }, { data: tasks }, { data: chores }, { data: familyFacts }, { data: members }, { data: events }, { data: activity }] =
-    await Promise.all([
-      supabase.from("sections").select("id, name, kind").is("deleted_at", null),
-      supabase.from("tasks").select("id, title, section_id, is_completed, is_note, notes").is("deleted_at", null),
-      supabase.from("chores").select("id, title, section_id").is("deleted_at", null),
-      supabase.from("family_facts").select("fact").order("created_at", { ascending: true }).limit(200),
-      supabase.from("members").select("id, display_name, gender").order("created_at", { ascending: true }),
-      supabase.from("family_events").select("title, emoji, event_date, recurrence").is("deleted_at", null).order("event_date"),
-      supabase.from("activity_log").select("action, summary, created_at").gte("created_at", sevenDaysAgo).order("seq", { ascending: false }).limit(200),
-    ]);
+  // The household context Jessica needs, trimmed to what is current: every
+  // open item, the most recently completed ones, upcoming (and recurring)
+  // events, the newest family notes and the last week's activity.
+  const now = Date.now();
+  const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const monthAgo = new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const [
+    { data: sections },
+    { data: openTasks },
+    { data: doneTasks },
+    { data: chores },
+    { data: familyFacts },
+    { data: members },
+    { data: events },
+    { data: activity },
+  ] = await Promise.all([
+    supabase.from("sections").select("id, name, kind").is("deleted_at", null),
+    supabase.from("tasks").select("id, title, section_id, is_completed, is_note, notes").is("deleted_at", null)
+      .eq("is_completed", false).order("updated_at", { ascending: false }).limit(250),
+    supabase.from("tasks").select("id, title, section_id, is_completed, is_note, notes").is("deleted_at", null)
+      .eq("is_completed", true).order("completed_at", { ascending: false, nullsFirst: false }).limit(40),
+    supabase.from("chores").select("id, title, section_id").is("deleted_at", null),
+    supabase.from("family_facts").select("fact, created_at").order("created_at", { ascending: false }).limit(150),
+    supabase.from("members").select("id, display_name, gender").order("created_at", { ascending: true }),
+    supabase.from("family_events").select("title, emoji, event_date, recurrence").is("deleted_at", null)
+      .or(`event_date.gte.${monthAgo},recurrence.neq.none`).order("event_date"),
+    supabase.from("activity_log").select("action, summary, created_at").gte("created_at", sevenDaysAgo).order("seq", { ascending: false }).limit(60),
+  ]);
+  const tasks = [...(openTasks ?? []), ...(doneTasks ?? [])];
+  const facts = ((familyFacts ?? []) as { fact: string }[]).slice().reverse();
 
-  const contextBlock = buildContextBlock(sections ?? [], tasks ?? [], chores ?? [], members ?? [], events ?? []);
-  const familyFactsBlock = buildFamilyFactsBlock((familyFacts ?? []) as { fact: string }[]);
+  const contextBlock = buildContextBlock(sections ?? [], tasks, chores ?? [], members ?? [], events ?? []);
+  const familyFactsBlock = buildFamilyFactsBlock(facts);
   const activitySummary = buildActivitySummary(activity ?? []);
 
   // Default: chat mode.
-  const addressee = body.memberId ? (members ?? []).find((m: { id: string }) => m.id === body.memberId) : null;
+  const addressee = (members ?? []).find((m: { id: string }) => m.id === caller.id) ?? null;
   const addresseeLine = addressee ? addresseeGenderLine(addressee.display_name, addressee.gender) : null;
   const systemInstruction = [
     JESSICA_PERSONA,
@@ -479,7 +520,7 @@ Deno.serve(async (req) => {
 
   try {
     const { reply, proposedActions, memoryFacts } = await callGemini(geminiKey, systemInstruction, userParts);
-    await saveFamilyFacts(supabase, memoryFacts, (familyFacts ?? []) as { fact: string }[]);
+    await saveFamilyFacts(supabase, memoryFacts, facts);
     return json({ reply, proposedActions });
   } catch (err) {
     console.error("assistant: Gemini call failed", err);

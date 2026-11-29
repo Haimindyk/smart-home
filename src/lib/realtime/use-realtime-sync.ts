@@ -97,7 +97,7 @@ async function fetchAll(): Promise<Snapshot> {
       .order("created_at", { ascending: false }),
   ]);
   return {
-    members: (members.data ?? []).map((m) => ({ ...m, pin: null })) as Member[],
+    members: (members.data ?? []) as Member[],
     sections: (sections.data ?? []) as Section[],
     tasks: (tasks.data ?? []) as Task[],
     chores: (chores.data ?? []) as Chore[],

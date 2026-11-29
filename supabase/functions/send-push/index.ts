@@ -10,7 +10,7 @@
 // a stale database can't get anything through.
 //
 // This function has zero manually-configured secrets: SUPABASE_URL and
-// SUPABASE_ANON_KEY are auto-injected by the Edge Runtime, and the VAPID
+// SUPABASE_SERVICE_ROLE_KEY are auto-injected by the Edge Runtime, and the VAPID
 // keypair is fetched at request time via get_push_config(), re-presenting
 // the same `Authorization: Bearer <secret>` value the trigger invoked us
 // with. That RPC call doubles as this function's entire auth check: a
@@ -184,15 +184,20 @@ Deno.serve(async (req) => {
   const secret = getBearerToken(req);
   if (!secret) return json({ error: "missing bearer token" }, 401);
 
+  // Household tables are readable by signed-in members only, and this
+  // function runs on behalf of the database trigger, not a member: it uses the
+  // service role, and the shared secret check below is what authorizes it.
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-  const supabase = createClient(supabaseUrl, supabaseAnonKey);
+  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const supabase = createClient(supabaseUrl, supabaseServiceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
 
   // Auth check: get_push_config raises if the secret doesn't match the one
   // in Vault, which supabase-js surfaces as `error` rather than a throw.
   const { data: config, error: configError } = await supabase
     .rpc("get_push_config", { p_secret: secret })
-    .single();
+    .single<{ vapid_public_key: string | null; vapid_private_key: string | null }>();
 
   if (configError || !config?.vapid_public_key || !config?.vapid_private_key) {
     return json({ error: "unauthorized" }, 401);

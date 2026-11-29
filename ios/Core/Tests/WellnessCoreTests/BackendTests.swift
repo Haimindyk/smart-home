@@ -333,10 +333,28 @@ final class BackendTests: XCTestCase {
         do { try await api.sendBroadcast("   ", actorID: nil, owner: owner); XCTFail("empty") } catch { XCTAssertEqual(error as? BackendError, .invalidResponse) }
         do { try await api.sendBroadcast("x", actorID: "not-a-uuid", owner: owner); XCTFail("bad actor") } catch { XCTAssertEqual(error as? BackendError, .invalidResponse) }
     }
-    func testCalendarFeedURLUsesFunctionsHost() async throws {
+    func testCalendarFeedURLCarriesTheMembersPrivateToken() async throws {
         let owner = owner
-        let api = try await signedInBackend { request in request.url!.path == "/auth/v1/user" ? (200, "{\"id\":\"\(owner)\"}") : (200, "{}") }
-        if let url = api.calendarFeedURL { XCTAssertTrue(url.absoluteString.hasSuffix(".functions.supabase.co/calendar-feed") && url.scheme == "https") }
+        let token = String(repeating: "ab", count: 32)
+        let api = try await signedInBackend { request in
+            switch request.url!.path {
+            case "/auth/v1/user": return (200, "{\"id\":\"\(owner)\"}")
+            case "/rest/v1/rpc/my_calendar_feed_token": return (200, "\"\(token)\"")
+            default: return (200, "{}")
+            }
+        }
+        let url = try await api.calendarFeedURL(owner: owner)
+        XCTAssertEqual(url.scheme, "https")
+        XCTAssertEqual(url.path, "/functions/v1/calendar-feed")
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, token)
+    }
+    func testCalendarFeedURLRejectsAMalformedToken() async throws {
+        let owner = owner
+        let api = try await signedInBackend { request in
+            request.url!.path == "/auth/v1/user" ? (200, "{\"id\":\"\(owner)\"}") : (200, "\"not-a-token\"")
+        }
+        do { _ = try await api.calendarFeedURL(owner: owner); XCTFail("malformed token accepted") }
+        catch { XCTAssertEqual(error as? BackendError, .invalidResponse) }
     }
     func testMemberProfileUpdateAndAvatarUploadAreGuarded() async throws {
         let owner = owner

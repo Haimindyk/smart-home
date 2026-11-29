@@ -27,31 +27,14 @@ Deno.serve(async (req) => {
     const { data: rows, error } = await admin.rpc("verify_health_pin", {
       p_pin: input.pin,
     });
-    let member = rows?.[0];
+    const member = rows?.[0];
     if (error) {
       if (error.message.includes("rate_limited"))
         return json({ error: "rate_limited" });
-      // During a rolling release the server endpoint is deployed before the
-      // hash migration. Only a closed release gate permits this server-only
-      // compatibility lookup. Never reintroduce local/browser PIN matching.
-      const { data: release } = await admin
-        .from("health_release_state")
-        .select("personal_access_ready")
-        .eq("id", true)
-        .single();
-      if (
-        error.code !== "PGRST202" ||
-        !release ||
-        release.personal_access_ready
-      )
-        return json({ error: "not_configured" });
-      const { data: legacy, error: legacyError } = await admin
-        .from("members")
-        .select("id,email,user_id")
-        .eq("pin", input.pin)
-        .maybeSingle();
-      if (legacyError) return json({ error: "not_configured" });
-      member = legacy;
+      // PINs are only ever checked against the hashed credentials. The old
+      // plaintext members.pin column is gone; never reintroduce a plaintext or
+      // browser-side PIN match.
+      return json({ error: "not_configured" });
     }
     if (!member) return json({ error: "invalid_pin" });
     const { data: pepper, error: pepperError } = await admin.rpc(

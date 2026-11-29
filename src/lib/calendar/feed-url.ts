@@ -1,10 +1,11 @@
 import { supabaseUrl } from "@/lib/supabase/env";
 
-/** Public URL of the calendar-feed Edge Function (see
- * supabase/functions/calendar-feed) — a subscribable ICS feed of
- * family_events, no login required, same as the rest of this app. */
-export function calendarFeedUrl(): string {
-  return `${supabaseUrl.replace(".supabase.co", ".functions.supabase.co")}/calendar-feed`;
+/** Subscribable ICS feed (supabase/functions/calendar-feed) for one member.
+ * The token is that member's secret link from my_calendar_feed_token(); the
+ * feed has no other access control, since calendar apps can't send headers. */
+export function calendarFeedUrl(token: string): string {
+  const base = `${supabaseUrl.replace(".supabase.co", ".functions.supabase.co")}/calendar-feed`;
+  return `${base}?token=${encodeURIComponent(token)}`;
 }
 
 /** Same feed, but as a webcal:// URI — tapping this (rather than a plain
@@ -12,6 +13,6 @@ export function calendarFeedUrl(): string {
  * apps recognize it as "subscribe to this calendar" and open their own
  * add-subscription screen directly, instead of just downloading/opening the
  * raw .ics text with no obvious next step. */
-export function calendarWebcalUrl(): string {
-  return calendarFeedUrl().replace(/^https?:\/\//, "webcal://");
+export function calendarWebcalUrl(token: string): string {
+  return calendarFeedUrl(token).replace(/^https?:\/\//, "webcal://");
 }
