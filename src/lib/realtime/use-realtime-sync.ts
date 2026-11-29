@@ -96,6 +96,13 @@ async function fetchAll(): Promise<Snapshot> {
       .select("*")
       .order("created_at", { ascending: false }),
   ]);
+  // A failed read must not look like an empty household: that would replace
+  // the store and the offline snapshot with nothing (for example while the
+  // session is being restored, when the server answers "permission denied").
+  const failed = [members, sections, tasks, chores, choreCompletions, attachments, activityLog, familyEvents, aiSuggestions, aiPrivateMessages].find(
+    (result) => result.error,
+  );
+  if (failed?.error) throw failed.error;
   return {
     members: (members.data ?? []) as Member[],
     sections: (sections.data ?? []) as Section[],
@@ -134,6 +141,10 @@ export function useRealtimeSync() {
     // re-subscribe, and on tab foreground (visibilitychange).
     const resync = async () => {
       try {
+        // Household data is readable by signed-in members only; before the
+        // PIN sign-in there is nothing to fetch (the cached snapshot stands).
+        const { data } = await supabase.auth.getSession();
+        if (!data.session) return;
         const fresh = await fetchAll();
         if (cancelled) return;
         hydrate(fresh);
@@ -200,6 +211,9 @@ export function useRealtimeSync() {
     (async () => {
       const cached = await loadSnapshot<Snapshot>();
       if (cached && !cancelled) hydrate(cached);
+      // Changes queued in an earlier visit (the app was closed while offline)
+      // go out before the fresh read, so the read already includes them.
+      if (navigator.onLine) await flushMutationQueue();
       await resync();
     })();
 
@@ -211,8 +225,17 @@ export function useRealtimeSync() {
     };
     window.addEventListener("online", handleOnline);
 
+    // Right after the PIN sign-in (or a session restored on another tab),
+    // deliver anything queued and load the household.
+    const {
+      data: { subscription: authSubscription },
+    } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_IN") void handleOnline();
+    });
+
     const handleVisibilityChange = () => {
-      if (document.visibilityState === "visible") void resync();
+      if (document.visibilityState === "visible")
+        void (navigator.onLine ? flushMutationQueue() : Promise.resolve()).then(resync);
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
@@ -240,6 +263,7 @@ export function useRealtimeSync() {
       cancelled = true;
       clearRejoinTimer();
       window.removeEventListener("online", handleOnline);
+      authSubscription.unsubscribe();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       unsubscribeSnapshot();
       if (channel) supabase.removeChannel(channel);

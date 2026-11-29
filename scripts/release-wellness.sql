@@ -91,3 +91,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261130120000','wellness_ai_quality',array['Applied from reviewed Git merge; see repository migration 20261130120000_wellness_ai_quality.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130130000') as client_errors_applied \gset
+\if :client_errors_applied
+\echo 'Client error reports already applied.'
+\else
+\ir ../supabase/migrations/20261130130000_client_errors.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130130000','client_errors',array['Applied from reviewed Git merge; see repository migration 20261130130000_client_errors.sql']);
+\endif
