@@ -7,6 +7,7 @@ import {
   mealNutrients,
   workoutVolume,
 } from "@/lib/health/calculations";
+import { exerciseKey, strengthHistory } from "@/lib/health/strength";
 import { useHealthText } from "@/lib/health/i18n";
 import { Panel, SelectField, Empty, ChoiceTabs, Disclosure, round } from "./shared";
 import { Button } from "@/components/ui/button";
@@ -189,6 +190,11 @@ export function HealthProgress({ date }: { date: string }) {
         })),
     )
     .sort((a, b) => a.date.localeCompare(b.date));
+  // Estimated 1RM evens out heavy-and-few versus light-and-many sets; the record is all-time, not just this period.
+  const selectedKey = sessions.flatMap((s) => s.data.exercises).find((e) => e.name === selected);
+  const allHistory = selectedKey ? strengthHistory(data.workout_sessions, exerciseKey(selectedKey)) : [];
+  const strengthPoints = allHistory.filter((p) => allowed.has(p.date)).map((p) => ({ date: p.date, value: p.e1rm }));
+  const record = allHistory.reduce<(typeof allHistory)[number] | null>((best, p) => (!best || p.e1rm > best.e1rm ? p : best), null);
   return (
     <div className="health-progress grid gap-5">
       <ChoiceTabs
@@ -324,6 +330,22 @@ export function HealthProgress({ date }: { date: string }) {
             unit={timed ? "s" : "kg"}
             precision={timed ? 0 : 2}
           />
+          {!timed && strengthPoints.length > 0 && (
+            <>
+              <Chart
+                title={h("כוח משוער (1RM) לפי אימון", "Estimated strength (1RM) per workout")}
+                points={strengthPoints}
+                unit="kg"
+                precision={1}
+              />
+              {record && (
+                <p className="text-sm text-muted-foreground">
+                  🏆 {h("השיא שלך", "Your record")}: <span dir="ltr">{record.reps} × {record.weight} kg</span>{" "}
+                  ({h("1RM משוער", "est. 1RM")} <span dir="ltr">{record.e1rm.toFixed(1)} kg</span>, {record.date})
+                </p>
+              )}
+            </>
+          )}
           <Disclosure title={h("חזרות וביצועים", "Reps & performances")}>
             <div className="max-h-64 overflow-auto text-sm">
               {sessions.flatMap((s) =>
