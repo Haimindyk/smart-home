@@ -20,9 +20,21 @@ final class HomeStore: ObservableObject {
     @Published var activity: [HActivity] = []
     @Published var suggestions: [HSuggestion] = []
     @Published var notes: [HPrivateNote] = []
+    /// Changes made without a connection, waiting to be sent in order (persisted, so they survive the app closing).
+    @Published private(set) var pendingWrites: [QueuedHouseholdWrite] = []
+    /// Changes the server refused; shown so the person can retry or discard them.
+    @Published private(set) var refusedWrites: [QueuedHouseholdWrite] = []
     private weak var app: AppStore?
     private var revision = 0
-    func bind(_ app: AppStore) { self.app = app }
+    private var flushing = false
+    private var realtime: HouseholdRealtime?
+    private let queueFile = HouseholdFile<[QueuedHouseholdWrite]>(name: "household-write-queue.json")
+    private let refusedFile = HouseholdFile<[QueuedHouseholdWrite]>(name: "household-refused-writes.json")
+    private let snapshotFile = HouseholdFile<HouseholdSnapshot>(name: "household-snapshot.json")
+    func bind(_ app: AppStore) {
+        self.app = app
+        pendingWrites = queueFile.load() ?? []; refusedWrites = refusedFile.load() ?? []
+    }
 
     var me: HMember? { members.first { $0.id == app?.session?.member } }
     var timeZone: TimeZone { app?.timeZone ?? .current }
@@ -41,6 +53,8 @@ final class HomeStore: ObservableObject {
         if app.backend == nil, app.session?.accessToken == "ui-test" { loadFixtures(); return }
 #endif
         guard let backend = app.backend else { return }
+        if sections.isEmpty, tasks.isEmpty { loadSnapshot(owner: owner) }   // open with the last known data, even offline
+        await flushPendingWrites()                                          // queued changes go out before the fresh read
         revision += 1; let request = revision; loading = true
         defer { if request == revision { loading = false } }
         do {
@@ -55,6 +69,7 @@ final class HomeStore: ObservableObject {
             let assistant = (try? await (sg, pn)) ?? ([], [])
             let files = (try? await backend.householdRows(table: "attachments", owner: owner, order: "created_at.asc")) ?? []
             guard request == revision, app.session?.owner == owner else { return }
+            snapshotFile.save(HouseholdSnapshot(owner: owner, sections: result.0, tasks: result.1, chores: result.2, events: result.3, members: result.4))
             sections = result.0.compactMap(HSection.init).sorted { $0.position < $1.position }
             tasks = result.1.compactMap(HTask.init); chores = result.2.compactMap(HChore.init)
             events = result.3.compactMap(HEvent.init); members = result.4.compactMap(HMember.init)
@@ -69,7 +84,106 @@ final class HomeStore: ObservableObject {
             if request == revision, app.session?.owner == owner { self.error = Self.loadFailedMessage }
         }
     }
-    func reset() { revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; selectedSectionID = nil; error = nil }
+    func reset() {
+        revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; selectedSectionID = nil; error = nil
+        stopRealtime(); realtime = nil; reminders = [:]
+        snapshotFile.remove()   // household data does not stay on the phone after signing out
+    }
+    private func loadSnapshot(owner: String) {
+        guard let cached = snapshotFile.load(), cached.owner == owner else { return }
+        sections = cached.sections.compactMap(HSection.init).sorted { $0.position < $1.position }
+        tasks = cached.tasks.compactMap(HTask.init); chores = cached.chores.compactMap(HChore.init)
+        events = cached.events.compactMap(HEvent.init); members = cached.members.compactMap(HMember.init)
+        if selectedSectionID == nil { selectedSectionID = sections.first?.id }
+    }
+
+    // MARK: Live updates (realtime channel; the poll in Shell is the fallback)
+    var realtimeConnected: Bool { realtime?.isConnected ?? false }
+    func startRealtime() {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        if realtime == nil {
+            realtime = HouseholdRealtime(root: backend.realtimeRoot, publicKey: backend.realtimePublicKey,
+                                         tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members"],
+                                         token: { await backend.accessToken(owner: owner) },
+                                         onChange: { [weak self] in Task { @MainActor in await self?.refreshIfLive() } })
+        }
+        realtime?.start()
+    }
+    func stopRealtime() { realtime?.stop() }
+
+    // MARK: Offline queue
+    enum WriteResult { case applied, queued, failed }
+    /// Sends household writes in order. Without a connection they are kept (the optimistic change stays) and sent
+    /// later; a write the server refuses rolls the change back and shows `failure`.
+    @discardableResult
+    private func write(_ failure: String, rollback: @escaping @MainActor () -> Void, _ writes: [HouseholdWrite]) async -> WriteResult {
+        guard let app, let owner = app.session?.owner else { rollback(); return .failed }
+#if DEBUG
+        if app.backend == nil, app.session?.accessToken == "ui-test" { return .applied }
+#endif
+        guard let backend = app.backend else { rollback(); return .failed }
+        // Something is already waiting: these must not overtake it.
+        if pendingWrites.contains(where: { $0.owner == owner }) { enqueue(writes, owner: owner); return .queued }
+        for (index, item) in writes.enumerated() {
+            do { try await backend.perform(item, owner: owner) } catch {
+                guard app.session?.owner == owner else { return .failed }
+                switch HouseholdQueue.classify(error) {
+                case .done: continue
+                case .retry where (error as? BackendError) == BackendError.connection:
+                    enqueue(Array(writes[index...]), owner: owner); return .queued
+                default:
+                    if await app.handleSessionLoss(error) { return .failed }
+                    rollback(); self.error = failure; return .failed
+                }
+            }
+        }
+        return app.session?.owner == owner ? .applied : .failed
+    }
+    private func enqueue(_ writes: [HouseholdWrite], owner: String) {
+        pendingWrites += writes.map { QueuedHouseholdWrite(owner: owner, write: $0) }
+        queueFile.save(pendingWrites)
+    }
+    /// Sends what waited offline. Called before every refresh (start, foreground, connection back, live change).
+    func flushPendingWrites() async {
+        guard !flushing, let app, let owner = app.session?.owner, let backend = app.backend,
+              pendingWrites.contains(where: { $0.owner == owner }) else { return }
+        flushing = true; defer { flushing = false }
+        while true {
+            let batch = pendingWrites
+            let result = await HouseholdQueue.flush(batch, owner: owner) { try await backend.perform($0, owner: owner) }
+            guard app.session?.owner == owner else { return }
+            let sent = Set(batch.map(\.id)), kept = Dictionary(uniqueKeysWithValues: result.pending.map { ($0.id, $0) })
+            // Writes queued while this ran stay behind the ones that are still waiting.
+            pendingWrites = pendingWrites.compactMap { item -> QueuedHouseholdWrite? in sent.contains(item.id) ? kept[item.id] : item }
+            refusedWrites += result.refused
+            queueFile.save(pendingWrites); refusedFile.save(refusedWrites)
+            let stoppedOnRetry = result.pending.contains { $0.owner == owner }
+            if stoppedOnRetry || !pendingWrites.contains(where: { $0.owner == owner && !sent.contains($0.id) }) { break }
+        }
+    }
+    func retryRefused() async {
+        guard !refusedWrites.isEmpty else { return }
+        pendingWrites += refusedWrites.map { QueuedHouseholdWrite(owner: $0.owner, write: $0.write, createdAt: $0.createdAt) }
+        refusedWrites = []; queueFile.save(pendingWrites); refusedFile.save(refusedWrites)
+        await refresh()
+    }
+    func discardRefused() { refusedWrites = []; refusedFile.save(refusedWrites) }
+
+    // MARK: "Remind me" (the signed-in member's own reminders, see the web app's reminder picker)
+    @Published private(set) var reminders: [String: Date] = [:]
+    func loadReminders() async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        if let pending = try? await backend.pendingReminders(owner: owner), app.session?.owner == owner { reminders = pending }
+    }
+    /// Sets (date) or clears (nil) my reminder for a task. Needs a connection: the server sends the reminder.
+    func setReminder(_ task: HTask, at date: Date?) async -> Bool {
+        guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
+        do {
+            if let date { try await backend.setReminder(taskID: task.id, memberID: me.id, at: date, owner: owner); reminders[task.id] = date }
+            else { try await backend.clearReminder(taskID: task.id, owner: owner); reminders[task.id] = nil }
+            return true
+        } catch { self.error = "לא הצלחנו לשמור את התזכורת. בדקו חיבור ונסו שוב."; return false }
+    }
 
     func loadActivity() async {
         guard let app, let owner = app.session?.owner else { return }
@@ -159,15 +273,11 @@ final class HomeStore: ObservableObject {
     // MARK: Assistant suggestions and notes
     func dismiss(_ suggestion: HSuggestion) async {
         let backup = suggestions; suggestions.removeAll { $0.id == suggestion.id }
-        _ = await run("לא הצלחנו לדחות את ההצעה.", rollback: { [weak self] in self?.suggestions = backup }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "ai_suggestions", owner: owner, id: suggestion.id, fields: ["status": .string("dismissed")])
-        }
+        _ = await write("לא הצלחנו לדחות את ההצעה.", rollback: { [weak self] in self?.suggestions = backup }, [.update(table: "ai_suggestions", id: suggestion.id, fields: ["status": .string("dismissed")])])
     }
     func markRead(_ note: HPrivateNote) async {
         let backup = notes; notes.removeAll { $0.id == note.id }
-        _ = await run("לא הצלחנו לסמן את ההודעה כנקראה.", rollback: { [weak self] in self?.notes = backup }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "ai_private_messages", owner: owner, id: note.id, fields: ["read_at": .string(DateParsing.iso(Date()))])
-        }
+        _ = await write("לא הצלחנו לסמן את ההודעה כנקראה.", rollback: { [weak self] in self?.notes = backup }, [.update(table: "ai_private_messages", id: note.id, fields: ["read_at": .string(DateParsing.iso(Date()))])])
     }
     static let applicableActions: Set<String> = ["create_task", "create_chore", "create_family_event", "complete_chore", "toggle_task_completed", "create_section"]
     /// Short Hebrew description of an action, shown before the person confirms it.
@@ -212,9 +322,7 @@ final class HomeStore: ObservableObject {
     func apply(_ suggestion: HSuggestion) async {
         guard await perform(suggestion.action) else { await dismiss(suggestion); return }
         let backup = suggestions; suggestions.removeAll { $0.id == suggestion.id }
-        _ = await run("לא הצלחנו לסמן את ההצעה כמיושמת.", rollback: { [weak self] in self?.suggestions = backup }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "ai_suggestions", owner: owner, id: suggestion.id, fields: ["status": .string("applied")])
-        }
+        _ = await write("לא הצלחנו לסמן את ההצעה כמיושמת.", rollback: { [weak self] in self?.suggestions = backup }, [.update(table: "ai_suggestions", id: suggestion.id, fields: ["status": .string("applied")])])
     }
 
     // MARK: Sections
@@ -227,9 +335,7 @@ final class HomeStore: ObservableObject {
         if let me { fields["created_by"] = .string(me.id) }
         guard let section = HSection(.object(fields)) else { return }
         let backup = sections; sections.append(section); selectedSectionID = id
-        _ = await run("לא הצלחנו ליצור את המדור.", rollback: { [weak self] in self?.sections = backup; self?.selectedSectionID = backup.first?.id }) { backend, owner in
-            _ = try await backend.householdInsert(table: "sections", owner: owner, fields: fields)
-        }
+        _ = await write("לא הצלחנו ליצור את המדור.", rollback: { [weak self] in self?.sections = backup; self?.selectedSectionID = backup.first?.id }, [.insert(table: "sections", fields: fields)])
     }
     func rename(_ section: HSection, name: String, emoji: String) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -237,17 +343,13 @@ final class HomeStore: ObservableObject {
         let backup = sections; sections[index].name = clean; sections[index].emoji = emoji.isEmpty ? nil : emoji
         var fields: [String: JSONValue] = ["name": .string(clean), "emoji": emoji.isEmpty ? .null : .string(String(emoji.prefix(8)))]
         if let me { fields["updated_by"] = .string(me.id) }
-        _ = await run("לא הצלחנו לשמור את שם המדור.", rollback: { [weak self] in self?.sections = backup }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "sections", owner: owner, id: section.id, fields: fields)
-        }
+        _ = await write("לא הצלחנו לשמור את שם המדור.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: section.id, fields: fields)])
     }
     func delete(_ section: HSection) async {
         let backup = sections; let tasksBackup = tasks; let choresBackup = chores
         sections.removeAll { $0.id == section.id }; tasks.removeAll { $0.sectionID == section.id }; chores.removeAll { $0.sectionID == section.id }
         if selectedSectionID == section.id { selectedSectionID = sections.first?.id }
-        _ = await run("לא הצלחנו למחוק את המדור.", rollback: { [weak self] in self?.sections = backup; self?.tasks = tasksBackup; self?.chores = choresBackup }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "sections", owner: owner, id: section.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])
-        }
+        _ = await write("לא הצלחנו למחוק את המדור.", rollback: { [weak self] in self?.sections = backup; self?.tasks = tasksBackup; self?.chores = choresBackup }, [.update(table: "sections", id: section.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])])
     }
 
     // MARK: Writes
@@ -276,9 +378,7 @@ final class HomeStore: ObservableObject {
         if let due { fields["due_at"] = .string(DateParsing.iso(due)) }
         let local = HTask(.object(fields).withDefaults)
         if let local { tasks.append(local) }
-        _ = await run("לא הצלחנו להוסיף את המשימה.", rollback: { [weak self] in self?.tasks.removeAll { $0.id == id } }) { backend, owner in
-            _ = try await backend.householdInsert(table: "tasks", owner: owner, fields: fields)
-        }
+        _ = await write("לא הצלחנו להוסיף את המשימה.", rollback: { [weak self] in self?.tasks.removeAll { $0.id == id } }, [.insert(table: "tasks", fields: fields)])
     }
     func toggle(_ task: HTask) async {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
@@ -286,35 +386,27 @@ final class HomeStore: ObservableObject {
         tasks[index].isCompleted = willComplete; tasks[index].completedAt = willComplete ? Date() : nil
         var fields: [String: JSONValue] = ["is_completed": .bool(willComplete), "completed_at": willComplete ? .string(now()) : .null, "completed_by": willComplete ? (me.map { .string($0.id) } ?? .null) : .null]
         if let me { fields["updated_by"] = .string(me.id) }
-        _ = await run("לא הצלחנו לעדכן את המשימה.", rollback: { [weak self] in if let i = self?.tasks.firstIndex(where: { $0.id == old.id }) { self?.tasks[i] = old } }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "tasks", owner: owner, id: task.id, fields: fields)
-        }
+        _ = await write("לא הצלחנו לעדכן את המשימה.", rollback: { [weak self] in if let i = self?.tasks.firstIndex(where: { $0.id == old.id }) { self?.tasks[i] = old } }, [.update(table: "tasks", id: task.id, fields: fields)])
     }
     func update(_ task: HTask, fields: [String: JSONValue], apply: (inout HTask) -> Void) async {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
         let old = tasks[index]; apply(&tasks[index])
         var payload = fields; if let me { payload["updated_by"] = .string(me.id) }
-        _ = await run("לא הצלחנו לשמור את השינויים.", rollback: { [weak self] in if let i = self?.tasks.firstIndex(where: { $0.id == old.id }) { self?.tasks[i] = old } }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "tasks", owner: owner, id: task.id, fields: payload)
-        }
+        _ = await write("לא הצלחנו לשמור את השינויים.", rollback: { [weak self] in if let i = self?.tasks.firstIndex(where: { $0.id == old.id }) { self?.tasks[i] = old } }, [.update(table: "tasks", id: task.id, fields: payload)])
     }
     func delete(_ task: HTask) async {
         let removed = tasks.filter { $0.id == task.id || $0.parentID == task.id }
         tasks.removeAll { $0.id == task.id || $0.parentID == task.id }
         var fields: [String: JSONValue] = ["deleted_at": .string(now())]; if let me { fields["updated_by"] = .string(me.id) }
-        _ = await run("לא הצלחנו למחוק את המשימה.", rollback: { [weak self] in self?.tasks.append(contentsOf: removed) }) { backend, owner in
-            for item in removed { _ = try await backend.householdUpdate(table: "tasks", owner: owner, id: item.id, fields: fields) }
-        }
+        _ = await write("לא הצלחנו למחוק את המשימה.", rollback: { [weak self] in self?.tasks.append(contentsOf: removed) }, removed.map { .update(table: "tasks", id: $0.id, fields: fields) })
     }
     func clearCompleted(in section: HSection) async { for task in tasks.filter({ $0.sectionID == section.id && $0.isCompleted && $0.parentID == nil }) { await delete(task) } }
 
     func complete(_ chore: HChore) async {
         guard let me, completingChores.insert(chore.id).inserted else { return } // a double tap must not log the chore twice
         defer { completingChores.remove(chore.id) }
-        let ok = await run("לא הצלחנו לסמן את המטלה כבוצעה.", rollback: {}) { backend, owner in
-            try await backend.householdRPC("complete_chore", owner: owner, args: ["p_chore_id": .string(chore.id), "p_completed_by": .string(me.id)])
-        }
-        if ok { await refresh() }
+        let result = await write("לא הצלחנו לסמן את המטלה כבוצעה.", rollback: {}, [.rpc(name: "complete_chore", args: ["p_chore_id": .string(chore.id), "p_completed_by": .string(me.id)])])
+        if result == .applied { await refresh() }
     }
     /// The last ten completions of a chore, newest first.
     func completions(of chore: HChore) async -> [(who: String, when: Date)] {
@@ -336,16 +428,14 @@ final class HomeStore: ObservableObject {
         var fields: [String: JSONValue] = ["id": .string(id), "section_id": .string(section.id), "position": .string(position), "title": .string(clean), "freq": .string(freq),
                                            "interval_n": .number(Double(max(1, min(60, interval)))), "assignee_kind": .string("anyone"), "anchor_date": .string(DateParsing.dayString(Date(), zone: timeZone)), "next_due_at": .string(now())]
         if let me { fields["created_by"] = .string(me.id) }
-        let ok = await run("לא הצלחנו להוסיף את המטלה.", rollback: {}) { backend, owner in _ = try await backend.householdInsert(table: "chores", owner: owner, fields: fields) }
+        let ok = await write("לא הצלחנו להוסיף את המטלה.", rollback: {}, [.insert(table: "chores", fields: fields)]) == .applied
         if ok { await refresh() }
     }
     func update(_ chore: HChore, fields: [String: JSONValue], apply: (inout HChore) -> Void) async {
         guard let index = chores.firstIndex(where: { $0.id == chore.id }) else { return }
         let old = chores[index]; apply(&chores[index])
         var payload = fields; if let me { payload["updated_by"] = .string(me.id) }
-        _ = await run("לא הצלחנו לשמור את המטלה.", rollback: { [weak self] in if let i = self?.chores.firstIndex(where: { $0.id == old.id }) { self?.chores[i] = old } }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "chores", owner: owner, id: chore.id, fields: payload)
-        }
+        _ = await write("לא הצלחנו לשמור את המטלה.", rollback: { [weak self] in if let i = self?.chores.firstIndex(where: { $0.id == old.id }) { self?.chores[i] = old } }, [.update(table: "chores", id: chore.id, fields: payload)])
     }
     /// Sets (or clears, with nil) the single responsible member of a chore.
     func setAssignee(_ chore: HChore, to memberID: String?) async {
@@ -354,9 +444,7 @@ final class HomeStore: ObservableObject {
         chores[index].assigneeIDs = memberID.map { [$0] } ?? []; chores[index].assigneeKind = memberID == nil ? "anyone" : "member"
         var fields: [String: JSONValue] = ["assignee_kind": .string(memberID == nil ? "anyone" : "member"), "assignee_member_ids": .array(memberID.map { [.string($0)] } ?? []), "assignee_member_id": memberID.map { .string($0) } ?? .null]
         if let me { fields["updated_by"] = .string(me.id) }
-        _ = await run("לא הצלחנו לשנות את האחראי.", rollback: { [weak self] in if let i = self?.chores.firstIndex(where: { $0.id == old.id }) { self?.chores[i] = old } }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "chores", owner: owner, id: chore.id, fields: fields)
-        }
+        _ = await write("לא הצלחנו לשנות את האחראי.", rollback: { [weak self] in if let i = self?.chores.firstIndex(where: { $0.id == old.id }) { self?.chores[i] = old } }, [.update(table: "chores", id: chore.id, fields: fields)])
     }
     /// Sets (or clears, with nil) the single responsible member of a task.
     func setAssignee(_ task: HTask, to memberID: String?) async {
@@ -444,9 +532,7 @@ final class HomeStore: ObservableObject {
     }
     func delete(_ chore: HChore) async {
         let old = chores; chores.removeAll { $0.id == chore.id }
-        _ = await run("לא הצלחנו למחוק את המטלה.", rollback: { [weak self] in self?.chores = old }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "chores", owner: owner, id: chore.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])
-        }
+        _ = await write("לא הצלחנו למחוק את המטלה.", rollback: { [weak self] in self?.chores = old }, [.update(table: "chores", id: chore.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])])
     }
 
     func saveEvent(id: String?, title: String, kind: String, date: Date, yearly: Bool, notes: String, emoji: String?) async {
@@ -458,18 +544,16 @@ final class HomeStore: ObservableObject {
         if let id {
             if let me { fields["updated_by"] = .string(me.id) }
             if let i = events.firstIndex(where: { $0.id == id }), let updated = HEvent(.object(fields.merging(["id": .string(id)]) { $1 })) { events[i] = updated }
-            _ = await run("לא הצלחנו לשמור את האירוע.", rollback: { [weak self] in self?.events = backup }) { backend, owner in _ = try await backend.householdUpdate(table: "family_events", owner: owner, id: id, fields: fields) }
+            _ = await write("לא הצלחנו לשמור את האירוע.", rollback: { [weak self] in self?.events = backup }, [.update(table: "family_events", id: id, fields: fields)])
         } else {
             let newID = UUID().uuidString.lowercased(); fields["id"] = .string(newID); if let me { fields["created_by"] = .string(me.id) }
             if let created = HEvent(.object(fields)) { events.append(created) }
-            _ = await run("לא הצלחנו להוסיף את האירוע.", rollback: { [weak self] in self?.events = backup }) { backend, owner in _ = try await backend.householdInsert(table: "family_events", owner: owner, fields: fields) }
+            _ = await write("לא הצלחנו להוסיף את האירוע.", rollback: { [weak self] in self?.events = backup }, [.insert(table: "family_events", fields: fields)])
         }
     }
     func delete(_ event: HEvent) async {
         let backup = events; events.removeAll { $0.id == event.id }
-        _ = await run("לא הצלחנו למחוק את האירוע.", rollback: { [weak self] in self?.events = backup }) { backend, owner in
-            _ = try await backend.householdUpdate(table: "family_events", owner: owner, id: event.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])
-        }
+        _ = await write("לא הצלחנו למחוק את האירוע.", rollback: { [weak self] in self?.events = backup }, [.update(table: "family_events", id: event.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])])
     }
 }
 

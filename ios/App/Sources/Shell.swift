@@ -33,13 +33,22 @@ struct RootShell: View {
         }
         .transition(.opacity)
         .sensoryFeedback(.selection, trigger: tab)
-        .onChange(of: scenePhase) { _, phase in if phase == .active, started { Task { await home.refreshIfLive() }; analysis.resumeIfNeeded(store: store) } }
-        // Other household members' changes show up without pulling to refresh (the web app uses realtime; this polls while the home or calendar is open).
-        .task(id: tab) { guard tab != .health else { return }; while !Task.isCancelled { try? await Task.sleep(for: .seconds(25)); if !Task.isCancelled, scenePhase == .active { await home.refreshIfLive() } } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, started { home.startRealtime(); Task { await home.refreshIfLive() }; analysis.resumeIfNeeded(store: store) }
+            if phase == .background { home.stopRealtime() }
+        }
+        // Other household members' changes arrive over the realtime channel (like the web app). This poll is the
+        // fallback: every 25 s while the channel is down, every 2 minutes while it is up.
+        .task(id: tab) { guard tab != .health else { return }; while !Task.isCancelled { try? await Task.sleep(for: .seconds(home.realtimeConnected ? 120 : 25)); if !Task.isCancelled, scenePhase == .active { await home.refreshIfLive() } } }
         .onChange(of: home.openHealthRequested) { _, requested in if requested { home.openHealthRequested = false; withAnimation(.snappy) { tab = .health } } }
-        .task { home.bind(store); if !started { started = true; tab = store.startsOnHealth ? .health : .home; analysis.resumeIfNeeded(store: store); await home.refresh(); await PushManager.shared.refresh(); await PushManager.shared.uploadIfPossible() } }
+        .task { home.bind(store); if !started { started = true; tab = store.startsOnHealth ? .health : .home; analysis.resumeIfNeeded(store: store); await home.refresh(); home.startRealtime(); await PushManager.shared.refresh(); await PushManager.shared.uploadIfPossible() } }
         .safeAreaInset(edge: .bottom, spacing: 0) { bar }
-        .safeAreaInset(edge: .top, spacing: 0) { if !network.online { OfflineBanner().transition(.move(edge: .top).combined(with: .opacity)) } }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                if !network.online { OfflineBanner(pending: home.pendingWrites.count).transition(.move(edge: .top).combined(with: .opacity)) }
+                if !home.refusedWrites.isEmpty { RefusedWritesBanner() }
+            }
+        }
         .animation(.snappy, value: network.online)
         .onChange(of: network.online) { _, online in if online, started { Task { await home.refreshIfLive() } } }
         .onChange(of: store.addMealRequested) { _, requested in if requested { store.addMealRequested = false; addingMeal = true } }

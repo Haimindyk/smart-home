@@ -170,6 +170,52 @@ public actor Backend {
         guard let row = try json(data).arrayValue.first else { throw BackendError.conflict }
         return row
     }
+    /// Sends one household write described as data (used for writes that waited offline).
+    public func perform(_ write: HouseholdWrite, owner: String) async throws {
+        switch write {
+        case .insert(let table, let fields): _ = try await householdInsert(table: table, owner: owner, fields: fields)
+        case .update(let table, let id, let fields): _ = try await householdUpdate(table: table, owner: owner, id: id, fields: fields)
+        case .rpc(let name, let args): try await householdRPC(name, owner: owner, args: args)
+        }
+    }
+
+    // MARK: Realtime (the same household change feed the web app listens to)
+    public nonisolated var realtimeRoot: URL { root }
+    public nonisolated var realtimePublicKey: String { key }
+    /// The signed-in session's access token, for the realtime channel (RLS decides what it may see).
+    public func accessToken(owner: String) -> String? { current?.owner == owner ? current?.accessToken : nil }
+
+    // MARK: "Remind me" (task_reminders: the signed-in member's own reminders)
+    /// Pending reminders of the signed-in member, by task id.
+    public func pendingReminders(owner: String) async throws -> [String: Date] {
+        let (data, status) = try await authorized("/rest/v1/task_reminders", expectedOwner: owner,
+                                                  query: [.init(name: "select", value: "task_id,remind_at"), .init(name: "sent_at", value: "is.null")])
+        guard status == 200 else { throw BackendError.server(status) }
+        var result: [String: Date] = [:]
+        for row in try json(data).arrayValue {
+            if let task = row["task_id"].stringValue, let at = Self.parseTimestamp(row["remind_at"].stringValue) { result[task] = at }
+        }
+        return result
+    }
+    /// Sets (replacing any earlier one) the member's reminder for a task.
+    public func setReminder(taskID: String, memberID: String, at date: Date, owner: String) async throws {
+        guard UUID(uuidString: taskID) != nil, UUID(uuidString: memberID) != nil else { throw BackendError.invalidResponse }
+        try await clearReminder(taskID: taskID, owner: owner)
+        let (_, status) = try await authorized("/rest/v1/task_reminders", method: "POST", expectedOwner: owner,
+                                               body: .object(["task_id": .string(taskID), "member_id": .string(memberID), "remind_at": .string(ISO8601DateFormatter().string(from: date))]))
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    static func parseTimestamp(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+    }
+    public func clearReminder(taskID: String, owner: String) async throws {
+        guard UUID(uuidString: taskID) != nil else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/rest/v1/task_reminders", method: "DELETE", expectedOwner: owner, query: [.init(name: "task_id", value: "eq.\(taskID)")])
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+
     // MARK: Attachments (private `attachments` bucket; paths are `<parentId>/<uuid>-<name>`)
     private static func safeAttachmentPath(_ path: String) -> Bool {
         path.count <= 300 && !path.contains("..") && !path.hasPrefix("/") && path.split(separator: "/").count == 2 &&
