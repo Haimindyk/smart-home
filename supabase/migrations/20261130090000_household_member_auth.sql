@@ -116,66 +116,19 @@ $$;
 revoke execute on function public.increment_ai_member_usage(uuid) from public, anon, authenticated;
 grant execute on function public.increment_ai_member_usage(uuid) to service_role;
 
--- 7. Private calendar feed links. The ICS feed used to be readable by anyone
---    who knew the project URL; now each member has their own secret link,
---    which they can replace (invalidating the old one) at any time.
-create table if not exists private.calendar_feed_tokens (
-  member_id uuid primary key references public.members(id) on delete cascade,
-  token text not null unique,
-  created_at timestamptz not null default now()
-);
-revoke all on private.calendar_feed_tokens from public, anon, authenticated;
-
-create or replace function public.my_calendar_feed_token(p_rotate boolean default false)
-returns text
-language plpgsql
-security definer
-set search_path = public, private
-as $$
-declare
-  v_member uuid := public.current_member_id();
-  v_token text;
-begin
-  if v_member is null then
-    raise exception 'unauthorized' using errcode = '42501';
-  end if;
-  if not p_rotate then
-    select token into v_token from private.calendar_feed_tokens where member_id = v_member;
-    if v_token is not null then
-      return v_token;
-    end if;
-  end if;
-  -- Two random UUIDs without dashes: 64 hex characters, 244 random bits.
-  v_token := replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', '');
-  insert into private.calendar_feed_tokens (member_id, token) values (v_member, v_token)
-  on conflict (member_id) do update set token = excluded.token, created_at = now();
-  return v_token;
-end;
-$$;
-revoke execute on function public.my_calendar_feed_token(boolean) from public, anon;
-grant execute on function public.my_calendar_feed_token(boolean) to authenticated;
-
--- Everything the feed shows for one member: household events plus dated
--- tasks in sections that member can see (household sections and boards they
--- belong to). Null when the token is unknown.
-create or replace function public.calendar_feed_items(p_token text)
+-- 7. The calendar feed stays public (the household chose that: calendar apps
+--    cannot sign in, and the calendar is not secret). Since household tables
+--    are no longer readable with the public key, the feed reads through this
+--    function with the service role. It returns household events and dated
+--    tasks in household sections only; private boards are never included.
+create or replace function public.calendar_feed_items()
 returns jsonb
-language plpgsql
+language sql
 stable
 security definer
-set search_path = public, private
+set search_path = public
 as $$
-declare
-  v_member uuid;
-begin
-  if p_token is null or length(p_token) < 32 then
-    return null;
-  end if;
-  select member_id into v_member from private.calendar_feed_tokens where token = p_token;
-  if v_member is null then
-    return null;
-  end if;
-  return jsonb_build_object(
+  select jsonb_build_object(
     'events', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', e.id, 'title', e.title, 'emoji', e.emoji, 'event_date', e.event_date,
@@ -191,12 +144,9 @@ begin
       from public.tasks t
       join public.sections s on s.id = t.section_id
       where t.deleted_at is null and t.is_note = false and t.due_at is not null
-        and s.deleted_at is null
-        and (s.board_id is null or exists (
-          select 1 from public.board_members bm where bm.board_id = s.board_id and bm.member_id = v_member))
+        and s.deleted_at is null and s.board_id is null
     ), '[]'::jsonb)
   );
-end;
 $$;
-revoke execute on function public.calendar_feed_items(text) from public, anon, authenticated;
-grant execute on function public.calendar_feed_items(text) to service_role;
+revoke execute on function public.calendar_feed_items() from public, anon, authenticated;
+grant execute on function public.calendar_feed_items() to service_role;

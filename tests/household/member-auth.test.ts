@@ -73,33 +73,12 @@ describe("household member authorization", () => {
     expect([first[0].n, second[0].n, other[0].n]).toEqual([1, 2, 1]);
   });
 
-  it("issues private, rotatable calendar links scoped to what the member can see", async () => {
-    await expect(as("anon", null, "select public.my_calendar_feed_token()")).rejects.toThrow(/permission denied/);
-    await expect(as("authenticated", stranger, "select public.my_calendar_feed_token()")).rejects.toThrow(/unauthorized/);
-
-    const [{ t: tokenB }] = await as<{ t: string }>("authenticated", userB, "select public.my_calendar_feed_token() t");
-    const [{ t: again }] = await as<{ t: string }>("authenticated", userB, "select public.my_calendar_feed_token() t");
-    expect(tokenB).toMatch(/^[0-9a-f]{64}$/);
-    expect(again).toBe(tokenB);
-
-    await expect(
-      as("authenticated", userB, "select public.calendar_feed_items($1)", [tokenB]),
-    ).rejects.toThrow(/permission denied/);
-
-    type Feed = { f: { events: { title: string }[]; tasks: { title: string }[] } | null };
-    const [{ f: feedB }] = await as<Feed>("service_role", null, "select public.calendar_feed_items($1) f", [tokenB]);
-    expect(feedB?.events.map((e) => e.title)).toEqual(["birthday"]);
-    expect(feedB?.tasks.map((t) => t.title)).toEqual(["milk"]);
-
-    const [{ t: tokenA }] = await as<{ t: string }>("authenticated", userA, "select public.my_calendar_feed_token() t");
-    const [{ f: feedA }] = await as<Feed>("service_role", null, "select public.calendar_feed_items($1) f", [tokenA]);
-    expect(feedA?.tasks.map((t) => t.title).sort()).toEqual(["milk", "secret gift"]);
-
-    const [{ t: rotated }] = await as<{ t: string }>("authenticated", userB, "select public.my_calendar_feed_token(true) t");
-    expect(rotated).not.toBe(tokenB);
-    const [{ f: stale }] = await as<Feed>("service_role", null, "select public.calendar_feed_items($1) f", [tokenB]);
-    expect(stale).toBeNull();
-    const [{ f: unknown }] = await as<Feed>("service_role", null, "select public.calendar_feed_items($1) f", ["0".repeat(64)]);
-    expect(unknown).toBeNull();
+  it("serves the public calendar feed with household data only, through the server", async () => {
+    await expect(as("anon", null, "select public.calendar_feed_items()")).rejects.toThrow(/permission denied/);
+    await expect(as("authenticated", userA, "select public.calendar_feed_items()")).rejects.toThrow(/permission denied/);
+    type Feed = { f: { events: { title: string }[]; tasks: { title: string }[] } };
+    const [{ f }] = await as<Feed>("service_role", null, "select public.calendar_feed_items() f");
+    expect(f.events.map((e) => e.title)).toEqual(["birthday"]);
+    expect(f.tasks.map((t) => t.title)).toEqual(["milk"]);
   });
 });

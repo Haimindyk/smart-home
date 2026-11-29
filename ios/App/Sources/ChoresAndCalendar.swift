@@ -353,39 +353,25 @@ struct SubscribeCalendarSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var copied = false
-    @State private var feed: URL?
-    @State private var loading = true
-    @State private var rotating = false
+    private var feed: URL? { store.backend?.calendarFeedURL }
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    if loading { HStack(spacing: 8) { ProgressView(); Text("מכינים את הקישור האישי...").foregroundStyle(Color.wellnessSecondary) } }
-                    else if let feed {
+                    if let feed {
                         Button { if var c = URLComponents(url: feed, resolvingAgainstBaseURL: false) { c.scheme = "webcal"; if let url = c.url { openURL(url) } } } label: { Label("פתיחה ביומן", systemImage: "calendar.badge.plus").font(.hb(.headline, .semibold)) }.accessibilityIdentifier("calendar-open")
                         HStack {
                             Text(feed.absoluteString).font(.footnote.monospaced()).foregroundStyle(Color.wellnessSecondary).lineLimit(2).environment(\.layoutDirection, .leftToRight).textSelection(.enabled)
                             Spacer(minLength: 8)
                             Button { UIPasteboard.general.string = feed.absoluteString; copied = true } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel("העתקת קישור היומן")
                         }
-                    } else { Button("לא הצלחנו להכין את הקישור. לנסות שוב") { Task { await load(rotate: false) } } }
-                } footer: { Text("בטלפון זה פותח את אפליקציית היומן ומציע להוסיף את הלוח כמנוי. אם לא קרה כלום, השתמשו בקישור. הקישור אישי וסודי — מי שמחזיק בו רואה את היומן.") }
+                    } else { Text("הקישור ליומן אינו זמין כרגע.").foregroundStyle(Color.wellnessSecondary) }
+                } footer: { Text("בטלפון זה פותח את אפליקציית היומן ומציע להוסיף את הלוח כמנוי. אם לא קרה כלום, השתמשו בקישור.") }
                 Section("יומן Apple (iPhone / Mac)") { Text("הגדרות ← יומן ← חשבונות ← הוספת חשבון ← אחר ← \"הוספת יומן מנוי\" ← הדביקו את הקישור.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary) }
                 Section("Google Calendar (במחשב)") { Text("היכנסו ל-calendar.google.com ← ליד \"יומנים אחרים\" לחצו על + ← \"לפי כתובת URL\" ← הדביקו את הקישור שהעתקתם.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary) }
-                if feed != nil {
-                    Section { Button(role: .destructive) { Task { await load(rotate: true) } } label: { Label(rotating ? "מחליפים..." : "החלפת קישור (הקישור הישן יפסיק לעבוד)", systemImage: "arrow.triangle.2.circlepath") }.disabled(rotating) }
-                }
             }
-            .task { await load(rotate: false) }
             .wellnessList().navigationTitle("הוספה ליומן שלי").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
         }
-    }
-    private func load(rotate: Bool) async {
-        guard let backend = store.backend, let owner = store.session?.owner else { loading = false; return }
-        if rotate { rotating = true } else if feed == nil { loading = true }
-        let url = try? await backend.calendarFeedURL(owner: owner, rotate: rotate)
-        if let url { feed = url; copied = false }
-        loading = false; rotating = false
     }
 }

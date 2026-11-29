@@ -7,11 +7,10 @@
 // in-app calendar).
 //
 // Any member can subscribe from Google/Apple/Outlook Calendar instead of
-// only ever seeing events inside this app. Subscription URLs from calendar
-// apps can't carry an Authorization header, so each member gets their own
-// secret link (?token=…, see my_calendar_feed_token() in
-// 20261130090000_household_member_auth.sql) that they can replace at any
-// time; the feed shows what that member can see in the app.
+// only ever seeing events inside this app. The feed is public by the
+// household's choice (calendar apps can't sign in, and the calendar is not
+// secret). It reads through calendar_feed_items() with the service role and
+// includes household data only, never private boards.
 //
 // This is a Deno module (Supabase Edge Runtime), not part of the Next.js
 // app's TypeScript project — see tsconfig.json / eslint.config.mjs, both of
@@ -119,26 +118,16 @@ function buildIcs(items: IcsItem[]): string {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
 
-  // Each member subscribes with their own secret link (?token=…, issued by
-  // my_calendar_feed_token()). Without a valid token there is nothing to see.
-  const token = new URL(req.url).searchParams.get("token") ?? "";
-  if (!/^[0-9a-f]{64}$/.test(token)) {
-    return new Response("not found", { status: 404, headers: CORS_HEADERS });
-  }
-
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
   const supabase = createClient(supabaseUrl, supabaseServiceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const { data: feed, error: feedError } = await supabase.rpc("calendar_feed_items", { p_token: token });
+  const { data: feed, error: feedError } = await supabase.rpc("calendar_feed_items");
   if (feedError) {
     console.error("calendar-feed: query failed", feedError);
     return new Response("calendar feed unavailable", { status: 500, headers: CORS_HEADERS });
-  }
-  if (!feed) {
-    return new Response("not found", { status: 404, headers: CORS_HEADERS });
   }
   const { events, tasks } = feed as { events: FamilyEventRow[]; tasks: TaskDueRow[] };
 
@@ -173,7 +162,7 @@ Deno.serve(async (req) => {
   return new Response(ics, {
     headers: {
       "Content-Type": "text/calendar; charset=utf-8",
-      "Cache-Control": "private, max-age=900",
+      "Cache-Control": "public, max-age=900",
       ...CORS_HEADERS,
     },
   });
