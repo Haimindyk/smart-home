@@ -97,7 +97,14 @@ struct AssistantSheet: View {
         if let me = home.me { body["memberId"] = .string(me.id) }
         switch await store.call("assistant", .object(body)) {
         case .success(let result): messages.append(Message(mine: false, text: result["reply"].stringValue ?? "אין לי תשובה כרגע.", actions: result["proposedActions"].arrayValue))
-        case .failure(let e): messages.append(Message(mine: false, text: e == .connection ? "אין חיבור לשרת. נסה שוב בעוד רגע." : "העוזר לא זמין כרגע."))
+        case .failure(let e):
+            let text: String
+            switch e {
+            case .connection: text = "אין חיבור לשרת. נסה שוב בעוד רגע."
+            case .server(429): text = "הגעת למכסת השיחות היומית עם העוזר. אפשר לנסות שוב מחר."
+            default: text = "העוזר לא זמין כרגע."
+            }
+            messages.append(Message(mine: false, text: text))
         }
     }
 }

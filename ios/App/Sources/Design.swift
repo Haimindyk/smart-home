@@ -192,12 +192,38 @@ extension View {
     deinit { monitor.cancel() }
 }
 struct OfflineBanner: View {
+    var pending = 0
+    private var text: String {
+        pending > 0 ? "אין חיבור לאינטרנט. \(pending) שינויים שמורים בטלפון ויישלחו כשהחיבור יחזור."
+                    : "אין חיבור לאינטרנט. שינויים בבית יישמרו בטלפון ויישלחו כשהחיבור יחזור."
+    }
     var body: some View {
-        Label("אין חיבור לאינטרנט. שינויים לא יישמרו עד שהחיבור יחזור.", systemImage: "wifi.slash")
+        Label(text, systemImage: "wifi.slash")
             .font(.hb(.footnote, .semibold)).foregroundStyle(Color.amberInk)
             .frame(maxWidth: .infinity).padding(.vertical, 7).padding(.horizontal, 12)
             .background(Color.amberTint)
             .accessibilityIdentifier("offline-banner")
+    }
+}
+
+/// Changes that waited offline and were then refused by the server (for example the item was deleted meanwhile).
+struct RefusedWritesBanner: View {
+    @EnvironmentObject private var home: HomeStore
+    @State private var asking = false
+    var body: some View {
+        Button { asking = true } label: {
+            Label("\(home.refusedWrites.count) שינויים לא נשמרו. הקישו לפרטים", systemImage: "exclamationmark.triangle.fill")
+                .font(.hb(.footnote, .semibold)).foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity).padding(.vertical, 7).padding(.horizontal, 12)
+                .background(Color.red.opacity(0.85))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("refused-writes-banner")
+        .confirmationDialog("השרת לא קיבל שינויים שנעשו בלי חיבור (למשל הפריט נמחק בינתיים או שאין הרשאה).", isPresented: $asking, titleVisibility: .visible) {
+            Button("לנסות שוב") { Task { await home.retryRefused() } }
+            Button("לוותר על השינויים", role: .destructive) { home.discardRefused() }
+            Button("סגירה", role: .cancel) {}
+        }
     }
 }
 

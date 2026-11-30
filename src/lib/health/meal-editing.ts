@@ -2,6 +2,9 @@
 import { useHealthStore } from "./store";
 import { type HealthRow, type MealItem, type Payload, payloadSchemas } from "./model";
 import { isAutomaticMealTitle, mealTitle } from "./meal-presentation";
+import { mealsOnDay } from "./meal-days";
+
+export { mealsOnDay, previousDay } from "./meal-days";
 
 export function editedMealData(row: HealthRow<"meals">, items: MealItem[]) {
   if (new Set(items.map((i) => i.id)).size !== items.length) throw new Error("invalid_input");
@@ -67,4 +70,13 @@ export async function saveRepeatedMeal(row: HealthRow<"meals">, data: ReturnType
     if (latest.owner === row.owner_user_id && sameEntry(saved)) return saved!;
     throw error;
   }
+}
+
+/** Logs every meal of `fromDate` again on `toDate` ("same as yesterday"). Each copy is a new meal
+ * (new ids, no photo or AI-correction identity), saved through the same offline-safe path as "add again". */
+export async function copyMealsFromDay(fromDate: string, toDate: string) {
+  const state = useHealthStore.getState();
+  const sources = mealsOnDay(state.data.meals, state.owner, fromDate);
+  for (const row of sources) await saveRepeatedMeal(row, repeatedMealData(row, toDate), crypto.randomUUID());
+  return sources.length;
 }

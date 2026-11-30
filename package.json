@@ -8,8 +8,6 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:db": "bash scripts/test-health-db.sh",
-    "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit",
     "test:wellness:ui": "node scripts/test-wellness-ui.mjs"
   },

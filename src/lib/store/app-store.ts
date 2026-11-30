@@ -6,6 +6,7 @@ import { useIdentity } from "@/lib/identity";
 import { useLocaleStore } from "@/lib/i18n/store";
 import { messages } from "@/lib/i18n/messages";
 import { enqueueMutation, type QueuedMutation } from "@/lib/offline/db";
+import { classifyWriteError } from "@/lib/offline/classify";
 import { execGenericWrite } from "@/lib/supabase/generic-write";
 import { rankAtEnd, rankBetween } from "@/lib/ordering/rank";
 import type {
@@ -238,7 +239,14 @@ async function runMutation(
   const supabase = createClient();
   const { error } = await execGenericWrite(supabase, entry);
 
-  if (error) {
+  const outcome = classifyWriteError(error);
+  if (outcome === "retry") {
+    // The connection dropped mid-write (navigator.onLine is often still true):
+    // keep the optimistic change and let the offline queue deliver it.
+    await enqueueMutation({ ...entry, createdAt: new Date().toISOString() });
+    return;
+  }
+  if (outcome === "failed") {
     rollback();
     toast.error(errorMessage);
   }
@@ -357,7 +365,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return { error: code === "pin_taken" ? "pin_taken" : "unknown" };
     }
-    const member = { ...data, pin: null };
+    const member = data as Member;
     set((s) => ({ members: { ...s.members, [member.id]: member } }));
     return { member };
   },

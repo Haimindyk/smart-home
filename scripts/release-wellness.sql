@@ -55,3 +55,57 @@ insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261118120000','apns_devices',array['Applied from reviewed Git merge; see repository migration 20261118120000_apns_devices.sql']);
 \endif
 
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130090000') as member_auth_applied \gset
+\if :member_auth_applied
+\echo 'Household member authorization already applied.'
+\else
+\ir ../supabase/migrations/20261130090000_household_member_auth.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130090000','household_member_auth',array['Applied from reviewed Git merge; see repository migration 20261130090000_household_member_auth.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130100000') as reminders_applied \gset
+\if :reminders_applied
+\echo 'Task reminders already applied.'
+\else
+\ir ../supabase/migrations/20261130100000_task_reminders.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130100000','task_reminders',array['Applied from reviewed Git merge; see repository migration 20261130100000_task_reminders.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130110000') as retention_applied \gset
+\if :retention_applied
+\echo 'Activity log retention already applied.'
+\else
+\ir ../supabase/migrations/20261130110000_activity_log_retention.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130110000','activity_log_retention',array['Applied from reviewed Git merge; see repository migration 20261130110000_activity_log_retention.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130120000') as ai_quality_applied \gset
+\if :ai_quality_applied
+\echo 'AI quality summary already applied.'
+\else
+\ir ../supabase/migrations/20261130120000_wellness_ai_quality.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130120000','wellness_ai_quality',array['Applied from reviewed Git merge; see repository migration 20261130120000_wellness_ai_quality.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130130000') as client_errors_applied \gset
+\if :client_errors_applied
+\echo 'Client error reports already applied.'
+\else
+\ir ../supabase/migrations/20261130130000_client_errors.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130130000','client_errors',array['Applied from reviewed Git merge; see repository migration 20261130130000_client_errors.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261130140000') as maintenance_applied \gset
+\if :maintenance_applied
+\echo 'Database maintenance already applied.'
+\else
+\ir ../supabase/migrations/20261130140000_db_maintenance.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261130140000','db_maintenance',array['Applied from reviewed Git merge; see repository migration 20261130140000_db_maintenance.sql']);
+\endif

@@ -58,9 +58,13 @@ real data (see "Initial data" below) the first time you point this at a fresh Su
 
 ## Architecture notes
 
-- **Single implicit workspace.** There's no `workspaces` table — the whole app is one shared
-  household, so "are you allowed to see this row" collapses to `is_member()` (see above), and
-  every other table's RLS policy is just `using (is_member())`.
+- **Single implicit workspace, signed-in members only.** There's no `workspaces` table — the
+  whole app is one shared household, so "are you allowed to see this row" collapses to
+  `is_member()`: a signed-in user linked to a `members` row (PIN sign-in through `pin-login`).
+  Private boards narrow that further (`can_access_board`). The public (anon) key has no access to
+  household tables (`20261130090000_household_member_auth.sql`); Edge Functions that act for the
+  system rather than a member (`send-push`, `calendar-feed`) use the service role, and the
+  calendar feed is a per-member secret link.
 - **Unified `tasks` table.** Regular tasks, subtasks (self-referential `parent_task_id`), and
   shopping items are the same table with nullable shopping-flavored columns (`quantity`, `price`,
   `brand`, ...). One realtime feed, one optimistic-write path, one drag-and-drop implementation —
@@ -89,7 +93,7 @@ real data (see "Initial data" below) the first time you point this at a fresh Su
 
 ## What's here vs. Phase 2
 
-Shipped: auth-free K&H workspace, dashboard with section cards (progress/pending/completed/last
+Shipped: K&H workspace (PIN sign-in per member), dashboard with section cards (progress/pending/completed/last
 edited/quick-add), unlimited sections (create/rename/reorder/delete), tasks with unlimited-depth
 subtasks and rich fields (notes, due date, priority, tags, emoji, assignee, link auto-detect),
 shopping-flavored fields, a house-chores view with daily/weekly/monthly/as-needed recurrence and
@@ -126,7 +130,8 @@ saving. Provider setup and model-quality evaluation are required before enabling
 - [Product research](docs/wellness-product-research.md)
 - [AI user journeys and design decisions](docs/wellness-ai-user-journeys.md)
 - [Configuration, quotas, privacy and merge-only releases](docs/wellness-ai-operations.md)
-- Local checks: `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm build`;
+- Local checks: `pnpm test`, `pnpm typecheck`, `pnpm lint`, `pnpm build`,
+  `pnpm dlx deno@2.9.6 check --node-modules-dir=none supabase/functions/*/index.ts`;
   after building, `pnpm test:wellness:ui` checks synthetic browser flows.
 
 ### Owned model training

@@ -483,7 +483,6 @@ export type Database = {
           is_ai_companion_target: boolean
           last_chat_at: string | null
           locale: string
-          pin: string | null
           updated_at: string
           user_id: string | null
         }
@@ -499,7 +498,6 @@ export type Database = {
           is_ai_companion_target?: boolean
           last_chat_at?: string | null
           locale?: string
-          pin?: string | null
           updated_at?: string
           user_id?: string | null
         }
@@ -515,7 +513,6 @@ export type Database = {
           is_ai_companion_target?: boolean
           last_chat_at?: string | null
           locale?: string
-          pin?: string | null
           updated_at?: string
           user_id?: string | null
         }

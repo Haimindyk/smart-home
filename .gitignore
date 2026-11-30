@@ -60,3 +60,4 @@ next-env.d.ts
 /ios/**/.swiftpm/
 /ios/**/DerivedData/
 *.xcuserstate
+deno.lock

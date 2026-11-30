@@ -9,6 +9,7 @@ import { useRealtimeSync } from "@/lib/realtime/use-realtime-sync";
 import { IdentityGate } from "@/components/identity/identity-gate";
 import { InstallBanner } from "@/components/pwa/install-banner";
 import { GlobalSearch } from "@/components/search/global-search";
+import { ErrorReporter } from "@/components/common/error-reporter";
 
 function DirSync() {
   const locale = useLocaleStore((s) => s.locale);
@@ -29,6 +30,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
       <TooltipProvider>
         <DirSync />
+        <ErrorReporter />
         <DataBoot>
           <IdentityGate>
             <InstallBanner />

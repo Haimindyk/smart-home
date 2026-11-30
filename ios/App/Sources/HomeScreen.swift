@@ -598,6 +598,7 @@ struct TaskEditorSheet: View {
                         Toggle("הגדרת מועד", isOn: $hasDue.animation()).tint(Color.wellnessPrimary)
                         if hasDue { DatePicker("מועד", selection: $due).environment(\.locale, Locale(identifier: "he_IL")) }
                     }
+                    if !task.isCompleted { ReminderSection(task: task) }
                     Section("מי אחראי") {
                         ForEach(home.members) { m in
                             Button { if assignees.contains(m.id) { assignees.remove(m.id) } else { assignees.insert(m.id) } } label: {
@@ -648,6 +649,47 @@ struct TaskEditorSheet: View {
             if section.kind == "shopping" { t.quantity = qty; t.unit = unit.isEmpty ? nil : unit }
         }
         dismiss()
+    }
+}
+
+/// "Remind me": one notification to me only, at a time I pick (the web app's reminder picker).
+struct ReminderSection: View {
+    @EnvironmentObject private var home: HomeStore
+    let task: HTask
+    @State private var custom = Date().addingTimeInterval(3600)
+    @State private var choosing = false
+    @State private var busy = false
+    private static let format: Date.FormatStyle = .dateTime.day().month().hour().minute().locale(Locale(identifier: "he_IL"))
+    private var presets: [(String, Date)] {
+        let now = Date(), calendar = Calendar.current
+        var list: [(String, Date)] = [("בעוד שעה", now.addingTimeInterval(3600))]
+        if let tonight = calendar.date(bySettingHour: 20, minute: 0, second: 0, of: now), tonight.timeIntervalSince(now) > 3600 { list.append(("הערב ב־20:00", tonight)) }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) { list.append(("מחר ב־09:00", morning)) }
+        return list
+    }
+    var body: some View {
+        Section {
+            if let at = home.reminders[task.id] {
+                HStack {
+                    Label("תזכורת ב־\(at.formatted(Self.format))", systemImage: "bell.fill")
+                    Spacer()
+                    Button("ביטול") { set(nil) }.disabled(busy)
+                }
+            } else {
+                let options = presets
+                ForEach(options.indices, id: \.self) { i in Button(options[i].0) { set(options[i].1) }.disabled(busy) }
+                Button("בחירת מועד…") { choosing.toggle() }.disabled(busy)
+                if choosing {
+                    DatePicker("מועד", selection: $custom, in: Date()..., displayedComponents: [.date, .hourAndMinute]).environment(\.locale, Locale(identifier: "he_IL"))
+                    Button("קבע תזכורת") { set(custom) }.disabled(busy)
+                }
+            }
+        } header: { Text("תזכיר לי") } footer: { Text("התזכורת תגיע רק אליך, פעם אחת.") }
+        .task { await home.loadReminders() }
+    }
+    private func set(_ date: Date?) {
+        busy = true
+        Task { _ = await home.setReminder(task, at: date); busy = false; choosing = false }
     }
 }
 

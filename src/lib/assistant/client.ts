@@ -14,7 +14,17 @@ export async function askAssistant(input: {
   const { data, error } = await supabase.functions.invoke("assistant", {
     body: { intent: "chat", ...input },
   });
-  if (error) return { error: "assistant_unreachable" };
+  if (error) {
+    // Non-2xx answers (rate_limited 429, unauthorized 401, ...) arrive as an
+    // error whose context is the HTTP response; keep the server's code so the
+    // dialog can say what actually happened.
+    const response = (error as { context?: unknown }).context;
+    if (response instanceof Response) {
+      const payload = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      if (typeof payload?.error === "string") return { error: payload.error };
+    }
+    return { error: "assistant_unreachable" };
+  }
   if (data?.error) return { error: data.error as string };
   return data as AssistantResponse;
 }
