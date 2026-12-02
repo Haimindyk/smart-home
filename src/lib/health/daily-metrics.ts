@@ -10,10 +10,18 @@ export function useDailyMetrics(from: string, to: string): DailyMetrics {
   const [metrics, setMetrics] = useState<DailyMetrics>({});
   useEffect(() => {
     let cancelled = false;
-    void (createClient().from("health_daily_metrics" as never) as unknown as ReturnType<ReturnType<typeof createClient>["from"]>)
-      .select("date, data")
-      .gte("date", from)
-      .lte("date", to)
+    // Optional data: a missing table, an offline device or an unexpected client must never break the screen.
+    let query: PromiseLike<{ data: unknown }>;
+    try {
+      query = (createClient().from("health_daily_metrics" as never) as unknown as ReturnType<ReturnType<typeof createClient>["from"]>)
+        .select("date, data")
+        .gte("date", from)
+        .lte("date", to);
+    } catch {
+      return;
+    }
+    void Promise.resolve(query)
+      .catch(() => ({ data: null }))
       .then(({ data }: { data: unknown }) => {
         if (cancelled || !Array.isArray(data)) return;
         const out: DailyMetrics = {};

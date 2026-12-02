@@ -152,7 +152,17 @@ export const uploadMealImage = async () => {
     await new Promise((r) => setTimeout(r, 350));
   return `${useHealthStore.getState().owner}/test.jpg`;
 };
+// A chainable stand-in for supabase-js table queries: every filter returns the query, and awaiting it gives no rows.
+const emptyQuery = (): Record<string, unknown> => {
+  const query: Record<string, unknown> = {};
+  for (const name of ["select", "eq", "neq", "gte", "lte", "in", "is", "order", "limit", "single", "maybeSingle", "insert", "update", "delete", "upsert"])
+    query[name] = () => query;
+  query.then = (resolve: (value: { data: unknown[]; error: null }) => unknown) => Promise.resolve({ data: [], error: null }).then(resolve);
+  return query;
+};
 export const createClient = () => ({
+  from: () => emptyQuery(),
+  rpc: async () => ({ data: null, error: { message: "not available in the synthetic browser test" } }),
   storage: {
     from: () => ({
       createSignedUrl: async () => ({ data: { signedUrl: "" } }),
