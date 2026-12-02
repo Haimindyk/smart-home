@@ -38,6 +38,17 @@ final class HomeStore: ObservableObject {
 
     var me: HMember? { members.first { $0.id == app?.session?.member } }
     var timeZone: TimeZone { app?.timeZone ?? .current }
+    /// Categories as shown on the home screen: their own order, with the ones that have nothing open moved to the end.
+    var displaySections: [HSection] {
+        let empty = Set(sections.filter { section in
+            switch section.kind {
+            case "chores": return !chores.contains { $0.sectionID == section.id }
+            case "info": return !tasks.contains { $0.sectionID == section.id }
+            default: return !tasks.contains { $0.sectionID == section.id && !$0.isCompleted }
+            }
+        }.map(\.id))
+        return sections.filter { !empty.contains($0.id) } + sections.filter { empty.contains($0.id) }
+    }
     var currentSection: HSection? { sections.first { $0.id == selectedSectionID } ?? sections.first }
     func member(_ id: String?) -> HMember? { id.flatMap { id in members.first { $0.id == id } } }
     func tasks(in section: String) -> [HTask] { tasks.filter { $0.sectionID == section }.sorted { $0.position < $1.position } }

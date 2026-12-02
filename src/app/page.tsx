@@ -15,6 +15,7 @@ import { useAppStore } from "@/lib/store/app-store";
 import { useIdentity } from "@/lib/identity";
 import { useLocaleStore, useT } from "@/lib/i18n/store";
 import { sortByPosition } from "@/lib/ordering/rank";
+import { emptyLast } from "@/lib/sections/order";
 
 const GREETINGS = {
   he: { morning: "בוקר טוב", afternoon: "צהריים טובים", evening: "ערב טוב", night: "לילה טוב" },
@@ -37,12 +38,15 @@ export default function DashboardPage() {
   const actingMemberId = useIdentity((s) => s.actingMemberId);
   const members = useAppStore((s) => s.members);
   const sectionsById = useAppStore((s) => s.sections);
+  const tasksById = useAppStore((s) => s.tasks);
+  const choresById = useAppStore((s) => s.chores);
   const hydrated = useAppStore((s) => s.hydrated);
   const me = actingMemberId ? members[actingMemberId] : undefined;
 
+  // Categories with nothing open sink to the bottom on their own (display only; the saved order is kept).
   const sections = useMemo(
-    () => sortByPosition(Object.values(sectionsById).filter((s) => !s.deleted_at)),
-    [sectionsById]
+    () => emptyLast(sortByPosition(Object.values(sectionsById).filter((s) => !s.deleted_at)), Object.values(tasksById), Object.values(choresById)),
+    [sectionsById, tasksById, choresById]
   );
 
   return (

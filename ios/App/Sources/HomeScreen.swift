@@ -117,7 +117,7 @@ struct HomeScreen: View {
                         wellnessCard
                         AssistantCards()
                         if home.sections.isEmpty && !home.loading { ContentUnavailableView { Label("אין עדיין מדורים", systemImage: "square.grid.2x2") } description: { Text("מדורים מארגנים את הבית: קניות, משימות, תחזוקה ועוד.") } actions: { Button { sheet = .newSection } label: { Label("מדור חדש", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary) } }
-                        ForEach(home.sections) { SectionPanel(section: $0).id($0.id) }
+                        ForEach(home.displaySections) { SectionPanel(section: $0).id($0.id) }
                         Color.clear.frame(height: 110)
                     }.padding(.horizontal, 16).padding(.top, 6).shimmer(home.loading && home.sections.isEmpty)
                 }
@@ -239,7 +239,7 @@ struct HomeScreen: View {
         ScrollViewReader { tabs in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(home.sections) { section in
+                    ForEach(home.displaySections) { section in
                         let selected = section.id == home.currentSection?.id
                         Button {
                             jumping = true; home.selectedSectionID = section.id
