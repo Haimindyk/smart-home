@@ -186,19 +186,25 @@ final class HomeStore: ObservableObject {
     func discardRefused() { refusedWrites = []; refusedFile.save(refusedWrites) }
 
     // MARK: "Remind me" (the signed-in member's own reminders, see the web app's reminder picker)
-    @Published private(set) var reminders: [String: Date] = [:]
+    /// My pending reminders by task id.
+    @Published private(set) var reminders: [String: [Backend.Reminder]] = [:]
     func loadReminders() async {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
-        if let pending = try? await backend.pendingReminders(owner: owner), app.session?.owner == owner { reminders = pending }
+        if let pending = try? await backend.pendingReminders(owner: owner), app.session?.owner == owner { reminders = Dictionary(grouping: pending, by: \.taskID) }
     }
-    /// Sets (date) or clears (nil) my reminder for a task. Needs a connection: the server sends the reminder.
-    func setReminder(_ task: HTask, at date: Date?) async -> Bool {
+    /// Adds a reminder for a task: at a time (once / "daily" / "weekly"), or `beforeDueMinutes` before its due date.
+    /// Needs a connection: the server sends the reminder.
+    func addReminder(_ task: HTask, at date: Date, repeatRule: String = "none", beforeDueMinutes: Int? = nil) async -> Bool {
         guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
         do {
-            if let date { try await backend.setReminder(taskID: task.id, memberID: me.id, at: date, owner: owner); reminders[task.id] = date }
-            else { try await backend.clearReminder(taskID: task.id, owner: owner); reminders[task.id] = nil }
-            return true
+            try await backend.addReminder(taskID: task.id, memberID: me.id, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDueMinutes, owner: owner)
+            await loadReminders(); return true
         } catch { self.error = "לא הצלחנו לשמור את התזכורת. בדקו חיבור ונסו שוב."; return false }
+    }
+    func removeReminder(_ reminder: Backend.Reminder) async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        do { try await backend.deleteReminder(id: reminder.id, owner: owner); reminders[reminder.taskID]?.removeAll { $0.id == reminder.id } }
+        catch { self.error = "לא הצלחנו למחוק את התזכורת. בדקו חיבור ונסו שוב." }
     }
 
     func loadActivity() async {

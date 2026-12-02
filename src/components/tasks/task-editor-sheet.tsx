@@ -246,7 +246,7 @@ export function TaskEditorSheet({
                 </div>
               )}
 
-              {!local.is_completed && <ReminderPicker taskId={local.id} />}
+              {!local.is_completed && <ReminderPicker taskId={local.id} dueAt={local.due_at} />}
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="grid gap-2">

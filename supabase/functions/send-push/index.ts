@@ -187,7 +187,17 @@ type ReminderPayload = {
   task_id: string;
   title: string | null;
   emoji: string | null;
+  due_at?: string | null;
+  repeat?: "none" | "daily" | "weekly";
+  before_due_minutes?: number | null;
 };
+
+/** "מחר 09:00" style text for the due date in a reminder, in the household's time zone. */
+function dueText(dueAt: string, english: boolean): string {
+  const date = new Date(dueAt);
+  const fmt = new Intl.DateTimeFormat(english ? "en-GB" : "he-IL", { timeZone: "Asia/Jerusalem", weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+  return english ? `due ${fmt.format(date)}` : `מועד: ${fmt.format(date)}`;
+}
 
 // deno-lint-ignore no-explicit-any
 async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{ sent: number; skipped: number }> {
@@ -197,9 +207,13 @@ async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{
     supabase.from("apns_devices").select("id, member_id, token, environment").eq("member_id", reminder.member_id),
   ]);
   const english = (member as { locale?: string | null } | null)?.locale === "en";
+  const what = [reminder.emoji, reminder.title].filter(Boolean).join(" ") || (english ? "Your task" : "המשימה שלך");
+  const when = reminder.due_at ? dueText(reminder.due_at, english) : null;
   const note = {
-    title: english ? "⏰ Reminder" : "⏰ תזכורת",
-    body: truncateForPush([reminder.emoji, reminder.title].filter(Boolean).join(" ") || (english ? "Your task" : "המשימה שלך")),
+    title: reminder.repeat && reminder.repeat !== "none"
+      ? (english ? "🔁 Reminder" : "🔁 תזכורת")
+      : (english ? "⏰ Reminder" : "⏰ תזכורת"),
+    body: truncateForPush(when ? `${what} · ${when}` : what),
     tag: `reminder-${reminder.task_id}`,
   };
   let sent = 0;

@@ -701,14 +701,19 @@ struct TaskEditorSheet: View {
     }
 }
 
-/// "Remind me": one notification to me only, at a time I pick (the web app's reminder picker).
+/// "Remind me": notifications to me only — once, every day, every week, or before the due date (the web app's picker).
 struct ReminderSection: View {
     @EnvironmentObject private var home: HomeStore
     let task: HTask
+    @State private var mode = "once"
     @State private var custom = Date().addingTimeInterval(3600)
-    @State private var choosing = false
+    @State private var repeatTime = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var weekday = Calendar.current.component(.weekday, from: Date())
     @State private var busy = false
     private static let format: Date.FormatStyle = .dateTime.day().month().hour().minute().locale(Locale(identifier: "he_IL"))
+    private static let time: Date.FormatStyle = .dateTime.hour().minute().locale(Locale(identifier: "he_IL"))
+    private static let days = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
+    private static let beforeDue = [(60, "שעה לפני"), (1440, "יום לפני"), (2880, "יומיים לפני"), (10080, "שבוע לפני")]
     private var presets: [(String, Date)] {
         let now = Date(), calendar = Calendar.current
         var list: [(String, Date)] = [("בעוד שעה", now.addingTimeInterval(3600))]
@@ -716,29 +721,59 @@ struct ReminderSection: View {
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) { list.append(("מחר ב־09:00", morning)) }
         return list
     }
+    private func describe(_ r: Backend.Reminder) -> String {
+        if let minutes = r.beforeDueMinutes { return (Self.beforeDue.first { $0.0 == minutes }?.1 ?? "לפני המועד") + " · " + r.remindAt.formatted(Self.format) }
+        switch r.repeatRule {
+        case "daily": return "כל יום ב־" + r.remindAt.formatted(Self.time)
+        case "weekly": return "כל שבוע ביום " + Self.days[(Calendar.current.component(.weekday, from: r.remindAt) - 1) % 7] + " ב־" + r.remindAt.formatted(Self.time)
+        default: return r.remindAt.formatted(Self.format)
+        }
+    }
+    /// First time on or after now at the chosen time of day (and weekday, 1 = Sunday, for weekly).
+    private func firstOccurrence(weekly: Bool) -> Date {
+        let calendar = Calendar.current, now = Date()
+        var parts = calendar.dateComponents([.hour, .minute], from: repeatTime)
+        if weekly { parts.weekday = weekday }
+        return calendar.nextDate(after: now, matching: parts, matchingPolicy: .nextTime) ?? now.addingTimeInterval(86_400)
+    }
     var body: some View {
         Section {
-            if let at = home.reminders[task.id] {
+            ForEach(home.reminders[task.id] ?? []) { r in
                 HStack {
-                    Label("תזכורת ב־\(at.formatted(Self.format))", systemImage: "bell.fill")
+                    Label(describe(r), systemImage: r.repeatRule == "none" ? "bell.fill" : "repeat")
                     Spacer()
-                    Button("ביטול") { set(nil) }.disabled(busy)
-                }
-            } else {
-                let options = presets
-                ForEach(options.indices, id: \.self) { i in Button(options[i].0) { set(options[i].1) }.disabled(busy) }
-                Button("בחירת מועד…") { choosing.toggle() }.disabled(busy)
-                if choosing {
-                    DatePicker("מועד", selection: $custom, in: Date()..., displayedComponents: [.date, .hourAndMinute]).environment(\.locale, Locale(identifier: "he_IL"))
-                    Button("קבע תזכורת") { set(custom) }.disabled(busy)
+                    Button { busy = true; Task { await home.removeReminder(r); busy = false } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.wellnessSecondary) }
+                        .buttonStyle(.plain).disabled(busy).accessibilityLabel("ביטול התזכורת")
                 }
             }
-        } header: { Text("תזכיר לי") } footer: { Text("התזכורת תגיע רק אליך, פעם אחת.") }
+            Picker("סוג", selection: $mode) {
+                Text("פעם אחת").tag("once"); Text("כל יום").tag("daily"); Text("כל שבוע").tag("weekly")
+                if task.dueAt != nil { Text("לפני המועד").tag("beforeDue") }
+            }.pickerStyle(.segmented).accessibilityIdentifier("reminder-mode")
+            switch mode {
+            case "daily", "weekly":
+                if mode == "weekly" {
+                    Picker("יום", selection: $weekday) { ForEach(1...7, id: \.self) { Text(Self.days[$0 - 1]).tag($0) } }
+                }
+                DatePicker("שעה", selection: $repeatTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL"))
+                Button("קבע תזכורת חוזרת") { add(firstOccurrence(weekly: mode == "weekly"), repeatRule: mode) }.disabled(busy).accessibilityIdentifier("reminder-repeat-set")
+            case "beforeDue":
+                if let due = task.dueAt {
+                    let options = Self.beforeDue.filter { due.addingTimeInterval(-Double($0.0) * 60) > Date() }
+                    ForEach(options.indices, id: \.self) { i in Button(options[i].1) { add(Date(), beforeDue: options[i].0) }.disabled(busy) }
+                }
+            default:
+                let options = presets
+                ForEach(options.indices, id: \.self) { i in Button(options[i].0) { add(options[i].1) }.disabled(busy) }
+                DatePicker("מועד אחר", selection: $custom, in: Date()..., displayedComponents: [.date, .hourAndMinute]).environment(\.locale, Locale(identifier: "he_IL"))
+                Button("קבע תזכורת") { add(custom) }.disabled(busy)
+            }
+        } header: { Text("תזכיר לי") } footer: { Text("התזכורות מגיעות רק אליך. תזכורת חוזרת נעצרת כשהמשימה מסומנת כבוצעה.") }
         .task { await home.loadReminders() }
     }
-    private func set(_ date: Date?) {
+    private func add(_ date: Date, repeatRule: String = "none", beforeDue: Int? = nil) {
         busy = true
-        Task { _ = await home.setReminder(task, at: date); busy = false; choosing = false }
+        Task { _ = await home.addReminder(task, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDue); busy = false }
     }
 }
 

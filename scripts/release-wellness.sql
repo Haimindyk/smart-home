@@ -136,3 +136,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261202110000','section_tools',array['Applied from reviewed Git merge; see repository migration 20261202110000_section_tools.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202120000') as flexible_reminders_applied \gset
+\if :flexible_reminders_applied
+\echo 'Flexible reminders already applied.'
+\else
+\ir ../supabase/migrations/20261202120000_flexible_reminders.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202120000','flexible_reminders',array['Applied from reviewed Git merge; see repository migration 20261202120000_flexible_reminders.sql']);
+\endif

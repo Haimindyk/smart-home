@@ -208,7 +208,7 @@ function TaskRowContent({
   const createTask = useAppStore((s) => s.createTask);
   const actingMemberId = useIdentity((s) => s.actingMemberId);
   const t = useT();
-  const hasReminder = useReminders((st) => Boolean(st.byTask[node.id]));
+  const hasReminder = useReminders((st) => Boolean(st.byTask[node.id]?.length));
   const locale = useLocaleStore((s) => s.locale);
   const dateLocale = locale === "he" ? "he-IL" : "en-US";
   const [expanded, setExpanded] = useState(true);
