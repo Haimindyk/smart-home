@@ -145,3 +145,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261202120000','flexible_reminders',array['Applied from reviewed Git merge; see repository migration 20261202120000_flexible_reminders.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202130000') as task_comments_applied \gset
+\if :task_comments_applied
+\echo 'Task comments already applied.'
+\else
+\ir ../supabase/migrations/20261202130000_task_comments.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202130000','task_comments',array['Applied from reviewed Git merge; see repository migration 20261202130000_task_comments.sql']);
+\endif

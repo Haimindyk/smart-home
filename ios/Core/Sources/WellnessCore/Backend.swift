@@ -208,6 +208,35 @@ public actor Backend {
         return board
     }
 
+    // MARK: Task conversation (task_comments)
+    public struct TaskComment: Equatable, Sendable, Identifiable {
+        public let id: String, taskID: String, authorID: String, body: String, createdAt: Date
+    }
+    public func taskComments(taskID: String, owner: String) async throws -> [TaskComment] {
+        guard UUID(uuidString: taskID) != nil else { throw BackendError.invalidResponse }
+        let (data, status) = try await authorized("/rest/v1/task_comments", expectedOwner: owner,
+                                                  query: [.init(name: "select", value: "id,task_id,author_id,body,created_at"), .init(name: "task_id", value: "eq.\(taskID)"), .init(name: "order", value: "created_at.asc"), .init(name: "limit", value: "200")])
+        guard status == 200 else { throw BackendError.server(status) }
+        return try json(data).arrayValue.compactMap { row in
+            guard let id = row["id"].stringValue, let task = row["task_id"].stringValue, let author = row["author_id"].stringValue,
+                  let body = row["body"].stringValue, let at = Self.parseTimestamp(row["created_at"].stringValue) else { return nil }
+            return TaskComment(id: id, taskID: task, authorID: author, body: body, createdAt: at)
+        }
+    }
+    /// Posts a message on a task as the signed-in member; the server pushes it to the people on the task.
+    public func addTaskComment(taskID: String, authorID: String, body: String, owner: String) async throws {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard UUID(uuidString: taskID) != nil, UUID(uuidString: authorID) != nil, !text.isEmpty, text.count <= 2000 else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/rest/v1/task_comments", method: "POST", expectedOwner: owner,
+                                               body: .object(["task_id": .string(taskID), "author_id": .string(authorID), "body": .string(text)]))
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    public func deleteTaskComment(id: String, owner: String) async throws {
+        guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/rest/v1/task_comments", method: "DELETE", expectedOwner: owner, query: [.init(name: "id", value: "eq.\(id)")])
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+
     // MARK: "Remind me" (task_reminders: the signed-in member's own reminders)
     public struct Reminder: Equatable, Sendable, Identifiable {
         public let id: String, taskID: String, remindAt: Date, repeatRule: String, beforeDueMinutes: Int?

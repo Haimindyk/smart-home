@@ -119,9 +119,9 @@ final class HomeStore: ObservableObject {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
         if realtime == nil {
             realtime = HouseholdRealtime(root: backend.realtimeRoot, publicKey: backend.realtimePublicKey,
-                                         tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members"],
+                                         tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members", "task_comments"],
                                          token: { await backend.accessToken(owner: owner) },
-                                         onChange: { [weak self] in Task { @MainActor in await self?.refreshIfLive() } })
+                                         onChange: { [weak self] in Task { @MainActor in self?.liveChanges += 1; await self?.refreshIfLive() } })
         }
         realtime?.start()
     }
@@ -184,6 +184,24 @@ final class HomeStore: ObservableObject {
         await refresh()
     }
     func discardRefused() { refusedWrites = []; refusedFile.save(refusedWrites) }
+
+    /// Bumped on every live change from another device, so an open task conversation reloads.
+    @Published private(set) var liveChanges = 0
+
+    // MARK: Task conversation
+    func comments(for task: HTask) async -> [Backend.TaskComment]? {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
+        return try? await backend.taskComments(taskID: task.id, owner: owner)
+    }
+    func postComment(_ body: String, on task: HTask) async -> Bool {
+        guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
+        do { try await backend.addTaskComment(taskID: task.id, authorID: me.id, body: body, owner: owner); return true }
+        catch { self.error = "לא הצלחנו לשלוח את ההודעה. בדקו חיבור ונסו שוב."; return false }
+    }
+    func deleteComment(_ comment: Backend.TaskComment) async -> Bool {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return false }
+        return (try? await backend.deleteTaskComment(id: comment.id, owner: owner)) != nil
+    }
 
     // MARK: "Remind me" (the signed-in member's own reminders, see the web app's reminder picker)
     /// My pending reminders by task id.

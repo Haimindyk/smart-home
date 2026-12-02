@@ -49,7 +49,7 @@ export async function setupHousehold(migrations: string[]) {
     create table public.board_members(board_id uuid references public.boards(id), member_id uuid references public.members(id), primary key(board_id, member_id));
     create table public.sections(id uuid primary key, name text, board_id uuid references public.boards(id), deleted_at timestamptz);
     create table public.tasks(id uuid primary key default gen_random_uuid(), section_id uuid references public.sections(id), title text,
-      emoji text, notes text, is_note boolean default false, is_completed boolean default false, due_at timestamptz, due_end_at timestamptz, deleted_at timestamptz, updated_at timestamptz default now());
+      emoji text, notes text, is_note boolean default false, is_completed boolean default false, created_by uuid, assignee_member_ids uuid[] default '{}', due_at timestamptz, due_end_at timestamptz, deleted_at timestamptz, updated_at timestamptz default now());
     create table public.family_events(id uuid primary key default gen_random_uuid(), title text, emoji text, event_date date, end_date date,
       recurrence text default 'none', notes text, deleted_at timestamptz, updated_at timestamptz default now());
     create table public.ai_private_messages(id uuid primary key default gen_random_uuid(), member_id uuid references public.members(id), body text);

@@ -633,6 +633,7 @@ struct TaskEditorSheet: View {
                         }
                     }
                     if !task.isCompleted { ReminderSection(task: task) }
+                    TaskChatSection(task: task)
                     Section("מי אחראי") {
                         ForEach(home.members) { m in
                             Button { if assignees.contains(m.id) { assignees.remove(m.id) } else { assignees.insert(m.id) } } label: {
@@ -774,6 +775,48 @@ struct ReminderSection: View {
     private func add(_ date: Date, repeatRule: String = "none", beforeDue: Int? = nil) {
         busy = true
         Task { _ = await home.addReminder(task, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDue); busy = false }
+    }
+}
+
+/// A short conversation on a task ("which conditioner?"); each message is pushed at once to the people on the task.
+struct TaskChatSection: View {
+    @EnvironmentObject private var home: HomeStore
+    let task: HTask
+    @State private var comments: [Backend.TaskComment] = []
+    @State private var draft = ""
+    @State private var sending = false
+    var body: some View {
+        Section {
+            if comments.isEmpty { Text("אפשר לשאול כאן שאלה על המשימה (למשל ״איזה מרכך?״).").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) }
+            ForEach(comments) { c in
+                let mine = c.authorID == home.me?.id
+                HStack(alignment: .top, spacing: 8) {
+                    MemberAvatar(member: home.member(c.authorID), size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text((home.member(c.authorID)?.name ?? "?") + " · " + c.createdAt.formatted(.relative(presentation: .named))).font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary)
+                        Text(c.body).font(.hb(.body)).foregroundStyle(Color.wellnessInk)
+                    }
+                }
+                .swipeActions { if mine { Button(role: .destructive) { Task { if await home.deleteComment(c) { comments.removeAll { $0.id == c.id } } } } label: { Label("מחיקה", systemImage: "trash") } } }
+            }
+            HStack(alignment: .bottom) {
+                TextField("כתבו הודעה…", text: $draft, axis: .vertical).lineLimit(1...4).accessibilityIdentifier("task-chat-field")
+                Button { send() } label: { Image(systemName: "paperplane.fill").frame(width: 36, height: 36) }
+                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("שליחה").accessibilityIdentifier("task-chat-send")
+            }
+        } header: { Text("שיחה על המשימה") } footer: { Text("ההודעה נשלחת מיד כהתראה למי שמשויך למשימה, למי שיצר אותה ולמי שכבר כתב כאן.") }
+        .task(id: home.liveChanges) { if let loaded = await home.comments(for: task) { comments = loaded } }
+    }
+    private func send() {
+        let text = draft
+        sending = true
+        Task {
+            if await home.postComment(text, on: task) {
+                draft = ""
+                if let loaded = await home.comments(for: task) { comments = loaded }
+            }
+            sending = false
+        }
     }
 }
 

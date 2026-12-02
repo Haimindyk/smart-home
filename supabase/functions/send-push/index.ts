@@ -199,6 +199,63 @@ function dueText(dueAt: string, english: boolean): string {
   return english ? `due ${fmt.format(date)}` : `מועד: ${fmt.format(date)}`;
 }
 
+type CommentPayload = {
+  kind: "comment";
+  comment_id: string;
+  task_id: string;
+  author_id: string;
+  task_title: string | null;
+  body: string;
+  recipient_ids: string[];
+};
+
+// deno-lint-ignore no-explicit-any
+async function sendComment(supabase: any, comment: CommentPayload): Promise<{ sent: number; skipped: number }> {
+  const recipients = (comment.recipient_ids ?? []).filter((id) => id && id !== comment.author_id);
+  if (!recipients.length) return { sent: 0, skipped: 0 };
+  const [{ data: author }, { data: prefsRows }, { data: subscriptions }, { data: devices }] = await Promise.all([
+    supabase.from("members").select("display_name, avatar_emoji, avatar_photo_url").eq("id", comment.author_id).maybeSingle(),
+    supabase.from("notification_prefs").select("member_id, muted").in("member_id", recipients),
+    supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").in("member_id", recipients),
+    supabase.from("apns_devices").select("id, member_id, token, environment").in("member_id", recipients),
+  ]);
+  const muted = new Set(((prefsRows ?? []) as { member_id: string; muted: boolean }[]).filter((p) => p.muted).map((p) => p.member_id));
+  const who = author ? [author.avatar_emoji, author.display_name].filter(Boolean).join(" ") : "K&H";
+  const note = {
+    title: `💬 ${who}${comment.task_title ? ` · ${comment.task_title}` : ""}`,
+    body: truncateForPush(comment.body),
+    tag: `comment-${comment.task_id}`,
+    icon: author?.avatar_photo_url ?? undefined,
+  };
+  let sent = 0;
+  let skipped = 0;
+  for (const sub of (subscriptions ?? []) as PushSubscriptionRow[]) {
+    if (!sub.member_id || muted.has(sub.member_id)) { skipped++; continue; }
+    try {
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify({ ...note, url: "/" }));
+      sent++;
+    } catch (err) {
+      const statusCode = (err as { statusCode?: number })?.statusCode;
+      if (statusCode === 410 || statusCode === 404) await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+      skipped++;
+    }
+  }
+  for (const device of (devices ?? []) as ApnsDeviceRow[]) {
+    if (!device.member_id || muted.has(device.member_id)) { skipped++; continue; }
+    try {
+      const result = await sendApns(device, note);
+      if (result === "ok") sent++;
+      else {
+        if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);
+        skipped++;
+      }
+    } catch {
+      skipped++;
+    }
+  }
+  return { sent, skipped };
+}
+
 // deno-lint-ignore no-explicit-any
 async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{ sent: number; skipped: number }> {
   const [{ data: member }, { data: subscriptions }, { data: devices }] = await Promise.all([
@@ -286,6 +343,11 @@ Deno.serve(async (req) => {
   const reminder = activity as unknown as ReminderPayload;
   if (reminder.kind === "reminder") {
     return json(await sendReminder(supabase, reminder));
+  }
+  // A message in a task's chat (notify_task_comment): to the people the database picked, straight away.
+  const comment = activity as unknown as CommentPayload;
+  if (comment.kind === "comment") {
+    return json(await sendComment(supabase, comment));
   }
 
   const { entity_type: entityType, entity_id: entityId, action, actor_id: actorId, summary } = activity;
