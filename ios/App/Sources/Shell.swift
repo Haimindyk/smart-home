@@ -57,6 +57,8 @@ struct RootShell: View {
             NavigationStack { MealDetailScreen(initial: meal) }.environmentObject(store).presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $analysis.presenting) { MealReviewSheet(center: analysis).environmentObject(store).presentationDragIndicator(.visible) }
+        // The AI asked a question while the camera screen was closed: answer from the banner.
+        .sheet(isPresented: Binding(get: { analysis.answering && !addingMeal }, set: { analysis.answering = $0 })) { MealQuestionSheet(center: analysis).environmentObject(store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
         .overlay(alignment: .bottom) { MealAnalysisBanner(center: analysis).padding(.bottom, 104).animation(.snappy, value: analysis.phase) }
         .sheet(isPresented: $addingTask) { QuickAddSheet().environmentObject(home).presentationDetents([.medium]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $addingEvent) { EventEditorSheet(event: nil).environmentObject(home).presentationDragIndicator(.visible) }

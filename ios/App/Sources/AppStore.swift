@@ -674,7 +674,8 @@ final class AppStore: ObservableObject {
             return session?.owner == owner ? .success(result) : .failure(.sessionChanged)
         } catch let error as BackendError { return .failure(error) } catch { return .failure(.connection) }
     }
-    enum AnalysisOutcome { case ready(MealAnalysis); case failed(String) }
+    /// `clarify`: the AI needs one more detail (for example the portion size) before it can estimate anything.
+    enum AnalysisOutcome { case ready(MealAnalysis); case clarify(String); case failed(String) }
     var isFixture: Bool { isFixtureSession }
     func reportError(_ message: String) { error = message }
     /// Uploads the photo and analyzes it (used by the older "meal from photo" sheet).
@@ -685,6 +686,7 @@ final class AppStore: ObservableObject {
             switch await runMealAnalysis(imagePath: path, requestID: UUID().uuidString.lowercased(), description: description) {
             case .ready(let analysis): return analysis
             case .failed(let message): if !message.isEmpty, session?.owner == owner { self.error = message }; return nil
+            case .clarify(let question): if session?.owner == owner { self.error = "צריך פרט נוסף: " + question }; return nil
             }
         } catch { if session?.owner == owner { self.error = "הניתוח לא הושלם. בדוק חיבור ונסה שוב." }; return nil }
     }
@@ -712,7 +714,12 @@ final class AppStore: ObservableObject {
                     if let assumption = item["assumption"].stringValue { fields["assumption"] = .string(assumption) }
                     return .object(fields)
                 }
-                guard let analysisId = raw["analysisId"].stringValue, !items.isEmpty else { return .failed("לא הצלחנו לזהות את הארוחה. אפשר לנסות תמונה אחרת או להוסיף ידנית.") }
+                if items.isEmpty, raw["needsClarification"].boolValue == true, let question = raw["question"].stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty {
+                    return .clarify(question)
+                }
+                guard let analysisId = raw["analysisId"].stringValue, !items.isEmpty else {
+                    return .failed(imagePath == nil ? "לא הצלחנו לזהות מה אכלת מהתיאור. אפשר לפרט יותר (מה, כמה ואיך הוכן) או להוסיף ידנית." : "לא הצלחנו לזהות את הארוחה. אפשר לנסות תמונה אחרת או להוסיף ידנית.")
+                }
                 return .ready(MealAnalysis(items: items, needsClarification: raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? ""))
             } catch let error as BackendError {
                 if case .server(409) = error, busyWaits < 40 { busyWaits += 1; try? await Task.sleep(for: .seconds(3)); continue }
@@ -732,7 +739,7 @@ final class AppStore: ObservableObject {
                 case .server(let code) where code == 400 || code >= 500:
                     // The AI provider failed or returned something unusable: usually transient, so try again with a fresh job.
                     if aiRetries < (code == 400 ? 1 : 2) { aiRetries += 1; try? await Task.sleep(for: .seconds(Double(aiRetries) * 3)); id = UUID().uuidString.lowercased(); continue }
-                    return .failed(code == 400 ? "ה־AI לא הצליח לנתח את התמונה הזו. נסה תמונה אחרת או הוסף ידנית." : "שירות ה־AI איטי או לא זמין כרגע. נסה שוב בעוד רגע, או הוסף ידנית.")
+                    return .failed(code == 400 ? (imagePath == nil ? "ה־AI לא הצליח לנתח את התיאור. נסה לנסח אחרת או הוסף ידנית." : "ה־AI לא הצליח לנתח את התמונה הזו. נסה תמונה אחרת או הוסף ידנית.") : "שירות ה־AI איטי או לא זמין כרגע. נסה שוב בעוד רגע, או הוסף ידנית.")
                 default:
                     return .failed("הניתוח לא הושלם. נסה שוב, או הוסף ידנית.")
                 }
