@@ -228,7 +228,7 @@ struct CalendarScreen: View {
                         } label: { eventRow(occ) }.buttonStyle(PressableStyle()).accessibilityIdentifier(occ.key.hasPrefix("e-") ? "event-" + occ.key.dropFirst(2) : "calendar-" + occ.key)
                     }
                 }.padding(20).padding(.bottom, 90)
-            }.wellnessScreen().toolbar(.hidden, for: .navigationBar).refreshable { await Task { await home.refresh() }.value }
+            }.wellnessScreen().toolbar(.hidden, for: .navigationBar).refreshable { await Task { await home.refresh(userInitiated: true) }.value }
             .sheet(isPresented: $subscribing) { SubscribeCalendarSheet().environmentObject(store) }
             .sheet(item: $editing) { EventEditorSheet(event: $0).environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(item: $editingTask) { task in

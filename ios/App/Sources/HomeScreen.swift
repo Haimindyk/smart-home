@@ -128,7 +128,7 @@ struct HomeScreen: View {
                     if home.selectedSectionID != best.key { home.selectedSectionID = best.key }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) { chrome(proxy) }
-                .refreshable { await Task { await home.refresh() }.value }
+                .refreshable { await Task { await home.refresh(userInitiated: true) }.value }
             }
             .wellnessScreen().toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSettings) { SettingsScreen(isSheet: true).environmentObject(store) }
@@ -389,12 +389,14 @@ struct ProgressBar: View {
 struct SwipeToDelete: ViewModifier {
     let onDelete: () -> Void
     @State private var dx: CGFloat = 0
+    /// The drag reports screen direction, but in right-to-left layout SwiftUI mirrors `offset`; undo that so the row follows the finger.
+    @Environment(\.layoutDirection) private var direction
     func body(content: Content) -> some View {
         ZStack(alignment: .leading) {
             HStack { if dx < 0 { Spacer() }; Image(systemName: "trash").font(.headline).foregroundStyle(.white).padding(dx < 0 ? .trailing : .leading, 20); if dx >= 0 { Spacer() } }
                 .frame(maxHeight: .infinity).background(Color.fatCoral, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .environment(\.layoutDirection, .leftToRight).opacity(abs(dx) > 6 ? 1 : 0)
-            content.background(Color.wellnessCard).offset(x: dx)
+            content.background(Color.wellnessCard).offset(x: direction == .rightToLeft ? -dx : dx)
                 .simultaneousGesture(DragGesture(minimumDistance: 28).onChanged { v in
                     guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
                     dx = max(-170, min(170, v.translation.width))
@@ -477,6 +479,12 @@ struct TaskPanelBody: View {
                 if depth == 0 && !notesStyle {
                     Button { Task { await home.move(task, in: section, by: -1) } } label: { Label("הזז למעלה", systemImage: "arrow.up") }
                     Button { Task { await home.move(task, in: section, by: 1) } } label: { Label("הזז למטה", systemImage: "arrow.down") }
+                    let targets = home.sections.filter { ($0.kind == "tasks" || $0.kind == "shopping") && $0.id != section.id }
+                    if !targets.isEmpty {
+                        Menu {
+                            ForEach(targets) { target in Button((target.emoji.map { $0 + " " } ?? "") + target.name) { Task { await home.moveToSection(task.id, section: target) } } }
+                        } label: { Label("העבר למדור…", systemImage: "arrow.right.doc.on.clipboard") }
+                    }
                 }
                 Button(role: .destructive) { Task { await home.delete(task) } } label: { Label("מחיקה", systemImage: "trash") }
             }
@@ -641,6 +649,20 @@ struct TaskEditorSheet: View {
                     Section("כמות") { HStack { TextField("כמות", text: $quantity).keyboardType(.decimalPad); TextField("יחידה (ק״ג, יח׳…)", text: $unit) } }
                 }
                 AttachmentsSection(taskID: task.id)
+                if task.parentID == nil, !task.isNote {
+                    let targets = home.sections.filter { ($0.kind == "tasks" || $0.kind == "shopping") && $0.id != section.id }
+                    if !targets.isEmpty {
+                        Section("העברה למדור אחר") {
+                            Menu {
+                                ForEach(targets) { target in
+                                    Button { Task { await home.moveToSection(task.id, section: target); dismiss() } } label: {
+                                        Label((target.emoji.map { $0 + " " } ?? "") + target.name, systemImage: target.isPersonal ? "lock.fill" : "folder")
+                                    }
+                                }
+                            } label: { Label("העבר ל…", systemImage: "arrow.right.doc.on.clipboard") }.accessibilityIdentifier("task-move")
+                        }
+                    }
+                }
                 Section { Button("מחיקה", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity) }
             }
             .wellnessList().navigationTitle("עריכה").navigationBarTitleDisplayMode(.inline)

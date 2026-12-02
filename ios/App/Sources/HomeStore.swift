@@ -47,7 +47,9 @@ final class HomeStore: ObservableObject {
     /// Background refresh: only against the real backend, and never while a write is in flight (it would flicker optimistic rows).
     private static let loadFailedMessage = "לא הצלחנו לטעון את נתוני הבית. אפשר למשוך לרענון."
     func refreshIfLive() async { guard app?.backend != nil, !loading else { return }; await refresh() }
-    func refresh() async {
+    /// `userInitiated`: the person pulled to refresh, so a failure is always reported. Automatic refreshes (realtime,
+    /// polling, coming back to the app) retry once and stay quiet while household data is already on screen.
+    func refresh(userInitiated: Bool = false) async {
         guard let app, let owner = app.session?.owner else { return }
 #if DEBUG
         if app.backend == nil, app.session?.accessToken == "ui-test" { loadFixtures(); return }
@@ -81,9 +83,23 @@ final class HomeStore: ObservableObject {
             return   // cancelled (for example the pull to refresh was interrupted): not an error to show
         } catch {
             if request == revision, app.session?.owner == owner, await app.handleSessionLoss(error) { return }
-            if request == revision, app.session?.owner == owner { self.error = Self.loadFailedMessage }
+            guard request == revision, app.session?.owner == owner else { return }
+            if let urlError = error as? URLError, urlError.code == .cancelled { return }
+            let showingData = !sections.isEmpty
+            if !userInitiated && showingData {
+                // A blip while the app wakes up or the network switches: try once more in a moment, without alarming anyone.
+                if !retryingQuietly {
+                    retryingQuietly = true
+                    try? await Task.sleep(for: .seconds(3))
+                    retryingQuietly = false
+                    if request == revision, app.session?.owner == owner { await refresh() }
+                }
+                return
+            }
+            self.error = Self.loadFailedMessage
         }
     }
+    private var retryingQuietly = false
     func reset() {
         revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; selectedSectionID = nil; error = nil
         stopRealtime(); realtime = nil; reminders = [:]
@@ -403,7 +419,11 @@ final class HomeStore: ObservableObject {
         guard !clean.isEmpty, clean.count <= 500, let position = try? FractionalIndex.atEnd(tasks.filter { $0.sectionID == section.id && $0.parentID == parent?.id }.map(\.position).max()) else { return }
         let id = UUID().uuidString.lowercased()
         var fields: [String: JSONValue] = ["id": .string(id), "section_id": .string(section.id), "parent_task_id": parent.map { .string($0.id) } ?? .null, "position": .string(position), "title": .string(clean)]
-        if let me = me { fields["created_by"] = .string(me.id) }
+        if let me = me {
+            fields["created_by"] = .string(me.id)
+            // Whoever adds an item is assigned to it by default, as on the web; notes have no assignee.
+            if !isNote { fields["assignee_kind"] = .string("member"); fields["assignee_member_id"] = .string(me.id); fields["assignee_member_ids"] = .array([.string(me.id)]) }
+        }
         if isNote { fields["is_note"] = .bool(true) }
         if let quantity { fields["quantity"] = .number(quantity) }
         if let due { fields["due_at"] = .string(DateParsing.iso(due)) }

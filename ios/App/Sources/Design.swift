@@ -234,10 +234,12 @@ struct SwipeToConfirmDelete: ViewModifier {
     let onConfirm: () -> Void
     @State private var offset: CGFloat = 0
     @State private var armed = false
+    /// The drag reports screen direction, but in right-to-left layout SwiftUI mirrors `offset`; undo that so the card follows the finger.
+    @Environment(\.layoutDirection) private var direction
     private let threshold: CGFloat = 96
     func body(content: Content) -> some View {
         content
-            .offset(x: offset)
+            .offset(x: direction == .rightToLeft ? -offset : offset)
             .background {
                 if abs(offset) > 4 {
                     RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.red.opacity(armed ? 0.95 : 0.72))

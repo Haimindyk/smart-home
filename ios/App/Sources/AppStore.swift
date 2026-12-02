@@ -134,9 +134,23 @@ final class AppStore: ObservableObject {
             return   // cancelled (for example the pull to refresh was interrupted): not an error to show
         } catch {
             if request == revision, session?.owner == owner, await handleSessionLoss(error) { return }
-            if request == revision, session?.owner == owner { self.error = Self.message(error) }
+            guard request == revision, session?.owner == owner else { return }
+            // A connection blip while data is already on screen (typically right after coming back to the app):
+            // retry once quietly instead of showing an error for data that is in fact fine.
+            let transient: Bool = { if case BackendError.connection = error { return true }; if case BackendError.server(let code) = error { return code >= 500 }; return false }()
+            if transient, profileRow != nil || !meals.isEmpty || !workouts.isEmpty {
+                if !retryingQuietly {
+                    retryingQuietly = true
+                    try? await Task.sleep(for: .seconds(3))
+                    retryingQuietly = false
+                    if request == revision, session?.owner == owner { await refresh() }
+                }
+                return
+            }
+            self.error = Self.message(error)
         }
     }
+    private var retryingQuietly = false
     /// The server no longer accepts this sign-in (for example another sign-in replaced it): go back to the code screen
     /// with an explanation, instead of a vague "could not load" while every request keeps failing.
     @discardableResult
