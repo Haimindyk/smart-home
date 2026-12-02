@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Progress } from "@/components/ui/progress";
 import {
+  DropdownMenuCheckboxItem,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -22,7 +23,8 @@ import { ChoreQuickAdd } from "@/components/chores/chore-quick-add";
 import { ChoreRow } from "@/components/chores/chore-row";
 import { PriceComparisonButton } from "@/components/shopping/price-comparison-button";
 import { ShareWhatsappButton } from "@/components/shopping/share-whatsapp-button";
-import { excludedChainsForSection, isGroceryRunSection } from "@/lib/price-comparison/chains";
+import { excludedChainsForSection } from "@/lib/price-comparison/chains";
+import { SECTION_TOOLS, sectionTools } from "@/lib/sections/tools";
 import { sortByPosition } from "@/lib/ordering/rank";
 import { cn } from "@/lib/utils";
 import type { Section, SectionKind } from "@/types/domain";
@@ -42,6 +44,7 @@ export const SectionPanel = forwardRef<HTMLDivElement, { section: Section; dragH
   function SectionPanel({ section, dragHandleProps, style }, ref) {
     const renameSection = useAppStore((s) => s.renameSection);
     const deleteSection = useAppStore((s) => s.deleteSection);
+    const updateSectionTools = useAppStore((s) => s.updateSectionTools);
     const updateSectionNote = useAppStore((s) => s.updateSectionNote);
     const chores = useAppStore((s) => s.chores);
     const tasks = useAppStore((s) => s.tasks);
@@ -62,8 +65,9 @@ export const SectionPanel = forwardRef<HTMLDivElement, { section: Section; dragH
     const dueChores = choreItems.filter((c) => new Date(c.next_due_at).getTime() <= now);
     const notDueChores = choreItems.filter((c) => new Date(c.next_due_at).getTime() > now);
 
+    const tools = sectionTools(section);
     const shoppingItems =
-      section.kind === "shopping"
+      tools.size > 0
         ? Object.values(tasks)
             .filter((task) => task.section_id === section.id && !task.deleted_at && !task.is_note && !task.is_completed)
             .map((task) => ({ id: task.id, title: task.title, notes: task.notes }))
@@ -155,6 +159,18 @@ export const SectionPanel = forwardRef<HTMLDivElement, { section: Section; dragH
               >
                 <NotebookPen className="size-4" /> {t("editNote")}
               </DropdownMenuItem>
+              {(section.kind === "tasks" || section.kind === "shopping") &&
+                SECTION_TOOLS.map((tool) => (
+                  <DropdownMenuCheckboxItem
+                    key={tool}
+                    checked={tools.has(tool)}
+                    onCheckedChange={(on) =>
+                      void updateSectionTools(section.id, SECTION_TOOLS.filter((x) => (x === tool ? on : tools.has(x))))
+                    }
+                  >
+                    {t(tool === "scan" ? "toolScan" : tool === "share" ? "toolShare" : "toolPrices")}
+                  </DropdownMenuCheckboxItem>
+                ))}
               <DropdownMenuItem variant="destructive" onClick={() => void deleteSection(section.id)}>
                 <Trash2 className="size-4" /> {t("delete")}
               </DropdownMenuItem>
@@ -162,12 +178,10 @@ export const SectionPanel = forwardRef<HTMLDivElement, { section: Section; dragH
           </DropdownMenu>
         </div>
 
-        {section.kind === "shopping" && (
+        {(tools.has("prices") || tools.has("share")) && (
           <div className="mb-3 flex flex-col gap-2 sm:flex-row">
-            <PriceComparisonButton items={shoppingItems} excludeChains={excludedChainsForSection(section.name)} />
-            {isGroceryRunSection(section.name) && (
-              <ShareWhatsappButton sectionName={section.name} items={shoppingItems} />
-            )}
+            {tools.has("prices") && <PriceComparisonButton items={shoppingItems} excludeChains={excludedChainsForSection(section.name)} />}
+            {tools.has("share") && <ShareWhatsappButton sectionName={section.name} items={shoppingItems} />}
           </div>
         )}
 

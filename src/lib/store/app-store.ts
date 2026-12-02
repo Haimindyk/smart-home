@@ -98,7 +98,10 @@ type AppState = {
     createdBy: string | null;
     /** Only the creator sees it (their personal board). */
     personal?: boolean;
+    /** Scan / share / prices; omitted = the default for the kind. */
+    tools?: string[];
   }) => Promise<string | null>;
+  updateSectionTools: (id: string, tools: string[]) => Promise<void>;
   renameSection: (id: string, name: string, emoji?: string) => Promise<void>;
   updateSectionNote: (id: string, description: string | null) => Promise<void>;
   reorderSection: (
@@ -375,7 +378,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   // ---------------------------------------------------------------------
   // Sections
   // ---------------------------------------------------------------------
-  createSection: async ({ name, emoji, kind, createdBy, personal }) => {
+  createSection: async ({ name, emoji, kind, createdBy, personal, tools }) => {
     const id = crypto.randomUUID();
     // A personal category lives on the member's own board (my_personal_board,
     // created on first use); it needs the server once to learn that board.
@@ -404,6 +407,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       position,
       deleted_at: null,
       board_id: boardId,
+      tools: tools ?? null,
       created_by: createdBy,
       updated_by: createdBy,
       created_at: now,
@@ -415,7 +419,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       {
         table: "sections",
         op: "insert",
-        payload: { id, name, emoji, kind, position, created_by: createdBy, ...(boardId ? { board_id: boardId } : {}) },
+        payload: { id, name, emoji, kind, position, created_by: createdBy, ...(boardId ? { board_id: boardId } : {}), ...(tools ? { tools } : {}) },
       },
       () =>
         set((s) => {
@@ -426,6 +430,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       "לא הצלחנו ליצור את הקטגוריה",
     );
     return id;
+  },
+
+  updateSectionTools: async (id, tools) => {
+    const prev = get().sections[id];
+    if (!prev) return;
+    set((s) => ({ sections: { ...s.sections, [id]: { ...prev, tools } } }));
+    await runMutation(
+      { table: "sections", op: "update", payload: { tools }, match: { id } },
+      () => set((s) => ({ sections: { ...s.sections, [id]: prev } })),
+      "לא הצלחנו לשמור את כלי הקטגוריה",
+    );
   },
 
   renameSection: async (id, name, emoji) => {

@@ -619,6 +619,7 @@ export type Database = {
           kind: string
           name: string
           position: string
+          tools: string[] | null
           updated_at: string
           updated_by: string | null
         }
@@ -649,6 +650,7 @@ export type Database = {
           kind?: string
           name?: string
           position?: string
+          tools?: string[] | null
           updated_at?: string
           updated_by?: string | null
         }

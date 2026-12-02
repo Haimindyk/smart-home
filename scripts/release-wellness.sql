@@ -127,3 +127,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261202100000','health_daily_metrics',array['Applied from reviewed Git merge; see repository migration 20261202100000_health_daily_metrics.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202110000') as section_tools_applied \gset
+\if :section_tools_applied
+\echo 'Section tools already applied.'
+\else
+\ir ../supabase/migrations/20261202110000_section_tools.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202110000','section_tools',array['Applied from reviewed Git merge; see repository migration 20261202110000_section_tools.sql']);
+\endif

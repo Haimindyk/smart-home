@@ -368,7 +368,7 @@ final class HomeStore: ObservableObject {
 
     // MARK: Sections
     /// `personal`: a category only I see (on my own board, created on first use; needs a connection once).
-    func addSection(name: String, emoji: String, kind: String, personal: Bool = false) async {
+    func addSection(name: String, emoji: String, kind: String, personal: Bool = false, tools: [String]? = nil) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.count <= 80, ["tasks", "shopping", "chores", "info"].contains(kind), let position = try? FractionalIndex.atEnd(sections.map(\.position).max()) else { return }
         let id = UUID().uuidString.lowercased()
@@ -378,11 +378,19 @@ final class HomeStore: ObservableObject {
                   let board = try? await backend.myPersonalBoard(owner: owner) else { error = "לא הצלחנו ליצור קטגוריה אישית. בדקו חיבור ונסו שוב."; return }
             fields["board_id"] = .string(board)
         }
+        if let tools, kind == "tasks" || kind == "shopping" { fields["tools"] = .array(tools.map { .string($0) }) }
         let icon = emoji.trimmingCharacters(in: .whitespaces); if !icon.isEmpty { fields["emoji"] = .string(String(icon.prefix(8))) }
         if let me { fields["created_by"] = .string(me.id) }
         guard let section = HSection(.object(fields)) else { return }
         let backup = sections; sections.append(section); selectedSectionID = id
         _ = await write("לא הצלחנו ליצור את המדור.", rollback: { [weak self] in self?.sections = backup; self?.selectedSectionID = backup.first?.id }, [.insert(table: "sections", fields: fields)])
+    }
+    /// Which tools (scan, share, prices) the category shows.
+    func setTools(_ section: HSection, _ tools: [String]) async {
+        guard let index = sections.firstIndex(where: { $0.id == section.id }) else { return }
+        let backup = sections; sections[index].tools = tools
+        var fields: [String: JSONValue] = ["tools": .array(tools.map { .string($0) })]; if let me { fields["updated_by"] = .string(me.id) }
+        _ = await write("לא הצלחנו לשמור את כלי המדור.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: section.id, fields: fields)])
     }
     func rename(_ section: HSection, name: String, emoji: String) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -32,10 +32,18 @@ struct HSection: Identifiable, Equatable {
     /// Set for a category on a private board (a personal category is on the member's own board).
     var boardID: String?
     var isPersonal: Bool { boardID != nil }
+    /// Tools chosen for the category ("scan", "share", "prices"); nil = the default for its kind.
+    var tools: [String]?
+    /// What the category shows: its choice, or what shopping lists always had. Only task and shopping lists have tools.
+    var toolSet: Set<String> {
+        guard kind == "tasks" || kind == "shopping" else { return [] }
+        return Set(tools ?? (kind == "shopping" ? ["scan", "share", "prices"] : [])).intersection(["scan", "share", "prices"])
+    }
     init?(_ j: JSONValue) {
         guard let id = j.str("id"), let name = j.str("name") else { return nil }
         self.id = id; self.name = name; emoji = j.str("emoji"); kind = j.str("kind") ?? "tasks"; position = j.str("position") ?? ""; color = j.str("color")
         boardID = j.str("board_id")
+        if case .array(let list) = j["tools"] { tools = list.compactMap(\.stringValue) }
     }
 }
 

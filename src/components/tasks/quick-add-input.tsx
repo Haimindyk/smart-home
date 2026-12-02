@@ -14,9 +14,12 @@ export function QuickAddInput({
   sectionId,
   sectionKind,
   createdBy,
+  showScan,
 }: {
   sectionId: string;
   sectionKind: SectionKind;
+  /** The category shows the barcode scanner (its "scan" tool). */
+  showScan?: boolean;
   createdBy: string | null;
 }) {
   const createTask = useAppStore((s) => s.createTask);
@@ -110,7 +113,7 @@ export function QuickAddInput({
           }
           className="w-full bg-transparent text-sm outline-none"
         />
-        {isShoppingSection && (
+        {(showScan ?? isShoppingSection) && (
           <button
             type="button"
             onClick={() => setScannerOpen(true)}
@@ -121,7 +124,7 @@ export function QuickAddInput({
             <ScanBarcode className="size-4" />
           </button>
         )}
-        {isShoppingSection && (
+        {(showScan ?? isShoppingSection) && (
           <BarcodeScannerDialog
             open={scannerOpen}
             onOpenChange={setScannerOpen}

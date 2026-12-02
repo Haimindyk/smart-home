@@ -301,7 +301,7 @@ struct SectionPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if section.kind == "shopping" { shoppingActions }
+            if !section.toolSet.isEmpty { shoppingActions }
             if section.kind != "info" { ProgressBar(value: progress, tint: section.kindColor) }
             switch section.kind {
             case "chores": ChorePanelBody(section: section)
@@ -361,12 +361,19 @@ struct SectionPanel: View {
     }
     private var shoppingActions: some View {
         HStack(spacing: 6) {
-            Button { scanning = true } label: { Label("סריקה", systemImage: "barcode.viewfinder").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessOnPrimary).background(Color.wellnessPrimary, in: Capsule()) }
-                .buttonStyle(PressableStyle()).accessibilityLabel("סריקת ברקוד").accessibilityIdentifier("scan-barcode")
-            ShareLink(item: home.shareText(for: section)) { Label("שיתוף", systemImage: "square.and.arrow.up").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
-                .accessibilityLabel("שיתוף הרשימה").accessibilityIdentifier("share-list")
-            Button { comparing = true } label: { Label("מחירים", systemImage: "chart.line.downtrend.xyaxis").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
-                .buttonStyle(PressableStyle()).accessibilityLabel("השוואת מחירים").accessibilityIdentifier("compare-prices")
+            let tools = section.toolSet
+            if tools.contains("scan") {
+                Button { scanning = true } label: { Label("סריקה", systemImage: "barcode.viewfinder").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessOnPrimary).background(Color.wellnessPrimary, in: Capsule()) }
+                    .buttonStyle(PressableStyle()).accessibilityLabel("סריקת ברקוד").accessibilityIdentifier("scan-barcode")
+            }
+            if tools.contains("share") {
+                ShareLink(item: home.shareText(for: section)) { Label("שיתוף", systemImage: "square.and.arrow.up").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
+                    .accessibilityLabel("שיתוף הרשימה").accessibilityIdentifier("share-list")
+            }
+            if tools.contains("prices") {
+                Button { comparing = true } label: { Label("מחירים", systemImage: "chart.line.downtrend.xyaxis").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
+                    .buttonStyle(PressableStyle()).accessibilityLabel("השוואת מחירים").accessibilityIdentifier("compare-prices")
+            }
             Spacer(minLength: 0)
         }
     }

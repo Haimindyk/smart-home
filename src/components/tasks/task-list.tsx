@@ -20,6 +20,7 @@ import { TaskRow } from "@/components/tasks/task-row";
 import { TaskEditorSheet } from "@/components/tasks/task-editor-sheet";
 import { QuickAddInput } from "@/components/tasks/quick-add-input";
 import { useReminders } from "@/lib/reminders/store";
+import { sectionTools } from "@/lib/sections/tools";
 
 export function TaskList({ section }: { section: Section }) {
   const tasksById = useAppStore((s) => s.tasks);
@@ -63,7 +64,7 @@ export function TaskList({ section }: { section: Section }) {
 
   return (
     <div className="flex flex-col gap-1">
-      <QuickAddInput sectionId={section.id} sectionKind={section.kind} createdBy={actingMemberId} />
+      <QuickAddInput sectionId={section.id} sectionKind={section.kind} createdBy={actingMemberId} showScan={sectionTools(section).has("scan")} />
 
       {topLevel.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">{t("noTasksYet")}</p>}
 

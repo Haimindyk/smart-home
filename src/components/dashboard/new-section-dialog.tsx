@@ -25,6 +25,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { SectionKind } from "@/types/domain";
+import { defaultTools, SECTION_TOOLS, type SectionTool } from "@/lib/sections/tools";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export function NewSectionDialog() {
   const createSection = useAppStore((s) => s.createSection);
@@ -35,14 +37,19 @@ export function NewSectionDialog() {
   const [emoji, setEmoji] = useState("");
   const [kind, setKind] = useState<SectionKind>("tasks");
   const [personal, setPersonal] = useState(false);
+  const [tools, setTools] = useState<SectionTool[] | null>(null);
+  const shownTools = tools ?? defaultTools(kind, name);
+  const toggleTool = (tool: SectionTool) =>
+    setTools(shownTools.includes(tool) ? shownTools.filter((t) => t !== tool) : [...shownTools, tool]);
 
   function submit() {
     if (!name.trim()) return;
-    void createSection({ name: name.trim(), emoji: emoji || undefined, kind, createdBy: actingMemberId, personal });
+    void createSection({ name: name.trim(), emoji: emoji || undefined, kind, createdBy: actingMemberId, personal, tools: kind === "tasks" || kind === "shopping" ? shownTools : undefined });
     setName("");
     setEmoji("");
     setKind("tasks");
     setPersonal(false);
+    setTools(null);
     setOpen(false);
   }
 
@@ -93,6 +100,17 @@ export function NewSectionDialog() {
               </SelectContent>
             </Select>
           </div>
+          {(kind === "tasks" || kind === "shopping") && (
+            <fieldset className="grid gap-2">
+              <legend className="mb-1 text-sm font-medium">{t("sectionTools")}</legend>
+              {SECTION_TOOLS.map((tool) => (
+                <label key={tool} className="flex items-center gap-2 text-sm">
+                  <Checkbox checked={shownTools.includes(tool)} onCheckedChange={() => toggleTool(tool)} />
+                  {t(tool === "scan" ? "toolScan" : tool === "share" ? "toolShare" : "toolPrices")}
+                </label>
+              ))}
+            </fieldset>
+          )}
           <label className="flex items-start gap-3 rounded-lg border p-3">
             <Switch checked={personal} onCheckedChange={setPersonal} />
             <span className="grid gap-0.5">
