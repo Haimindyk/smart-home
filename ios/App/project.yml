@@ -38,7 +38,7 @@ targets:
     info:
       path: Config/Info.plist
       properties:
-        CFBundleDisplayName: Wellness
+        CFBundleDisplayName: K&H
         CFBundleDevelopmentRegion: he
         CFBundleLocalizations: [he]
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -93,7 +93,7 @@ targets:
     info:
       path: Config/WatchInfo.plist
       properties:
-        CFBundleDisplayName: Wellness
+        CFBundleDisplayName: K&H
         CFBundleDevelopmentRegion: he
         CFBundleLocalizations: [he]
         CFBundleShortVersionString: $(MARKETING_VERSION)
