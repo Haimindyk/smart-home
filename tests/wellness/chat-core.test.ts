@@ -132,3 +132,19 @@ describe("diarySummary robustness", () => {
     expect(s.confirmedTarget).toBeNull();
   });
 });
+
+describe("activity summary for the coach", () => {
+  it("keeps recent days newest first with known metrics and 7-day averages", async () => {
+    const { activitySummary } = await import("../../supabase/functions/_shared/wellness-chat-core");
+    const rows = [
+      { date: "2026-12-01", data: { steps: 8000, sleepMinutes: 400, restingHeartRate: 60, junk: "x" } },
+      { date: "2026-12-02", data: { steps: 10000, sleepMinutes: 360, hrvMs: 42.37 } },
+      { date: "2026-10-01", data: { steps: 1 } },
+    ];
+    const summary = activitySummary(rows, "2026-12-02");
+    expect(summary?.days.map((d) => d.date)).toEqual(["2026-12-02", "2026-12-01"]);
+    expect(summary?.days[0]).toEqual({ date: "2026-12-02", steps: 10000, sleepMinutes: 360, hrvMs: 42.4 });
+    expect(summary?.last7DayAverages).toMatchObject({ steps: 9000, sleepMinutes: 380, restingHeartRate: 60, hrvMs: 42.4, activeKcal: null });
+    expect(activitySummary([], "2026-12-02")).toBeNull();
+  });
+});

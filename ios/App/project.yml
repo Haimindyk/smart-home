@@ -50,7 +50,7 @@ targets:
         UIAppFonts: [Fonts/Heebo-Regular.ttf, Fonts/Heebo-Medium.ttf, Fonts/Heebo-SemiBold.ttf, Fonts/Heebo-Bold.ttf, Fonts/Heebo-ExtraBold.ttf]
         NSCameraUsageDescription: המצלמה משמשת לסריקת ברקוד של מוצר ולצילום ארוחה לניתוח תזונתי בבינה מלאכותית. תמונת ארוחה נשלחת לניתוח רק כשתבחר לנתח אותה.
         NSHealthUpdateUsageDescription: האפליקציה לא כותבת נתונים ל־Apple Health; ההרשאה נדרשת על ידי Apple עבור גישת HealthKit לקריאה בלבד.
-        NSHealthShareUsageDescription: הצגת פעילות וייבוא אימונים שתבחר מ־Apple Health לחשבון שלך. לא נכתוב נתונים ל־Apple Health.
+        NSHealthShareUsageDescription: הצגת פעילות, שינה ודופק, וייבוא אימונים שתבחר מ־Apple Health לחשבון שלך, כדי שהמאמן יוכל לתת תובנות. לא נכתוב נתונים ל־Apple Health.
         SUPABASE_HOST: $(SUPABASE_HOST)
         SUPABASE_PUBLIC_KEY: $(SUPABASE_PUBLIC_KEY)
     entitlements:

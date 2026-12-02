@@ -32,6 +32,9 @@ final class AppStore: ObservableObject {
     @Published private(set) var weightLogs: [HealthRow] = []
     @Published private(set) var candidates: [AppleWorkout] = []
     @Published private(set) var steps: Double?
+    /// Apple Health daily summaries ("yyyy-MM-dd" → metric → value), last 30 days, for the activity screen.
+    @Published private(set) var dailyMetrics: [String: [String: Double]] = [:]
+    private var lastMetricsSync: Date?
     @Published private(set) var burnedKcal: Double?
     @Published private(set) var healthLoaded = false
     @Published var selection: Set<UUID> = []
@@ -156,6 +159,19 @@ final class AppStore: ObservableObject {
             if let s { steps = s }
             if let e { burnedKcal = e }
         } catch {}
+        await syncDailyMetrics()
+    }
+    /// Reads 30 days of Apple Health summaries and uploads them for the coach (at most every 30 minutes unless forced).
+    /// Quiet on failure: the activity screen still shows what was read on the phone.
+    func syncDailyMetrics(force: Bool = false) async {
+        guard let owner = session?.owner, session?.accessToken != "ui-test", health.available else { return }
+        if !force, let last = lastMetricsSync, Date().timeIntervalSince(last) < 30 * 60 { return }
+        lastMetricsSync = Date()
+        let metrics = await health.dailyMetrics(days: 30, zone: timeZone)
+        guard session?.owner == owner else { return }
+        dailyMetrics = metrics
+        guard let backend, !metrics.isEmpty else { return }
+        _ = try? await backend.upsertDailyMetrics(HealthDaily.payload(metrics), owner: owner)
     }
     func readHealth() async {
         guard !busy, let owner = session?.owner else { return }
@@ -169,6 +185,7 @@ final class AppStore: ObservableObject {
             guard session?.owner == owner, request == healthRevision else { return }
             candidates = pendingAppleWorkouts(found, existing: importedIDs); steps = count
             selection = []; healthLoaded = true
+            Task { await syncDailyMetrics(force: true) }
         } catch { if session?.owner == owner, request == healthRevision { self.error = "לא הצלחנו לקרוא את הפעילות. אפשר לנסות שוב ולבדוק הרשאות ביישום בריאות." } }
     }
     func importSelected() async {

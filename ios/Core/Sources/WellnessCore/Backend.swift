@@ -190,6 +190,16 @@ public actor Backend {
     /// The signed-in session's access token, for the realtime channel (RLS decides what it may see).
     public func accessToken(owner: String) -> String? { current?.owner == owner ? current?.accessToken : nil }
 
+    /// Uploads Apple Health daily summaries (see HealthDaily.payload); the server keeps only known, plausible values.
+    @discardableResult
+    public func upsertDailyMetrics(_ payload: JSONValue, owner: String) async throws -> Int {
+        guard payload.arrayValue.count <= 62 else { throw BackendError.invalidResponse }
+        if payload.arrayValue.isEmpty { return 0 }
+        let (data, status) = try await authorized("/rest/v1/rpc/upsert_health_daily_metrics", method: "POST", expectedOwner: owner, body: .object(["p_days": payload]))
+        guard status == 200 else { throw BackendError.server(status) }
+        return Int(try json(data).doubleValue ?? 0)
+    }
+
     /// The signed-in member's personal board (created on first use); a section on it is visible to that member only.
     public func myPersonalBoard(owner: String) async throws -> String {
         let (data, status) = try await authorized("/rest/v1/rpc/my_personal_board", method: "POST", expectedOwner: owner, body: .object([:]))
