@@ -10,6 +10,7 @@ struct SectionEditorSheet: View {
     @State private var name = ""
     @State private var emoji = ""
     @State private var kind = "tasks"
+    @State private var personal = false
     @State private var confirmDelete = false
     private let kinds = [("tasks", "משימות"), ("shopping", "קניות"), ("chores", "מטלות"), ("info", "מידע")]
     var body: some View {
@@ -18,7 +19,11 @@ struct SectionEditorSheet: View {
                 Section { TextField("שם המדור", text: $name).accessibilityIdentifier("section-name"); TextField("אימוג׳י (לא חובה)", text: $emoji) }
                 if section == nil {
                     Section("סוג") { Picker("סוג", selection: $kind) { ForEach(kinds, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.segmented) }
+                    Section {
+                        Toggle(isOn: $personal) { Label("קטגוריה אישית", systemImage: "lock.fill") }.tint(Color.wellnessPrimary).accessibilityIdentifier("section-personal")
+                    } footer: { Text("רק את/ה תראו אותה ואת מה שבתוכה. בלי התראות לאחרים ובלי היסטוריה משותפת.") }
                 } else {
+                    if section?.isPersonal == true { Section { Label("קטגוריה אישית — רק את/ה רואים אותה", systemImage: "lock.fill").foregroundStyle(Color.wellnessSecondary) } }
                     Section { Button("מחיקת המדור", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity) } footer: { Text("המשימות והמטלות שבמדור יימחקו איתו.") }
                 }
             }
@@ -26,12 +31,37 @@ struct SectionEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("שמירה") { Task { if let section { await home.rename(section, name: name, emoji: emoji) } else { await home.addSection(name: name, emoji: emoji, kind: kind) }; dismiss() } }
+                    Button("שמירה") { Task { if let section { await home.rename(section, name: name, emoji: emoji) } else { await home.addSection(name: name, emoji: emoji, kind: kind, personal: personal) }; dismiss() } }
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("section-save")
                 }
             }
             .confirmationDialog("למחוק את המדור?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { if let section { Task { await home.delete(section); dismiss() } } } }
             .onAppear { if let section { name = section.name; emoji = section.emoji ?? ""; kind = section.kind } }
+        }
+    }
+}
+
+// MARK: - Category order
+
+/// Drag the handles to change the order of the categories (also possible by long-pressing a tab and dropping it on another).
+struct ArrangeSectionsSheet: View {
+    @EnvironmentObject private var home: HomeStore
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(home.sections) { section in
+                    HStack(spacing: 10) {
+                        Text(section.emoji ?? "•")
+                        Text(section.name).font(.hb(.body)).foregroundStyle(Color.wellnessInk)
+                        if section.isPersonal { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.wellnessSecondary) }
+                    }.accessibilityIdentifier("arrange-\(section.id)")
+                }
+                .onMove { source, destination in Task { await home.moveSections(from: source, to: destination) } }
+            }
+            .environment(\.editMode, .constant(.active))
+            .wellnessList().navigationTitle("סידור מדורים").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("סיום") { dismiss() } } }
         }
     }
 }

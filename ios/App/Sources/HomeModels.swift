@@ -29,21 +29,25 @@ extension JSONValue {
 
 struct HSection: Identifiable, Equatable {
     let id: String; var name: String; var emoji: String?; var kind: String; var position: String; var color: String?
+    /// Set for a category on a private board (a personal category is on the member's own board).
+    var boardID: String?
+    var isPersonal: Bool { boardID != nil }
     init?(_ j: JSONValue) {
         guard let id = j.str("id"), let name = j.str("name") else { return nil }
         self.id = id; self.name = name; emoji = j.str("emoji"); kind = j.str("kind") ?? "tasks"; position = j.str("position") ?? ""; color = j.str("color")
+        boardID = j.str("board_id")
     }
 }
 
 struct HTask: Identifiable, Equatable {
     let id: String; var sectionID: String; var parentID: String?; var title: String; var notes: String?; var emoji: String?
-    var priority: Int?; var dueAt: Date?; var isCompleted: Bool; var completedAt: Date?
+    var priority: Int?; var dueAt: Date?; var dueEndAt: Date?; var isCompleted: Bool; var completedAt: Date?
     var assigneeKind: String; var assigneeIDs: [String]; var quantity: Double?; var unit: String?; var price: Double?
     var position: String; var isNote: Bool; var tags: [String]
     init?(_ j: JSONValue) {
         guard let id = j.str("id"), let section = j.str("section_id"), let title = j.str("title") else { return nil }
         self.id = id; sectionID = section; parentID = j.str("parent_task_id"); self.title = title; notes = j.str("notes"); emoji = j.str("emoji")
-        priority = j.num("priority").map { Int($0) }; dueAt = DateParsing.timestamp(j.str("due_at")); isCompleted = j.flag("is_completed"); completedAt = DateParsing.timestamp(j.str("completed_at"))
+        priority = j.num("priority").map { Int($0) }; dueAt = DateParsing.timestamp(j.str("due_at")); dueEndAt = DateParsing.timestamp(j.str("due_end_at")); isCompleted = j.flag("is_completed"); completedAt = DateParsing.timestamp(j.str("completed_at"))
         assigneeKind = j.str("assignee_kind") ?? "unassigned"
         var ids = j.strings("assignee_member_ids"); if ids.isEmpty, let single = j.str("assignee_member_id") { ids = [single] }
         assigneeIDs = ids; quantity = j.num("quantity"); unit = j.str("unit"); price = j.num("price")

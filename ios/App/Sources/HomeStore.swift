@@ -227,6 +227,31 @@ final class HomeStore: ObservableObject {
         return "\(section.emoji ?? "🛒") \(section.name)\n" + lines.joined(separator: "\n")
     }
 
+    // MARK: Category order
+    private func setSectionPosition(_ sectionID: String, _ position: String) async {
+        guard let index = sections.firstIndex(where: { $0.id == sectionID }) else { return }
+        let backup = sections
+        sections[index].position = position; sections.sort { $0.position < $1.position }
+        var fields: [String: JSONValue] = ["position": .string(position)]; if let me { fields["updated_by"] = .string(me.id) }
+        _ = await write("לא הצלחנו לשנות את סדר המדורים.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: sectionID, fields: fields)])
+    }
+    /// Drag a category tab onto another: it takes that place (after it when dragged forward, before it when dragged back).
+    func reorderSection(_ sectionID: String, onto targetID: String) async {
+        let ordered = sections.sorted { $0.position < $1.position }
+        guard let position = Reorder.position(ordered.map { ($0.id, $0.position) }, moving: sectionID, onto: targetID) else { return }
+        await setSectionPosition(sectionID, position)
+    }
+    /// The arrange sheet's drag handles (List.onMove offsets).
+    func moveSections(from source: IndexSet, to destination: Int) async {
+        var ordered = sections.sorted { $0.position < $1.position }
+        guard source.count == 1, let from = source.first, ordered.indices.contains(from) else { return }
+        let item = ordered.remove(at: from)
+        let to = min(max(0, destination > from ? destination - 1 : destination), ordered.count)
+        ordered.insert(item, at: to)
+        guard let position = try? FractionalIndex.between(to > 0 ? ordered[to - 1].position : nil, to + 1 < ordered.count ? ordered[to + 1].position : nil) else { return }
+        await setSectionPosition(item.id, position)
+    }
+
     // MARK: Ordering
     /// Moves a top-level task one step up or down inside its section; the new rank sits between its new neighbours (same scheme as the web app).
     func move(_ task: HTask, in section: HSection, by step: Int) async {
@@ -326,11 +351,17 @@ final class HomeStore: ObservableObject {
     }
 
     // MARK: Sections
-    func addSection(name: String, emoji: String, kind: String) async {
+    /// `personal`: a category only I see (on my own board, created on first use; needs a connection once).
+    func addSection(name: String, emoji: String, kind: String, personal: Bool = false) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.count <= 80, ["tasks", "shopping", "chores", "info"].contains(kind), let position = try? FractionalIndex.atEnd(sections.map(\.position).max()) else { return }
         let id = UUID().uuidString.lowercased()
         var fields: [String: JSONValue] = ["id": .string(id), "name": .string(clean), "kind": .string(kind), "position": .string(position)]
+        if personal {
+            guard let app, let owner = app.session?.owner, let backend = app.backend,
+                  let board = try? await backend.myPersonalBoard(owner: owner) else { error = "לא הצלחנו ליצור קטגוריה אישית. בדקו חיבור ונסו שוב."; return }
+            fields["board_id"] = .string(board)
+        }
         let icon = emoji.trimmingCharacters(in: .whitespaces); if !icon.isEmpty { fields["emoji"] = .string(String(icon.prefix(8))) }
         if let me { fields["created_by"] = .string(me.id) }
         guard let section = HSection(.object(fields)) else { return }
@@ -535,10 +566,13 @@ final class HomeStore: ObservableObject {
         _ = await write("לא הצלחנו למחוק את המטלה.", rollback: { [weak self] in self?.chores = old }, [.update(table: "chores", id: chore.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])])
     }
 
-    func saveEvent(id: String?, title: String, kind: String, date: Date, yearly: Bool, notes: String, emoji: String?) async {
+    /// `endDate`: the last day of an event that spans several days (nil for a one-day event).
+    func saveEvent(id: String?, title: String, kind: String, date: Date, endDate: Date? = nil, yearly: Bool, notes: String, emoji: String?) async {
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.count <= 300, ["birthday", "medical", "other"].contains(kind) else { return }
-        var fields: [String: JSONValue] = ["title": .string(clean), "kind": .string(kind), "event_date": .string(DateParsing.dayString(date, zone: timeZone)), "recurrence": .string(yearly ? "yearly" : "none"),
+        let startDay = DateParsing.dayString(date, zone: timeZone)
+        let endDay = endDate.map { DateParsing.dayString($0, zone: timeZone) }.flatMap { $0 > startDay ? $0 : nil }
+        var fields: [String: JSONValue] = ["title": .string(clean), "kind": .string(kind), "event_date": .string(startDay), "end_date": endDay.map { .string($0) } ?? .null, "recurrence": .string(yearly ? "yearly" : "none"),
                                            "notes": notes.isEmpty ? .null : .string(String(notes.prefix(2000))), "emoji": emoji.map { .string($0) } ?? .null]
         let backup = events
         if let id {

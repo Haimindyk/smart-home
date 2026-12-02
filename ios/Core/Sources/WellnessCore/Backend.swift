@@ -190,6 +190,14 @@ public actor Backend {
     /// The signed-in session's access token, for the realtime channel (RLS decides what it may see).
     public func accessToken(owner: String) -> String? { current?.owner == owner ? current?.accessToken : nil }
 
+    /// The signed-in member's personal board (created on first use); a section on it is visible to that member only.
+    public func myPersonalBoard(owner: String) async throws -> String {
+        let (data, status) = try await authorized("/rest/v1/rpc/my_personal_board", method: "POST", expectedOwner: owner, body: .object([:]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard let board = try json(data).stringValue, UUID(uuidString: board) != nil else { throw BackendError.invalidResponse }
+        return board
+    }
+
     // MARK: "Remind me" (task_reminders: the signed-in member's own reminders)
     /// Pending reminders of the signed-in member, by task id.
     public func pendingReminders(owner: String) async throws -> [String: Date] {
