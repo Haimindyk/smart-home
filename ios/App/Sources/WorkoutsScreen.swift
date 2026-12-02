@@ -6,12 +6,27 @@ struct WorkoutsScreen: View {
     @State private var creating = false
     @State private var trainer = false
     @State private var planToArchive: HealthRow?
-    private var history: [HealthRow] { store.workouts.sorted { ($0.data["startedAt"].stringValue ?? "") > ($1.data["startedAt"].stringValue ?? "") } }
+    @State private var resuming: HealthRow?
+    private var history: [HealthRow] { store.workouts.filter { $0.data["status"].stringValue != "active" }.sorted { ($0.data["startedAt"].stringValue ?? "") > ($1.data["startedAt"].stringValue ?? "") } }
+    /// A workout left with "continue later": it stays here until it is finished.
+    private var active: [HealthRow] { store.workouts.filter { $0.data["status"].stringValue == "active" }.sorted { ($0.data["startedAt"].stringValue ?? "") > ($1.data["startedAt"].stringValue ?? "") } }
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("האימונים שלך").font(.hb(.title, .bold))
+                    ForEach(active) { workout in
+                        Button { resuming = workout } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "figure.strengthtraining.traditional").font(.hb(.title2)).foregroundStyle(Color.wellnessOnPrimary).padding(12).background(Color.wellnessPrimary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("אימון פעיל: " + (workout.data["name"].stringValue ?? "אימון")).font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk)
+                                    Text("\(WorkoutSummary(workout).doneSets) מתוך \(WorkoutSummary(workout).totalSets) סטים · המשך או סיים ושמור ליומן").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "play.fill").foregroundStyle(Color.wellnessInk)
+                            }.wellnessCard()
+                        }.buttonStyle(PressableStyle()).accessibilityIdentifier("resume-\(workout.id)")
+                    }
                     HStack {
                         Text("התוכניות שלי").sectionTitle()
                         Spacer()
@@ -49,7 +64,7 @@ struct WorkoutsScreen: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(workout.data["name"].stringValue ?? "אימון").font(.hb(.headline, .semibold))
-                                    Text(workout.data["date"].stringValue ?? "").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                                    Text([workout.data["date"].stringValue ?? "", WorkoutSummary(workout).line].filter { !$0.isEmpty }.joined(separator: " · ")).font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                                 if workout.data["appleHealth"] != .null { Image(systemName: "heart.fill").foregroundStyle(.pink).accessibilityLabel("Apple Health") }
                                 Text(statusName(workout.data["status"].stringValue)).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
@@ -61,6 +76,7 @@ struct WorkoutsScreen: View {
             }.wellnessScreen().safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }.toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $trainer) { TrainerSheet().environmentObject(store) }
             .sheet(isPresented: $creating) { PlanEditorSheet().environmentObject(store) }
+            .fullScreenCover(item: $resuming) { ActiveWorkoutView(row: $0).environmentObject(store) }
             .confirmationDialog("להעביר את התוכנית לארכיון?", isPresented: Binding(get: { planToArchive != nil }, set: { if !$0 { planToArchive = nil } }), titleVisibility: .visible) {
                 Button("העבר לארכיון", role: .destructive) { if let plan = planToArchive { Task { _ = await store.archivePlan(plan) } }; planToArchive = nil }
             } message: { Text("האימונים שכבר נרשמו נשארים ביומן.") }
@@ -108,8 +124,12 @@ private struct WorkoutDetail: View {
     var body: some View {
         List {
             Section {
+                let summary = WorkoutSummary(workout)
                 LabeledContent("תאריך", value: workout.data["date"].stringValue ?? "")
                 LabeledContent("מצב", value: statusName(workout.data["status"].stringValue))
+                if let minutes = summary.minutes { LabeledContent("משך", value: "\(minutes) דקות") }
+                if summary.totalSets > 0 { LabeledContent("סטים", value: "\(summary.doneSets) מתוך \(summary.totalSets)") }
+                if summary.volume > 0 { LabeledContent("נפח (חזרות × משקל)", value: "\(Int(summary.volume.rounded())) ק״ג") }
             }
             if workout.data["appleHealth"] != .null {
                 Section("Apple Health") {
@@ -141,6 +161,32 @@ private struct WorkoutDetail: View {
                 Button("מחיקה", role: .destructive) { Task { if await store.removeImportedWorkout(workout) { dismiss() } } }
             }
     }
+}
+
+/// Totals shown in the workout log: sets done, duration and lifted volume.
+struct WorkoutSummary {
+    let doneSets: Int, totalSets: Int, volume: Double, minutes: Int?
+    init(_ workout: HealthRow) {
+        let sets = workout.data["exercises"].arrayValue.filter { $0["skipped"].boolValue != true }.flatMap { $0["performed"].arrayValue }
+        let done = sets.filter { $0["done"].boolValue == true }
+        doneSets = done.count; totalSets = sets.count
+        volume = done.reduce(0) { $0 + ($1["reps"].doubleValue ?? 0) * ($1["weight"].doubleValue ?? 0) }
+        let parse = { (s: String?) -> Date? in s.flatMap { ISO8601DateFormatter.withFraction.date(from: $0) ?? ISO8601DateFormatter().date(from: $0) } }
+        if let start = parse(workout.data["startedAt"].stringValue), let end = parse(workout.data["endedAt"].stringValue), end > start {
+            minutes = Int((end.timeIntervalSince(start) / 60).rounded())
+        } else if let seconds = workout.data["appleHealth"]["durationSeconds"].doubleValue { minutes = Int((seconds / 60).rounded()) }
+        else { minutes = nil }
+    }
+    var line: String {
+        var parts: [String] = []
+        if totalSets > 0 { parts.append("\(doneSets)/\(totalSets) סטים") }
+        if let minutes { parts.append("\(minutes) דק׳") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+private extension ISO8601DateFormatter {
+    static let withFraction: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
 }
 
 private func statusName(_ status: String?) -> String {
