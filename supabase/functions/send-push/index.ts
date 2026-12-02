@@ -199,6 +199,78 @@ function dueText(dueAt: string, english: boolean): string {
   return english ? `due ${fmt.format(date)}` : `מועד: ${fmt.format(date)}`;
 }
 
+type ProposalPayload = {
+  kind: "reminder_proposal" | "reminder_accepted";
+  reminder_id: string;
+  to_member_id: string;
+  member_id: string;
+  proposed_by: string | null;
+  task_id: string;
+  title: string | null;
+  emoji: string | null;
+  due_at: string | null;
+  remind_at: string;
+  repeat: "none" | "daily" | "weekly";
+  before_due_minutes: number | null;
+};
+
+/** "כל שבוע ביום שני 20:00" / "יום לפני המועד" / "ג׳ 3.12 09:00" for the suggested reminder. */
+function proposalWhen(p: ProposalPayload): string {
+  if (p.before_due_minutes != null) {
+    const m = p.before_due_minutes;
+    return m === 60 ? "שעה לפני המועד" : m === 1440 ? "יום לפני המועד" : m === 2880 ? "יומיים לפני המועד" : m === 10080 ? "שבוע לפני המועד" : "לפני המועד";
+  }
+  const at = new Date(p.remind_at);
+  const time = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" }).format(at);
+  if (p.repeat === "daily") return `כל יום ב־${time}`;
+  if (p.repeat === "weekly") {
+    // "יום שני" in the household's time zone.
+    const day = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", weekday: "long" }).format(at);
+    return `כל שבוע ב${day} ב־${time}`;
+  }
+  return new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }).format(at);
+}
+
+// deno-lint-ignore no-explicit-any
+async function sendProposal(supabase: any, p: ProposalPayload): Promise<{ sent: number; skipped: number }> {
+  const otherId = p.kind === "reminder_proposal" ? p.proposed_by : p.member_id;
+  const [{ data: other }, { data: subscriptions }, { data: devices }] = await Promise.all([
+    otherId ? supabase.from("members").select("display_name, avatar_emoji").eq("id", otherId).maybeSingle() : Promise.resolve({ data: null }),
+    supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").eq("member_id", p.to_member_id),
+    supabase.from("apns_devices").select("id, member_id, token, environment").eq("member_id", p.to_member_id),
+  ]);
+  const who = other ? [other.avatar_emoji, other.display_name].filter(Boolean).join(" ") : "בן בית";
+  const what = [p.emoji, p.title].filter(Boolean).join(" ") || "משימה";
+  const note = p.kind === "reminder_proposal"
+    ? { title: `🔔 ${who} מציע/ה תזכורת`, body: truncateForPush(`${what} · ${proposalWhen(p)}. אפשר לאשר או לדחות במשימה.`), tag: `proposal-${p.reminder_id}` }
+    : { title: `✅ ${who} אישר/ה את התזכורת`, body: truncateForPush(`${what} · ${proposalWhen(p)}`), tag: `proposal-${p.reminder_id}` };
+  let sent = 0;
+  let skipped = 0;
+  for (const sub of (subscriptions ?? []) as PushSubscriptionRow[]) {
+    try {
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify({ ...note, url: "/" }));
+      sent++;
+    } catch (err) {
+      const statusCode = (err as { statusCode?: number })?.statusCode;
+      if (statusCode === 410 || statusCode === 404) await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+      skipped++;
+    }
+  }
+  for (const device of (devices ?? []) as ApnsDeviceRow[]) {
+    try {
+      const result = await sendApns(device, note);
+      if (result === "ok") sent++;
+      else {
+        if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);
+        skipped++;
+      }
+    } catch {
+      skipped++;
+    }
+  }
+  return { sent, skipped };
+}
+
 type CommentPayload = {
   kind: "comment";
   comment_id: string;
@@ -343,6 +415,11 @@ Deno.serve(async (req) => {
   const reminder = activity as unknown as ReminderPayload;
   if (reminder.kind === "reminder") {
     return json(await sendReminder(supabase, reminder));
+  }
+  // A reminder someone suggested to a member, or the member's approval going back (notify_reminder_proposal).
+  const proposal = activity as unknown as ProposalPayload;
+  if (proposal.kind === "reminder_proposal" || proposal.kind === "reminder_accepted") {
+    return json(await sendProposal(supabase, proposal));
   }
   // A message in a task's chat (notify_task_comment): to the people the database picked, straight away.
   const comment = activity as unknown as CommentPayload;

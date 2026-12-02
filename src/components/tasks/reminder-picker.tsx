@@ -12,6 +12,7 @@ import { useT } from "@/lib/i18n/store";
 import type { MessageKey } from "@/lib/i18n/messages";
 import { BEFORE_DUE_OPTIONS, firstOccurrence, reminderPresets, toLocalInputValue } from "@/lib/reminders/presets";
 import { useReminders, type NewReminder, type Reminder } from "@/lib/reminders/store";
+import { useAppStore } from "@/lib/store/app-store";
 
 const isFuture = (at: Date) => at.getTime() > Date.now();
 const WEEKDAYS: MessageKey[] = ["day_sun", "day_mon", "day_tue", "day_wed", "day_thu", "day_fri", "day_sat"];
@@ -27,6 +28,9 @@ export function ReminderPicker({ taskId, dueAt }: { taskId: string; dueAt: strin
   const load = useReminders((s) => s.load);
   const add = useReminders((s) => s.add);
   const remove = useReminders((s) => s.remove);
+  const approve = useReminders((s) => s.approve);
+  const members = useAppStore((s) => s.members);
+  const [forMember, setForMember] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<Mode>("once");
   const [custom, setCustom] = useState("");
@@ -48,9 +52,10 @@ export function ReminderPicker({ taskId, dueAt }: { taskId: string; dueAt: strin
       return;
     }
     setBusy(true);
-    const ok = await add(memberId, taskId, reminder);
+    const target = forMember && forMember !== memberId ? forMember : undefined;
+    const ok = await add(memberId, taskId, reminder, target);
     setBusy(false);
-    if (ok) toast.success(t("reminderSaved"));
+    if (ok) toast.success(t(target ? "reminderSuggested" : "reminderSaved"));
     else toast.error(t("reminderFailed"));
   }
 
@@ -63,6 +68,17 @@ export function ReminderPicker({ taskId, dueAt }: { taskId: string; dueAt: strin
     if (r.repeat === "daily") return `${t("reminderEveryDay")} ${format(at, "HH:mm")}`;
     if (r.repeat === "weekly") return `${t("reminderEveryWeek")} ${t(WEEKDAYS[at.getDay()])} ${format(at, "HH:mm")}`;
     return format(at, "d/M HH:mm");
+  }
+
+  const mine = reminders.filter((r) => r.member_id === memberId && r.status === "active");
+  const incoming = reminders.filter((r) => r.member_id === memberId && r.status === "proposed");
+  const outgoing = reminders.filter((r) => r.proposed_by === memberId && r.status === "proposed" && r.member_id !== memberId);
+  const others = Object.values(members).filter((m) => m.id !== memberId && m.email !== "assistant@kh.family");
+  async function act(run: () => Promise<boolean>) {
+    setBusy(true);
+    const ok = await run();
+    setBusy(false);
+    if (!ok) toast.error(t("reminderFailed"));
   }
 
   const modes: { key: Mode; label: MessageKey }[] = [
@@ -78,9 +94,42 @@ export function ReminderPicker({ taskId, dueAt }: { taskId: string; dueAt: strin
         <Bell className="size-3.5" /> {t("remindMe")}
       </Label>
 
-      {reminders.length > 0 && (
+      {incoming.length > 0 && (
         <ul className="grid gap-1">
-          {reminders.map((r) => (
+          {incoming.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/40 bg-primary/5 px-3 py-1.5 text-sm">
+              <span dir="auto">
+                {t("reminderSuggestedBy")} {members[r.proposed_by ?? ""]?.display_name ?? ""}: {describe(r)}
+              </span>
+              <span className="flex gap-1">
+                <Button size="sm" disabled={busy} onClick={() => void act(() => approve(taskId, r.id))}>
+                  {t("reminderApprove")}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(() => remove(taskId, r.id))}>
+                  {t("reminderDecline")}
+                </Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {outgoing.length > 0 && (
+        <ul className="grid gap-1">
+          {outgoing.map((r) => (
+            <li key={r.id} className="flex items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-1.5 text-sm text-muted-foreground">
+              <span dir="auto">
+                {t("reminderWaitingFor")} {members[r.member_id]?.display_name ?? ""}: {describe(r)}
+              </span>
+              <Button variant="ghost" size="icon-sm" aria-label={t("reminderCancel")} disabled={busy} onClick={() => void act(() => remove(taskId, r.id))}>
+                <X className="size-3.5" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {mine.length > 0 && (
+        <ul className="grid gap-1">
+          {mine.map((r) => (
             <li key={r.id} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-sm">
               <span className="flex items-center gap-1.5">
                 {r.repeat !== "none" ? <Repeat className="size-3.5 text-primary" /> : <Bell className="size-3.5 text-primary" />}
@@ -106,6 +155,19 @@ export function ReminderPicker({ taskId, dueAt }: { taskId: string; dueAt: strin
         </ul>
       )}
 
+      {others.length > 0 && (
+        <label className="flex items-center gap-2 text-sm">
+          <span className="text-muted-foreground">{t("reminderFor")}</span>
+          <select className="h-8 rounded-md border bg-transparent px-2 text-sm" value={forMember ?? memberId} onChange={(e) => setForMember(e.target.value)}>
+            <option value={memberId}>{t("reminderForMe")}</option>
+            {others.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.display_name} ({t("reminderNeedsApproval")})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div role="tablist" className="flex flex-wrap gap-1">
         {modes.map((m) => (
           <Button key={m.key} role="tab" aria-selected={mode === m.key} size="sm" variant={mode === m.key ? "secondary" : "ghost"} onClick={() => setMode(m.key)}>

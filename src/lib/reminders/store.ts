@@ -5,10 +5,14 @@ import { createClient } from "@/lib/supabase/client";
 
 export type ReminderRepeat = "none" | "daily" | "weekly";
 
-/** One of the signed-in member's own reminders (pending ones only). */
+/** A pending reminder of the signed-in member, or one they suggested to someone else. */
 export type Reminder = {
   id: string;
   task_id: string;
+  member_id: string;
+  /** "proposed": suggested by `proposed_by`, waiting for `member_id` to approve. */
+  status: "active" | "proposed";
+  proposed_by: string | null;
   remind_at: string;
   sent_at: string | null;
   repeat: ReminderRepeat;
@@ -23,12 +27,16 @@ type ReminderState = {
   byTask: Record<string, Reminder[]>;
   loadedFor: string | null;
   load: (memberId: string) => Promise<void>;
-  /** Adds a reminder for a task. Returns false when it could not be saved. */
-  add: (memberId: string, taskId: string, reminder: NewReminder) => Promise<boolean>;
+  /** Loads again (a reminder was added, approved or removed on another device). */
+  reload: (memberId: string) => Promise<void>;
+  /** Adds a reminder for a task, for me, or as a suggestion to `forMemberId`. Returns false when it could not be saved. */
+  add: (memberId: string, taskId: string, reminder: NewReminder, forMemberId?: string) => Promise<boolean>;
+  /** Approves a reminder someone suggested to me. */
+  approve: (taskId: string, reminderId: string) => Promise<boolean>;
   remove: (taskId: string, reminderId: string) => Promise<boolean>;
 };
 
-const COLUMNS = "id, task_id, remind_at, sent_at, repeat, before_due_minutes";
+const COLUMNS = "id, task_id, member_id, status, proposed_by, remind_at, sent_at, repeat, before_due_minutes";
 // task_reminders is newer than the generated Database types.
 const table = () => createClient().from("task_reminders" as never) as unknown as ReturnType<ReturnType<typeof createClient>["from"]>;
 
@@ -52,12 +60,19 @@ export const useReminders = create<ReminderState>()((set, get) => ({
     });
     await loading;
   },
-  add: async (memberId, taskId, reminder) => {
-    const row =
+  reload: async (memberId) => {
+    set({ loadedFor: null });
+    await get().load(memberId);
+  },
+  add: async (memberId, taskId, reminder, forMemberId) => {
+    const target = forMemberId ?? memberId;
+    const base =
       reminder.kind === "at"
-        ? { task_id: taskId, member_id: memberId, remind_at: reminder.at.toISOString(), repeat: reminder.repeat }
+        ? { task_id: taskId, member_id: target, remind_at: reminder.at.toISOString(), repeat: reminder.repeat }
         : // The server sets remind_at from the task's due date.
-          { task_id: taskId, member_id: memberId, remind_at: new Date().toISOString(), before_due_minutes: reminder.minutes };
+          { task_id: taskId, member_id: target, remind_at: new Date().toISOString(), before_due_minutes: reminder.minutes };
+    // For someone else it is only a suggestion: it waits for them to approve it.
+    const row = target === memberId ? base : { ...base, status: "proposed", proposed_by: memberId };
     const { data, error } = await table().insert(row as never).select(COLUMNS).single();
     if (error || !data) return false;
     const saved = data as unknown as Reminder;
@@ -67,6 +82,13 @@ export const useReminders = create<ReminderState>()((set, get) => ({
         [taskId]: [...(s.byTask[taskId] ?? []), saved].sort((a, b) => a.remind_at.localeCompare(b.remind_at)),
       },
     }));
+    return true;
+  },
+  approve: async (taskId, reminderId) => {
+    const { data, error } = await table().update({ status: "active" } as never).eq("id", reminderId).select(COLUMNS).single();
+    if (error || !data) return false;
+    const saved = data as unknown as Reminder;
+    set((s) => ({ byTask: { ...s.byTask, [taskId]: (s.byTask[taskId] ?? []).map((r) => (r.id === reminderId ? saved : r)) } }));
     return true;
   },
   remove: async (taskId, reminderId) => {

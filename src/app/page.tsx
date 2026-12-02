@@ -16,6 +16,7 @@ import { useIdentity } from "@/lib/identity";
 import { useLocaleStore, useT } from "@/lib/i18n/store";
 import { sortByPosition } from "@/lib/ordering/rank";
 import { emptyLast } from "@/lib/sections/order";
+import { ReminderProposals } from "@/components/tasks/reminder-proposals";
 
 const GREETINGS = {
   he: { morning: "בוקר טוב", afternoon: "צהריים טובים", evening: "ערב טוב", night: "לילה טוב" },
@@ -90,6 +91,7 @@ export default function DashboardPage() {
         </Link>
         <PersonalNoteCards />
         <InsightCards />
+        <ReminderProposals />
 
         {!hydrated ? (
           <div className="glass surface-shadow flex flex-col items-center gap-3 rounded-3xl p-12 text-center ring-1 ring-border/40">

@@ -116,6 +116,7 @@ struct HomeScreen: View {
                         hero
                         wellnessCard
                         AssistantCards()
+                        ReminderProposalsCard()
                         if home.sections.isEmpty && !home.loading { ContentUnavailableView { Label("אין עדיין מדורים", systemImage: "square.grid.2x2") } description: { Text("מדורים מארגנים את הבית: קניות, משימות, תחזוקה ועוד.") } actions: { Button { sheet = .newSection } label: { Label("מדור חדש", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary) } }
                         ForEach(home.displaySections) { SectionPanel(section: $0).id($0.id) }
                         Color.clear.frame(height: 110)
@@ -711,6 +712,7 @@ struct ReminderSection: View {
     @State private var repeatTime = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
     @State private var weekday = Calendar.current.component(.weekday, from: Date())
     @State private var busy = false
+    @State private var forMember = ""
     private static let format: Date.FormatStyle = .dateTime.day().month().hour().minute().locale(Locale(identifier: "he_IL"))
     private static let time: Date.FormatStyle = .dateTime.hour().minute().locale(Locale(identifier: "he_IL"))
     private static let days = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
@@ -738,14 +740,40 @@ struct ReminderSection: View {
         return calendar.nextDate(after: now, matching: parts, matchingPolicy: .nextTime) ?? now.addingTimeInterval(86_400)
     }
     var body: some View {
+        let all = home.reminders[task.id] ?? []
+        let myID = home.me?.id ?? ""
+        let others = home.members.filter { $0.id != myID }
         Section {
-            ForEach(home.reminders[task.id] ?? []) { r in
+            ForEach(all.filter { $0.status == "proposed" && $0.memberID == myID }) { r in
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("הצעה מ\(home.member(r.proposedBy)?.name ?? ""): \(describe(r))", systemImage: "bell.badge")
+                    HStack {
+                        Button("אישור") { busy = true; Task { await home.approveReminder(r); busy = false } }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary)
+                        Button("דחייה", role: .destructive) { busy = true; Task { await home.removeReminder(r); busy = false } }
+                    }.disabled(busy)
+                }
+            }
+            ForEach(all.filter { $0.status == "proposed" && $0.proposedBy == myID && $0.memberID != myID }) { r in
+                HStack {
+                    Label("ממתין לאישור של \(home.member(r.memberID)?.name ?? ""): \(describe(r))", systemImage: "hourglass").foregroundStyle(Color.wellnessSecondary)
+                    Spacer()
+                    Button { busy = true; Task { await home.removeReminder(r); busy = false } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.wellnessSecondary) }
+                        .buttonStyle(.plain).disabled(busy).accessibilityLabel("ביטול ההצעה")
+                }
+            }
+            ForEach(all.filter { $0.status == "active" && $0.memberID == myID }) { r in
                 HStack {
                     Label(describe(r), systemImage: r.repeatRule == "none" ? "bell.fill" : "repeat")
                     Spacer()
                     Button { busy = true; Task { await home.removeReminder(r); busy = false } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.wellnessSecondary) }
                         .buttonStyle(.plain).disabled(busy).accessibilityLabel("ביטול התזכורת")
                 }
+            }
+            if !others.isEmpty {
+                Picker("למי", selection: $forMember) {
+                    Text("לי").tag("")
+                    ForEach(others) { m in Text("\(m.name) (יצטרך לאשר)").tag(m.id) }
+                }.accessibilityIdentifier("reminder-for")
             }
             Picker("סוג", selection: $mode) {
                 Text("פעם אחת").tag("once"); Text("כל יום").tag("daily"); Text("כל שבוע").tag("weekly")
@@ -769,12 +797,12 @@ struct ReminderSection: View {
                 DatePicker("מועד אחר", selection: $custom, in: Date()..., displayedComponents: [.date, .hourAndMinute]).environment(\.locale, Locale(identifier: "he_IL"))
                 Button("קבע תזכורת") { add(custom) }.disabled(busy)
             }
-        } header: { Text("תזכיר לי") } footer: { Text("התזכורות מגיעות רק אליך. תזכורת חוזרת נעצרת כשהמשימה מסומנת כבוצעה.") }
+        } header: { Text("תזכיר לי") } footer: { Text(forMember.isEmpty ? "התזכורות מגיעות רק אליך. תזכורת חוזרת נעצרת כשהמשימה מסומנת כבוצעה." : "זו הצעה: היא תפעל רק אחרי שבן הבית יאשר אותה, והוא יקבל עליה התראה עכשיו.") }
         .task { await home.loadReminders() }
     }
     private func add(_ date: Date, repeatRule: String = "none", beforeDue: Int? = nil) {
         busy = true
-        Task { _ = await home.addReminder(task, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDue); busy = false }
+        Task { _ = await home.addReminder(task, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDue, forMember: forMember.isEmpty ? nil : forMember); busy = false }
     }
 }
 
@@ -816,6 +844,32 @@ struct TaskChatSection: View {
                 if let loaded = await home.comments(for: task) { comments = loaded }
             }
             sending = false
+        }
+    }
+}
+
+/// Reminders other members suggested to me, waiting for my approval (top of the home screen).
+struct ReminderProposalsCard: View {
+    @EnvironmentObject private var home: HomeStore
+    @State private var busy = false
+    var body: some View {
+        let proposals = home.incomingProposals.filter { p in home.tasks.contains { $0.id == p.taskID } }
+        if !proposals.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("הצעות לתזכורות", systemImage: "bell.badge").font(.hb(.headline, .semibold))
+                ForEach(proposals) { p in
+                    let task = home.tasks.first { $0.id == p.taskID }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(home.member(p.proposedBy)?.name ?? "") · \(task?.title ?? "")").font(.hb(.subheadline, .semibold))
+                        Text(p.beforeDueMinutes != nil ? "לפני המועד" : p.repeatRule == "daily" ? "כל יום" : p.repeatRule == "weekly" ? "כל שבוע" : p.remindAt.formatted(.dateTime.day().month().hour().minute()))
+                            .font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                        HStack {
+                            Button("אישור") { busy = true; Task { await home.approveReminder(p); busy = false } }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary)
+                            Button("דחייה", role: .destructive) { busy = true; Task { await home.removeReminder(p); busy = false } }
+                        }.disabled(busy).font(.hb(.subheadline))
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).wellnessCard().accessibilityIdentifier("reminder-proposals")
         }
     }
 }

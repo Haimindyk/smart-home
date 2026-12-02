@@ -240,24 +240,38 @@ public actor Backend {
     // MARK: "Remind me" (task_reminders: the signed-in member's own reminders)
     public struct Reminder: Equatable, Sendable, Identifiable {
         public let id: String, taskID: String, remindAt: Date, repeatRule: String, beforeDueMinutes: Int?
+        /// Whose reminder it is, "active" or "proposed" (suggested by `proposedBy`, waiting for `memberID` to approve).
+        public let memberID: String, status: String, proposedBy: String?
     }
     /// Pending reminders of the signed-in member, oldest first.
     public func pendingReminders(owner: String) async throws -> [Reminder] {
         let (data, status) = try await authorized("/rest/v1/task_reminders", expectedOwner: owner,
-                                                  query: [.init(name: "select", value: "id,task_id,remind_at,repeat,before_due_minutes"), .init(name: "sent_at", value: "is.null"), .init(name: "order", value: "remind_at.asc")])
+                                                  query: [.init(name: "select", value: "id,task_id,member_id,status,proposed_by,remind_at,repeat,before_due_minutes"), .init(name: "sent_at", value: "is.null"), .init(name: "order", value: "remind_at.asc")])
         guard status == 200 else { throw BackendError.server(status) }
         return try json(data).arrayValue.compactMap { row in
             guard let id = row["id"].stringValue, let task = row["task_id"].stringValue, let at = Self.parseTimestamp(row["remind_at"].stringValue) else { return nil }
-            return Reminder(id: id, taskID: task, remindAt: at, repeatRule: row["repeat"].stringValue ?? "none", beforeDueMinutes: row["before_due_minutes"].doubleValue.map { Int($0) })
+            return Reminder(id: id, taskID: task, remindAt: at, repeatRule: row["repeat"].stringValue ?? "none", beforeDueMinutes: row["before_due_minutes"].doubleValue.map { Int($0) },
+                            memberID: row["member_id"].stringValue ?? "", status: row["status"].stringValue ?? "active", proposedBy: row["proposed_by"].stringValue)
         }
     }
     /// Adds a reminder: at a time (repeat "none", "daily" or "weekly"), or `beforeDueMinutes` before the task's due date.
-    public func addReminder(taskID: String, memberID: String, at date: Date, repeatRule: String = "none", beforeDueMinutes: Int? = nil, owner: String) async throws {
+    /// `forMemberID`: suggest it to another member instead; it waits for them to approve it.
+    public func addReminder(taskID: String, memberID: String, at date: Date, repeatRule: String = "none", beforeDueMinutes: Int? = nil, forMemberID: String? = nil, owner: String) async throws {
         guard UUID(uuidString: taskID) != nil, UUID(uuidString: memberID) != nil, ["none", "daily", "weekly"].contains(repeatRule) else { throw BackendError.invalidResponse }
-        var body: [String: JSONValue] = ["task_id": .string(taskID), "member_id": .string(memberID), "remind_at": .string(ISO8601DateFormatter().string(from: date)), "repeat": .string(repeatRule)]
+        let target = forMemberID ?? memberID
+        guard UUID(uuidString: target) != nil else { throw BackendError.invalidResponse }
+        var body: [String: JSONValue] = ["task_id": .string(taskID), "member_id": .string(target), "remind_at": .string(ISO8601DateFormatter().string(from: date)), "repeat": .string(repeatRule)]
+        if target != memberID { body["status"] = .string("proposed"); body["proposed_by"] = .string(memberID) }
         if let beforeDueMinutes { body["before_due_minutes"] = .number(Double(beforeDueMinutes)) }
         let (_, status) = try await authorized("/rest/v1/task_reminders", method: "POST", expectedOwner: owner, body: .object(body))
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    /// Approves a reminder someone suggested to me.
+    public func approveReminder(id: String, owner: String) async throws {
+        guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }
+        let (data, status) = try await authorized("/rest/v1/task_reminders", method: "PATCH", expectedOwner: owner, body: .object(["status": .string("active")]), query: [.init(name: "id", value: "eq.\(id)")])
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+        guard !(try json(data).arrayValue.isEmpty) else { throw BackendError.conflict }
     }
     public func deleteReminder(id: String, owner: String) async throws {
         guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }

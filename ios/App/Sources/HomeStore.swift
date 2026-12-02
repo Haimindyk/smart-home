@@ -90,6 +90,7 @@ final class HomeStore: ObservableObject {
             if selectedSectionID == nil || !sections.contains(where: { $0.id == selectedSectionID }) { selectedSectionID = sections.first?.id }
             // A successful load makes an earlier load error obsolete.
             if self.error == Self.loadFailedMessage { self.error = nil }
+            await loadReminders()   // includes reminders other members suggested to me
         } catch is CancellationError {
             return   // cancelled (for example the pull to refresh was interrupted): not an error to show
         } catch {
@@ -130,7 +131,7 @@ final class HomeStore: ObservableObject {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
         if realtime == nil {
             realtime = HouseholdRealtime(root: backend.realtimeRoot, publicKey: backend.realtimePublicKey,
-                                         tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members", "task_comments"],
+                                         tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members", "task_comments", "task_reminders"],
                                          token: { await backend.accessToken(owner: owner) },
                                          onChange: { [weak self] in Task { @MainActor in self?.liveChanges += 1; await self?.refreshIfLive() } })
         }
@@ -223,12 +224,20 @@ final class HomeStore: ObservableObject {
     }
     /// Adds a reminder for a task: at a time (once / "daily" / "weekly"), or `beforeDueMinutes` before its due date.
     /// Needs a connection: the server sends the reminder.
-    func addReminder(_ task: HTask, at date: Date, repeatRule: String = "none", beforeDueMinutes: Int? = nil) async -> Bool {
+    /// `forMember`: suggest it to another member; it starts only after they approve it.
+    func addReminder(_ task: HTask, at date: Date, repeatRule: String = "none", beforeDueMinutes: Int? = nil, forMember: String? = nil) async -> Bool {
         guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
         do {
-            try await backend.addReminder(taskID: task.id, memberID: me.id, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDueMinutes, owner: owner)
+            try await backend.addReminder(taskID: task.id, memberID: me.id, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDueMinutes, forMemberID: forMember == me.id ? nil : forMember, owner: owner)
             await loadReminders(); return true
         } catch { self.error = "לא הצלחנו לשמור את התזכורת. בדקו חיבור ונסו שוב."; return false }
+    }
+    /// Reminders other members suggested to me, waiting for my approval.
+    var incomingProposals: [Backend.Reminder] { reminders.values.flatMap { $0 }.filter { $0.status == "proposed" && $0.memberID == me?.id } }
+    func approveReminder(_ reminder: Backend.Reminder) async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        do { try await backend.approveReminder(id: reminder.id, owner: owner); await loadReminders() }
+        catch { self.error = "לא הצלחנו לאשר את התזכורת. בדקו חיבור ונסו שוב." }
     }
     func removeReminder(_ reminder: Backend.Reminder) async {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
