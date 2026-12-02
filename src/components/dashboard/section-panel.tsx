@@ -2,7 +2,7 @@
 
 import { forwardRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
-import { GripVertical, MoreVertical, NotebookPen, Pencil, Trash2 } from "lucide-react";
+import { GripVertical, Lock, MoreVertical, NotebookPen, Pencil, Trash2 } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
 import { useT } from "@/lib/i18n/store";
 import { useSectionStats } from "@/lib/hooks/use-section-stats";
@@ -113,8 +113,13 @@ export const SectionPanel = forwardRef<HTMLDivElement, { section: Section; dragH
               className="h-8 flex-1 text-base font-semibold"
             />
           ) : (
-            <h2 dir="auto" className="flex-1 truncate text-xl font-bold tracking-tight">
-              {section.name}
+            <h2 dir="auto" className="flex flex-1 items-center gap-1.5 truncate text-xl font-bold tracking-tight">
+              <span className="truncate">{section.name}</span>
+              {section.board_id && (
+                <Lock className="size-4 shrink-0 text-muted-foreground" aria-label={t("personalSectionBadge")}>
+                  <title>{t("personalSectionBadge")}</title>
+                </Lock>
+              )}
             </h2>
           )}
 

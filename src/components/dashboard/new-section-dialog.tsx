@@ -8,6 +8,7 @@ import { useT } from "@/lib/i18n/store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -33,13 +34,15 @@ export function NewSectionDialog() {
   const [name, setName] = useState("");
   const [emoji, setEmoji] = useState("");
   const [kind, setKind] = useState<SectionKind>("tasks");
+  const [personal, setPersonal] = useState(false);
 
   function submit() {
     if (!name.trim()) return;
-    void createSection({ name: name.trim(), emoji: emoji || undefined, kind, createdBy: actingMemberId });
+    void createSection({ name: name.trim(), emoji: emoji || undefined, kind, createdBy: actingMemberId, personal });
     setName("");
     setEmoji("");
     setKind("tasks");
+    setPersonal(false);
     setOpen(false);
   }
 
@@ -90,6 +93,13 @@ export function NewSectionDialog() {
               </SelectContent>
             </Select>
           </div>
+          <label className="flex items-start gap-3 rounded-lg border p-3">
+            <Switch checked={personal} onCheckedChange={setPersonal} />
+            <span className="grid gap-0.5">
+              <span className="text-sm font-medium">{t("personalSection")}</span>
+              <span className="text-xs text-muted-foreground">{t("personalSectionHint")}</span>
+            </span>
+          </label>
         </div>
         <DialogFooter>
           <Button onClick={submit} disabled={!name.trim()}>

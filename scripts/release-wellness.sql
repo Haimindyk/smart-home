@@ -109,3 +109,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261130140000','db_maintenance',array['Applied from reviewed Git merge; see repository migration 20261130140000_db_maintenance.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202090000') as personal_sections_applied \gset
+\if :personal_sections_applied
+\echo 'Personal sections already applied.'
+\else
+\ir ../supabase/migrations/20261202090000_personal_sections.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202090000','personal_sections',array['Applied from reviewed Git merge; see repository migration 20261202090000_personal_sections.sql']);
+\endif

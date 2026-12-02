@@ -96,7 +96,9 @@ type AppState = {
     emoji?: string;
     kind: SectionKind;
     createdBy: string | null;
-  }) => Promise<string>;
+    /** Only the creator sees it (their personal board). */
+    personal?: boolean;
+  }) => Promise<string | null>;
   renameSection: (id: string, name: string, emoji?: string) => Promise<void>;
   updateSectionNote: (id: string, description: string | null) => Promise<void>;
   reorderSection: (
@@ -373,8 +375,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   // ---------------------------------------------------------------------
   // Sections
   // ---------------------------------------------------------------------
-  createSection: async ({ name, emoji, kind, createdBy }) => {
+  createSection: async ({ name, emoji, kind, createdBy, personal }) => {
     const id = crypto.randomUUID();
+    // A personal category lives on the member's own board (my_personal_board,
+    // created on first use); it needs the server once to learn that board.
+    let boardId: string | null = null;
+    if (personal) {
+      const { data, error } = await createClient().rpc("my_personal_board" as never);
+      if (error || typeof data !== "string") {
+        toast.error("לא הצלחנו ליצור קטגוריה אישית. בדקו חיבור ונסו שוב.");
+        return null;
+      }
+      boardId = data;
+    }
     const lastPosition = Object.values(get().sections)
       .filter((s) => !s.deleted_at)
       .sort((a, b) => (a.position > b.position ? -1 : 1))[0]?.position;
@@ -390,6 +403,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       description: null,
       position,
       deleted_at: null,
+      board_id: boardId,
       created_by: createdBy,
       updated_by: createdBy,
       created_at: now,
@@ -401,7 +415,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       {
         table: "sections",
         op: "insert",
-        payload: { id, name, emoji, kind, position, created_by: createdBy },
+        payload: { id, name, emoji, kind, position, created_by: createdBy, ...(boardId ? { board_id: boardId } : {}) },
       },
       () =>
         set((s) => {
