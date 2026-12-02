@@ -18,7 +18,7 @@ struct ActivityScreen: View {
                     }
                     if !store.health.available {
                         ContentUnavailableView("Apple Health לא זמין במכשיר הזה", systemImage: "heart.slash")
-                    } else if !store.healthLoaded {
+                    } else if !store.healthLoaded && !store.healthConnected {
                         VStack(alignment: .leading, spacing: 18) {
                             Text("האימונים שלך, במקום אחד").sectionTitle()
                             Text("חבר את בריאות, ואז בחר אילו אימונים לייבא לחשבון שלך.").foregroundStyle(Color.wellnessSecondary)
@@ -29,7 +29,7 @@ struct ActivityScreen: View {
                     } else {
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
-                                if let steps = store.steps { Text(steps, format: .number.precision(.fractionLength(0))).font(.hb(.largeTitle, .bold)).monospacedDigit() }
+                                if let steps = store.activity(on: Date()).steps { Text(steps, format: .number.precision(.fractionLength(0))).font(.hb(.largeTitle, .bold)).monospacedDigit() }
                                 else { Text("—").font(.hb(.largeTitle, .bold)) }
                                 Text("צעדים היום").foregroundStyle(Color.wellnessSecondary)
                             }
@@ -78,6 +78,8 @@ struct ActivityScreen: View {
                 }.padding(16)
             .contentMargins(.bottom, 110, for: .scrollContent)  // clear of the floating tab bar and add button
             }.wellnessScreen().safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }.toolbar(.hidden, for: .navigationBar).refreshable { await Task { await store.readHealth() }.value }
+                // Connected once: read again by itself, no need to press "connect" on every visit.
+                .task { if store.healthConnected && !store.healthLoaded { await store.readHealth() } }
                 .sheet(isPresented: $privacy) { HealthPrivacySheet() }
         }
     }

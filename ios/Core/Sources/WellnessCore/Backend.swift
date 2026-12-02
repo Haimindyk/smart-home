@@ -190,6 +190,18 @@ public actor Backend {
     /// The signed-in session's access token, for the realtime channel (RLS decides what it may see).
     public func accessToken(owner: String) -> String? { current?.owner == owner ? current?.accessToken : nil }
 
+    /// The Apple Health daily summaries synced to the account (last 62 days), "yyyy-MM-dd" → metric → value.
+    public func dailyMetrics(owner: String) async throws -> [String: [String: Double]] {
+        let (data, status) = try await authorized("/rest/v1/health_daily_metrics", expectedOwner: owner,
+                                                  query: [.init(name: "select", value: "date,data"), .init(name: "order", value: "date.desc"), .init(name: "limit", value: "62")])
+        guard status == 200 else { throw BackendError.server(status) }
+        var out: [String: [String: Double]] = [:]
+        for row in try json(data).arrayValue {
+            guard let day = row["date"].stringValue, case .object(let values) = row["data"] else { continue }
+            out[day] = values.compactMapValues(\.doubleValue)
+        }
+        return out
+    }
     /// Uploads Apple Health daily summaries (see HealthDaily.payload); the server keeps only known, plausible values.
     @discardableResult
     public func upsertDailyMetrics(_ payload: JSONValue, owner: String) async throws -> Int {

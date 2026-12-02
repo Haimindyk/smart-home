@@ -37,6 +37,15 @@ final class AppStore: ObservableObject {
     private var lastMetricsSync: Date?
     @Published private(set) var burnedKcal: Double?
     @Published private(set) var healthLoaded = false
+    /// Apple Health was connected on this phone once; from then on it is read automatically (iOS remembers the permission).
+    @Published private(set) var healthConnected = UserDefaults.standard.bool(forKey: "healthConnected")
+    private func markHealthConnected() { if !healthConnected { healthConnected = true; UserDefaults.standard.set(true, forKey: "healthConnected") } }
+    /// Activity for a day: what this phone read from Health, else what was synced earlier (server), else today's live reading.
+    func activity(on date: Date) -> (steps: Double?, activeKcal: Double?) {
+        let day = dailyMetrics[Self.dateKey(date, zone: timeZone)] ?? [:]
+        let today = Calendar.current.isDateInToday(date)
+        return (today ? (steps ?? day["steps"]) : day["steps"], today ? (burnedKcal ?? day["activeKcal"]) : day["activeKcal"])
+    }
     @Published var selection: Set<UUID> = []
     @Published var importMessage: String?
     let health = HealthReader()
@@ -127,6 +136,10 @@ final class AppStore: ObservableObject {
             guard request == revision, session?.owner == owner else { return }
             meals = snapshot.0; goals = snapshot.1; plans = snapshot.2; workouts = snapshot.3; profile = snapshot.4.first?.data ?? .null; profileRow = snapshot.4.first
             waterLogs = extras.0; weightLogs = extras.1; personalFoods = library.0; recipes = library.1
+            // Activity synced earlier (this or another phone) shows even before Health is read again.
+            if let synced = try? await backend.dailyMetrics(owner: owner), session?.owner == owner {
+                dailyMetrics = synced.merging(dailyMetrics) { server, local in server.merging(local) { _, fresh in fresh } }
+            }
             candidates = pendingAppleWorkouts(candidates, existing: importedIDs)
             selection.formIntersection(Set(candidates.map(\.id)))
             publishToWatch()
@@ -172,6 +185,7 @@ final class AppStore: ObservableObject {
             guard session?.owner == owner else { return }
             if let s { steps = s }
             if let e { burnedKcal = e }
+            markHealthConnected()
         } catch {}
         await syncDailyMetrics()
     }
@@ -183,7 +197,8 @@ final class AppStore: ObservableObject {
         lastMetricsSync = Date()
         let metrics = await health.dailyMetrics(days: 30, zone: timeZone)
         guard session?.owner == owner else { return }
-        dailyMetrics = metrics
+        // Keep days already known (synced earlier or from another device) and overlay what the phone just read.
+        dailyMetrics.merge(metrics) { old, new in old.merging(new) { _, fresh in fresh } }
         guard let backend, !metrics.isEmpty else { return }
         _ = try? await backend.upsertDailyMetrics(HealthDaily.payload(metrics), owner: owner)
     }
@@ -199,6 +214,7 @@ final class AppStore: ObservableObject {
             guard session?.owner == owner, request == healthRevision else { return }
             candidates = pendingAppleWorkouts(found, existing: importedIDs); steps = count
             selection = []; healthLoaded = true
+            markHealthConnected()
             Task { await syncDailyMetrics(force: true) }
         } catch { if session?.owner == owner, request == healthRevision { self.error = "לא הצלחנו לקרוא את הפעילות. אפשר לנסות שוב ולבדוק הרשאות ביישום בריאות." } }
     }
@@ -229,7 +245,7 @@ final class AppStore: ObservableObject {
         if let token = PushManager.shared.deviceToken, let owner = session?.owner { try? await backend?.unregisterPushDevice(token: token, owner: owner) }
         revision += 1; healthRevision += 1
         session = nil; meals = []; goals = []; plans = []; workouts = []; profile = .null; profileRow = nil; waterLogs = []; weightLogs = []
-        candidates = []; selection = []; steps = nil; burnedKcal = nil; healthLoaded = false; importMessage = nil; error = nil
+        candidates = []; selection = []; steps = nil; burnedKcal = nil; healthLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
         busy = false; loading = false; phase = .signingOut
         await backend?.signOut()
         phase = .signedOut
