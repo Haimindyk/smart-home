@@ -6,6 +6,7 @@ on:
       - 'ios/**'
       - 'scripts/boot-screenshot-simulator.sh'
       - 'scripts/collect-appstore-screenshots.py'
+      - 'scripts/watch-appstore-screenshot.sh'
       - '.github/workflows/native-ios-checks.yml'
   workflow_dispatch:
 permissions:
@@ -68,6 +69,8 @@ jobs:
         run: |
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Smoke.xcresult" --output-path "$RUNNER_TEMP/Attachments"
           python3 -I scripts/collect-appstore-screenshots.py "$RUNNER_TEMP/Attachments" "$RUNNER_TEMP/AppStoreScreenshots"
+      - name: Apple Watch screenshot
+        run: scripts/watch-appstore-screenshot.sh "$RUNNER_TEMP/WellnessDerivedData" "$RUNNER_TEMP/AppStoreScreenshots"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
