@@ -7,6 +7,7 @@ import { useAppStore } from "@/lib/store/app-store";
 import { useIdentity } from "@/lib/identity";
 import { useLocaleStore, useT } from "@/lib/i18n/store";
 import { AttachmentRow } from "@/components/attachments/attachment-row";
+import { LinkifiedText } from "@/components/common/bidi-text";
 import {
   Sheet,
   SheetContent,
@@ -129,6 +130,12 @@ export function TaskEditorSheet({
               onBlur={(e) => commit({ notes: e.target.value || null })}
               rows={3}
             />
+            {/https?:\/\//.test(local.notes ?? "") && (
+              <LinkifiedText
+                text={(local.notes ?? "").match(/https?:\/\/[^\s]+/g)?.join("\n") ?? ""}
+                className="grid gap-1 whitespace-pre-line break-all text-xs"
+              />
+            )}
           </div>
 
           <div className="grid gap-2">

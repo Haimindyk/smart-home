@@ -1,5 +1,6 @@
 "use client";
 
+import { LinkifiedText } from "@/components/common/bidi-text";
 import { useEffect, useRef, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
 import { he, enUS } from "date-fns/locale";
@@ -109,9 +110,7 @@ export function TaskComments({ taskId }: { taskId: string }) {
                     {author?.display_name ?? t("guest")} ·{" "}
                     {formatDistanceToNow(new Date(c.created_at), { addSuffix: true, locale: locale === "he" ? he : enUS })}
                   </p>
-                  <p dir="auto" className="whitespace-pre-wrap break-words">
-                    {c.body}
-                  </p>
+                  <LinkifiedText text={c.body} className={`block whitespace-pre-wrap break-words ${mine ? "[&_a]:text-primary-foreground" : ""}`} />
                 </div>
                 {mine && (
                   <Button variant="ghost" size="icon-sm" aria-label={t("delete")} onClick={() => void remove(c.id)}>

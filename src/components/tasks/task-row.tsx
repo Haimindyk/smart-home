@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Bell, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from "lucide-react";
+import { Bell, ChevronDown, ChevronRight, GripVertical, Paperclip, Plus, Trash2 } from "lucide-react";
 import { useReminders } from "@/lib/reminders/store";
 import { useAppStore } from "@/lib/store/app-store";
 import { useIdentity } from "@/lib/identity";
@@ -209,6 +209,7 @@ function TaskRowContent({
   const actingMemberId = useIdentity((s) => s.actingMemberId);
   const t = useT();
   const hasReminder = useReminders((st) => Boolean(st.byTask[node.id]?.some((r) => r.status === "active" && r.member_id === actingMemberId)));
+  const attachmentCount = useAppStore((st) => Object.values(st.attachments).filter((a) => a.task_id === node.id).length);
   const locale = useLocaleStore((s) => s.locale);
   const dateLocale = locale === "he" ? "he-IL" : "en-US";
   const [expanded, setExpanded] = useState(true);
@@ -314,8 +315,20 @@ function TaskRowContent({
                 )}
               />
             </span>
-            {(node.quantity || node.due_at) && (
+            {node.notes ? (
+              <LinkifiedText
+                text={node.notes}
+                className="line-clamp-2 w-full break-words text-xs text-muted-foreground"
+              />
+            ) : null}
+            {(node.quantity || node.due_at || attachmentCount > 0) && (
               <span className="flex flex-wrap items-center gap-1.5">
+                {attachmentCount > 0 && (
+                  <Badge variant="secondary" className="h-5 gap-1 text-xs" aria-label={t("attachments")}>
+                    <Paperclip className="size-3" />
+                    {attachmentCount}
+                  </Badge>
+                )}
                 {node.quantity ? (
                   <Badge variant="secondary" className="h-5 text-xs">
                     ×{node.quantity}

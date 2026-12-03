@@ -573,6 +573,20 @@ final class HomeStore: ObservableObject {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
         return try? await backend.signedAttachmentURL(path: attachment.path, owner: owner)
     }
+    /// A local copy of the attachment (kept in Caches under its own name), so it opens in the app's viewer instead of Safari.
+    func localFile(for attachment: HAttachment) async -> URL? {
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("attachments/\(attachment.id)", isDirectory: true)
+        let file = folder.appendingPathComponent(attachment.fileName)
+        if FileManager.default.fileExists(atPath: file.path) { return file }
+        guard let remote = await url(for: attachment),
+              let (data, response) = try? await URLSession.shared.data(from: remote),
+              (response as? HTTPURLResponse)?.statusCode ?? 200 < 300 else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: file, options: .atomic)
+            return file
+        } catch { return nil }
+    }
     /// Compares the open items of a shopping section across supermarket chains.
     func comparePrices(for section: HSection) async -> PriceComparison.Result? {
         let items = tasks(in: section.id).filter { $0.parentID == nil && !$0.isCompleted && !$0.isNote }.map { PriceComparison.Item(id: $0.id, title: $0.title, notes: $0.notes) }
