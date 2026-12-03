@@ -62,9 +62,7 @@ final class HomeStore: ObservableObject {
     /// polling, coming back to the app) retry once and stay quiet while household data is already on screen.
     func refresh(userInitiated: Bool = false) async {
         guard let app, let owner = app.session?.owner else { return }
-#if DEBUG
         if app.backend == nil, app.session?.accessToken == "ui-test" { loadFixtures(); return }
-#endif
         guard let backend = app.backend else { return }
         if sections.isEmpty, tasks.isEmpty { loadSnapshot(owner: owner) }   // open with the last known data, even offline
         await flushPendingWrites()                                          // queued changes go out before the fresh read
@@ -146,9 +144,7 @@ final class HomeStore: ObservableObject {
     @discardableResult
     private func write(_ failure: String, rollback: @escaping @MainActor () -> Void, _ writes: [HouseholdWrite]) async -> WriteResult {
         guard let app, let owner = app.session?.owner else { rollback(); return .failed }
-#if DEBUG
         if app.backend == nil, app.session?.accessToken == "ui-test" { return .applied }
-#endif
         guard let backend = app.backend else { rollback(); return .failed }
         // Something is already waiting: these must not overtake it.
         if pendingWrites.contains(where: { $0.owner == owner }) { enqueue(writes, owner: owner); return .queued }
@@ -247,9 +243,7 @@ final class HomeStore: ObservableObject {
 
     func loadActivity() async {
         guard let app, let owner = app.session?.owner else { return }
-#if DEBUG
         if app.backend == nil, app.session?.accessToken == "ui-test" { return }
-#endif
         guard let backend = app.backend else { return }
         do {
             let rows = try await backend.householdRows(table: "activity_log", owner: owner, order: "created_at.desc", limit: 100, singlePage: true)
@@ -455,9 +449,7 @@ final class HomeStore: ObservableObject {
     private func now() -> String { DateParsing.iso(Date()) }
     private func run(_ failure: String, rollback: @escaping @MainActor () -> Void, _ work: (Backend, String) async throws -> Void) async -> Bool {
         guard let app, let owner = app.session?.owner else { rollback(); return false }
-#if DEBUG
         if app.backend == nil, app.session?.accessToken == "ui-test" { return true }
-#endif
         guard let backend = app.backend else { rollback(); return false }
         do { try await work(backend, owner); return app.session?.owner == owner }
         catch { rollback(); if app.session?.owner == owner { self.error = failure }; return false }
@@ -513,9 +505,7 @@ final class HomeStore: ObservableObject {
     }
     /// The last ten completions of a chore, newest first.
     func completions(of chore: HChore) async -> [(who: String, when: Date)] {
-#if DEBUG
         if app?.backend == nil, app?.session?.accessToken == "ui-test" { return [(me?.name ?? "חיים", Date())] }
-#endif
         guard let app, let owner = app.session?.owner, let backend = app.backend,
               let rows = try? await backend.householdRows(table: "chore_completions", owner: owner, filters: [.init(name: "chore_id", value: "eq.\(chore.id)")], order: "completed_at.desc", limit: 10, singlePage: true) else { return [] }
         return rows.compactMap { row in DateParsing.timestamp(row.str("completed_at")).map { (who: member(row.str("completed_by"))?.name ?? "?", when: $0) } }
@@ -588,21 +578,17 @@ final class HomeStore: ObservableObject {
         let items = tasks(in: section.id).filter { $0.parentID == nil && !$0.isCompleted && !$0.isNote }.map { PriceComparison.Item(id: $0.id, title: $0.title, notes: $0.notes) }
         guard !items.isEmpty else { return nil }
         let excluded = PriceComparison.excludedChains(forSection: section.name)
-#if DEBUG
         if app?.backend == nil, app?.session?.accessToken == "ui-test" { return try? await PriceComparison.compare(items, excluding: excluded, source: UITestFixtures.priceSource) }
-#endif
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
         return try? await PriceComparison.compare(items, excluding: excluded, source: BackendPriceSource(backend: backend, owner: owner))
     }
     enum AddMemberResult { case added(HMember), pinTaken, failed }
     /// Registers a new household member with a 4-digit PIN.
     func addMember(name: String, pin: String, emoji: String, color: String) async -> AddMemberResult {
-#if DEBUG
         if app?.backend == nil, app?.session?.accessToken == "ui-test" {
             guard let m = HMember(.object(["id": .string(UUID().uuidString.lowercased()), "display_name": .string(name), "avatar_emoji": .string(emoji), "color": .string(color)])) else { return .failed }
             members.append(m); return .added(m)
         }
-#endif
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return .failed }
         do {
             let row = try await backend.registerMember(name: name, pin: pin, emoji: emoji, color: color, owner: owner)

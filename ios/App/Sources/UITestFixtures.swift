@@ -1,9 +1,8 @@
-#if DEBUG
 import Foundation
 import WellnessCore
 
-// Only reachable with an explicit UI-test launch argument in a Debug build.
-// AppStore disables Backend completely before loading these fixtures.
+// Sample data for UI tests (a launch argument in Debug builds) and for the demo sign-in code that App Review uses.
+// AppStore removes the Backend completely before loading these fixtures, so nothing here can reach the server.
 enum UITestFixtures {
     static let owner = "11111111-1111-4111-8111-111111111111"
     private static func row(id: String, data: String) -> [HealthRow] {
@@ -105,4 +104,3 @@ extension HomeStore {
         selectedSectionID = sections.first?.id
     }
 }
-#endif

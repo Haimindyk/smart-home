@@ -119,6 +119,21 @@ enabled and an App Store Connect app record. The icon in `Sources/Assets.xcasset
 
 Every merge to `main` that touches `ios/` uploads a new TestFlight build. If TestFlight lists a build that cannot be installed ("The app is not available or doesn't exist"), merge any change under `ios/` to produce a fresh build number; a re-run of the same workflow run reuses the same build number and Apple rejects the duplicate.
 
+## App Store and TestFlight pages
+
+`.github/workflows/app-store-info.yml` fills App Store Connect after a merge into `main` that changes the texts, the UI tests or the lane
+(or by a manual dispatch from `main`). Nothing is uploaded as a build and nothing is submitted for review.
+
+- Texts: `ios/fastlane/metadata/<language>/` (subtitle, description, keywords, promotional text, what's new, privacy and support links),
+  plus category and copyright. The privacy and support pages are the site's public `/privacy` and `/support`.
+- Screenshots: `testAppStoreScreenshots` runs on a 6.9-inch iPhone simulator with sample data; every pull request that touches the app
+  keeps them as the `appstore-screenshots` artifact of the Native iOS checks run, to look at before merging.
+- Review sign-in: the sign-in screen takes only a code. The 8-digit demo code `31415926` opens the sample household and health data on
+  the phone, with no server connection (real codes are 4 digits). The lane gives Apple this code and the review notes.
+- Review contact: the `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE` and `APP_REVIEW_EMAIL` secrets of the `beta`
+  environment (this repository is public, so they are not in the files). The email is also the TestFlight feedback address.
+- Still done by hand in App Store Connect: App Privacy answers, the age rating questionnaire, price and availability.
+
 ## Installing from the website (ad-hoc, no TestFlight)
 
 The website offers iPhone visitors who have not installed it as a PWA a button that installs the native app over the air

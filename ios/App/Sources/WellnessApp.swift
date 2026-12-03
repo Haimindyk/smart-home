@@ -79,10 +79,11 @@ private struct LoginScreen: View {
                 .multilineTextAlignment(.center).font(.hb(.title2)).monospacedDigit()
                 .padding(22).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 22, style: .continuous)).shadow(color: .black.opacity(0.04), radius: 12, y: 4)
                 .privacySensitive()
-                .onChange(of: pin) { _, value in pin = String(value.filter { $0.isASCII && $0.isNumber }.prefix(4)) }
+                // 4 digits for a family member; the 8-digit demo code opens sample data (App Review).
+                .onChange(of: pin) { _, value in pin = String(value.filter { $0.isASCII && $0.isNumber }.prefix(8)) }
             Button { Task { let code = pin; pin = ""; await store.login(code) } } label: {
                 if store.busy { ProgressView().tint(Color.wellnessOnPrimary) } else { Text("כניסה") }
-            }.buttonStyle(PrimaryButton()).disabled(pin.count != 4 || store.busy)
+            }.buttonStyle(PrimaryButton()).disabled(!(pin.count == 4 || pin == AppStore.demoCode) || store.busy)
             Spacer(); Spacer()
         }.padding(28).frame(maxWidth: 480).frame(maxWidth: .infinity).wellnessScreen()
     }

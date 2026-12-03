@@ -1,0 +1,94 @@
+name: App Store information
+
+# Fills the App Store and TestFlight pages from the repository: texts (ios/fastlane/metadata), screenshots taken from the
+# app with sample data, the review contact (CI secrets) and the demo sign-in. No binary is uploaded and nothing is submitted.
+# Runs only as a consequence of a merge into main (or a manual dispatch from main).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/fastlane/metadata/**'
+      - 'ios/fastlane/Fastfile'
+      - 'ios/App/UITests/**'
+      - 'scripts/boot-screenshot-simulator.sh'
+      - 'scripts/collect-appstore-screenshots.py'
+      - '.github/workflows/app-store-info.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-store-info
+  cancel-in-progress: false
+
+jobs:
+  screenshots:
+    name: Take the App Store screenshots
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install project generator
+        run: brew install xcodegen
+      - name: Generate the iPhone project
+        working-directory: ios/App
+        run: xcodegen generate
+      - name: Start a 6.9-inch iPhone simulator
+        id: sim
+        run: scripts/boot-screenshot-simulator.sh >> "$GITHUB_OUTPUT"
+      - name: Run the screenshot test
+        working-directory: ios/App
+        run: >-
+          xcodebuild -project SmartHomeWellness.xcodeproj
+          -scheme SmartHomeWellness -configuration Debug
+          -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}"
+          -derivedDataPath "$RUNNER_TEMP/WellnessDerivedData"
+          -resultBundlePath "$RUNNER_TEMP/Screens.xcresult"
+          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshots
+          -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+      - name: Collect the screenshots
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Screens.xcresult" --output-path "$RUNNER_TEMP/Attachments"
+          python3 -I scripts/collect-appstore-screenshots.py "$RUNNER_TEMP/Attachments" ios/fastlane/screenshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appstore-screenshots
+          path: ios/fastlane/screenshots
+          retention-days: 7
+
+  upload:
+    name: Update App Store Connect
+    needs: screenshots
+    runs-on: macos-15
+    environment: beta
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: appstore-screenshots
+          path: ios/fastlane/screenshots
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - name: Install Fastlane
+        run: |
+          rm -f Gemfile.lock
+          bundle install
+        working-directory: ios/fastlane
+      - name: Upload texts, screenshots and review information
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.ASC_API_KEY }}
+          APPLE_DEVELOPER_TEAM_ID: ${{ secrets.APPLE_DEVELOPER_TEAM_ID }}
+          APP_REVIEW_FIRST_NAME: ${{ secrets.APP_REVIEW_FIRST_NAME }}
+          APP_REVIEW_LAST_NAME: ${{ secrets.APP_REVIEW_LAST_NAME }}
+          APP_REVIEW_PHONE: ${{ secrets.APP_REVIEW_PHONE }}
+          APP_REVIEW_EMAIL: ${{ secrets.APP_REVIEW_EMAIL }}
+          LANG: en_US.UTF-8
+          LC_ALL: en_US.UTF-8
+        run: bundle exec fastlane app_store_info
+        working-directory: ios/fastlane
