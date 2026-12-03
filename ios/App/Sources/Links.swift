@@ -36,7 +36,7 @@ enum Links {
 }
 
 /// A tappable chip that opens one link.
-struct LinkChip: View {
+struct NoteLinkChip: View {
     let url: URL
     var body: some View {
         Link(destination: url) {
@@ -48,12 +48,12 @@ struct LinkChip: View {
 }
 
 /// Tappable chips for the links in a piece of text.
-struct LinkChips: View {
+struct NoteLinkChips: View {
     let urls: [URL]
     var body: some View {
         if !urls.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) { ForEach(urls, id: \.self) { LinkChip(url: $0) } }
+                HStack(spacing: 6) { ForEach(urls, id: \.self) { NoteLinkChip(url: $0) } }
             }
         }
     }

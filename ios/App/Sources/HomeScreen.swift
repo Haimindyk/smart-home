@@ -480,13 +480,15 @@ struct TaskPanelBody: View {
                 onAddSubtask: { withAnimation(.snappy) { addingSubFor = addingSubFor == task.id ? nil : task.id; subDraft = "" } },
                 quiet: section.kind == "shopping") { editing = task }
             .swipeToDelete { Task { await home.delete(task) } }
-            .modifier(ReorderDrag(task: task, enabled: depth == 0 && !notesStyle && !task.isCompleted))
+            .modifier(ReorderDrag(task: task, enabled: depth == 0 && !task.isCompleted))
             .contextMenu {
                 if !notesStyle { Button { Task { await home.toggle(task) } } label: { Label(task.isCompleted ? "בטל סימון" : "סמן כבוצע", systemImage: "checkmark.circle") } }
                 Button { editing = task } label: { Label("עריכה", systemImage: "pencil") }
-                if depth == 0 && !notesStyle {
+                if depth == 0 && !task.isCompleted {
                     Button { Task { await home.move(task, in: section, by: -1) } } label: { Label("הזז למעלה", systemImage: "arrow.up") }
                     Button { Task { await home.move(task, in: section, by: 1) } } label: { Label("הזז למטה", systemImage: "arrow.down") }
+                }
+                if depth == 0 && !notesStyle {
                     let targets = home.sections.filter { ($0.kind == "tasks" || $0.kind == "shopping") && $0.id != section.id }
                     if !targets.isEmpty {
                         Menu {
@@ -627,7 +629,7 @@ struct TaskEditorSheet: View {
                 Section {
                     TextField("כותרת", text: $title).font(.hb(.headline, .semibold)); TextField("הערות", text: $notes, axis: .vertical).lineLimit(1...6)
                     let links = Links.urls(in: notes)
-                    if !links.isEmpty { LinkChips(urls: links).accessibilityIdentifier("task-note-links") }
+                    if !links.isEmpty { NoteLinkChips(urls: links).accessibilityIdentifier("task-note-links") }
                 }
                 AttachmentsSection(taskID: task.id)
                 if section.kind != "info" {
@@ -943,7 +945,7 @@ struct TaskExtrasStrip: View {
                     }
                     if files.count > 6 { Text("+\(files.count - 6)").font(.hb(.caption, .semibold)).foregroundStyle(Color.wellnessSecondary) }
                     if viewer.loadingID != nil { ProgressView().controlSize(.small) }
-                    ForEach(links.prefix(3), id: \.self) { LinkChip(url: $0) }
+                    ForEach(links.prefix(3), id: \.self) { NoteLinkChip(url: $0) }
                 }
             }
             .attachmentViewer($viewer)
