@@ -124,7 +124,7 @@ Every merge to `main` that touches `ios/` uploads a new TestFlight build. If Tes
 `.github/workflows/app-store-info.yml` fills App Store Connect after a merge into `main` that changes the texts, the UI tests or the lane
 (or by a manual dispatch from `main`). Nothing is uploaded as a build and nothing is submitted for review.
 
-- Texts: `ios/fastlane/metadata/<language>/` (subtitle, description, keywords, promotional text, what's new, privacy and support links),
+- Texts: `ios/fastlane/metadata/he/` (the listing is Hebrew only; subtitle, description, keywords, promotional text, what's new, privacy and support links),
   plus category and copyright. The privacy and support pages are the site's public `/privacy` and `/support`.
 - Screenshots: `testAppStoreScreenshotsHousehold` and `testAppStoreScreenshotsHealth` run on a 6.9-inch iPhone simulator with sample data; every pull request that touches the app
   keeps them as the `appstore-screenshots` artifact of the Native iOS checks run, to look at before merging.

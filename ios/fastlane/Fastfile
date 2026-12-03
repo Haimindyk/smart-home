@@ -143,7 +143,7 @@ platform :ios do
     review[:contactEmail] = contact[:email_address] if contact[:email_address]
     Spaceship::ConnectAPI.patch_beta_app_review_detail(app_id: app.id, attributes: review)
 
-    privacy_url = File.read(File.expand_path("metadata/en-US/privacy_url.txt", Dir.pwd)).strip
+    privacy_url = File.read(File.expand_path("metadata/he/privacy_url.txt", Dir.pwd)).strip
     info = { description: BETA_DESCRIPTION, privacyPolicyUrl: privacy_url }
     info[:feedbackEmail] = contact[:email_address] if contact[:email_address]
     existing = app.get_beta_app_localizations
