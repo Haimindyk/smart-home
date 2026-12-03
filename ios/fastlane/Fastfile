@@ -87,6 +87,80 @@ platform :ios do
     build_signed_app(export_method: "ad-hoc")
   end
 
+  # The App Review sign-in: the app's sign-in screen takes only a code. This 8-digit code (AppStore.demoCode) opens the
+  # app with sample data kept on the phone; real family codes are 4 digits, so it never reaches a family's data.
+  DEMO_CODE = "31415926"
+  REVIEW_NOTES = <<~NOTES.freeze
+    K&H is a private household and wellness app for one family. Each family member signs in with a personal code.
+    For review, type the demo code 31415926 on the sign-in screen ("הקוד האישי שלך") and tap "כניסה". It opens a sample
+    household (tasks, shopping, chores, calendar) and sample health data on the device only; nothing is sent to the server.
+    The health area opens from the "הבריאות שלי" card on the home screen. Apple Health is optional: steps, active energy,
+    heart rate, sleep and workouts are read only after the user allows it, and are shown in the app and used for the coach's insights.
+  NOTES
+  BETA_DESCRIPTION = "K&H: the family's shared tasks, shopping, chores and calendar, with a personal space for nutrition, workouts and Apple Health activity. Thank you for testing! Send feedback from a screenshot or from the TestFlight app.".freeze
+
+  desc "Fill the App Store and TestFlight pages: texts, screenshots, review contact and the demo sign-in. No binary is uploaded and nothing is submitted for review."
+  lane :app_store_info do
+    app_store_connect_api_key(
+      key_id: ENV["APP_STORE_CONNECT_API_KEY_ID"],
+      issuer_id: ENV["APP_STORE_CONNECT_API_ISSUER_ID"],
+      key_content: ENV["APP_STORE_CONNECT_API_KEY"]
+    )
+    # Contact details come from CI secrets (this repository is public); missing ones are left as they are in App Store Connect.
+    contact = {
+      first_name: ENV["APP_REVIEW_FIRST_NAME"],
+      last_name: ENV["APP_REVIEW_LAST_NAME"],
+      phone_number: ENV["APP_REVIEW_PHONE"],
+      email_address: ENV["APP_REVIEW_EMAIL"]
+    }.reject { |_, value| value.to_s.strip.empty? }
+    version = File.read(File.expand_path("../App/project.yml", Dir.pwd))[/MARKETING_VERSION:\s*'([^']+)'/, 1]
+    screenshots = File.expand_path("screenshots", Dir.pwd)
+    has_screenshots = Dir.glob(File.join(screenshots, "*", "*.png")).any?
+
+    upload_to_app_store(
+      app_version: version,
+      skip_binary_upload: true,
+      metadata_path: File.expand_path("metadata", Dir.pwd),
+      screenshots_path: screenshots,
+      skip_screenshots: !has_screenshots,
+      overwrite_screenshots: has_screenshots,
+      app_review_information: contact.merge(demo_user: "Demo code (no username)", demo_password: DEMO_CODE, notes: REVIEW_NOTES),
+      submit_for_review: false,
+      automatic_release: false,
+      run_precheck_before_submit: false,
+      force: true
+    )
+
+    # TestFlight "Test Information": what external testers and Beta App Review see.
+    app = Spaceship::ConnectAPI::App.find(CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier))
+    UI.user_error!("The app is not in App Store Connect yet") unless app
+    review = { demoAccountRequired: true, demoAccountName: "Demo code (no username)", demoAccountPassword: DEMO_CODE, notes: REVIEW_NOTES }
+    review[:contactFirstName] = contact[:first_name] if contact[:first_name]
+    review[:contactLastName] = contact[:last_name] if contact[:last_name]
+    review[:contactPhone] = contact[:phone_number] if contact[:phone_number]
+    review[:contactEmail] = contact[:email_address] if contact[:email_address]
+    Spaceship::ConnectAPI.patch_beta_app_review_detail(app_id: app.id, attributes: review)
+
+    privacy_url = File.read(File.expand_path("metadata/en-US/privacy_url.txt", Dir.pwd)).strip
+    info = { description: BETA_DESCRIPTION, privacyPolicyUrl: privacy_url }
+    info[:feedbackEmail] = contact[:email_address] if contact[:email_address]
+    existing = app.get_beta_app_localizations
+    %w[en-US he].each do |locale|
+      localization = existing.find { |l| l.locale == locale }
+      begin
+        if localization
+          Spaceship::ConnectAPI.patch_beta_app_localizations(localization_id: localization.id, attributes: info)
+        else
+          Spaceship::ConnectAPI.post_beta_app_localizations(app_id: app.id, attributes: info.merge(locale: locale))
+        end
+      rescue => error
+        raise if locale == "en-US"
+        UI.important("TestFlight information in #{locale} was not saved: #{error.message}")
+      end
+    end
+    UI.success("App Store #{version} and TestFlight test information updated#{has_screenshots ? ' with screenshots' : ''}")
+  end
+
   desc "Build, sign, and upload to TestFlight Internal"
   lane :beta do
     build_signed_app

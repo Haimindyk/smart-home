@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 import { ThemeProvider } from "next-themes";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/sonner";
@@ -25,7 +26,19 @@ function DataBoot({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+/** Pages anyone can open without the family code: the App Store privacy and support links. */
+const PUBLIC_PATHS = ["/privacy", "/support"];
+const isPublicPath = (path: string | null) => PUBLIC_PATHS.some((p) => path === p || path?.startsWith(`${p}/`));
+
 export function AppProviders({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  if (isPublicPath(pathname)) {
+    return (
+      <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+        {children}
+      </ThemeProvider>
+    );
+  }
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
       <TooltipProvider>

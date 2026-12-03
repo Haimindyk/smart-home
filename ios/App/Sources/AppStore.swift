@@ -49,7 +49,12 @@ final class AppStore: ObservableObject {
     @Published var selection: Set<UUID> = []
     @Published var importMessage: String?
     let health = HealthReader()
-    let backend: Backend?
+    /// nil while a synthetic session (UI tests, the App Review demo) is open, so nothing can reach the server.
+    private(set) var backend: Backend?
+    /// The real connection, put back when the demo session ends.
+    private var liveBackend: Backend?
+    /// An 8-digit code that opens the app with sample data on this phone only. Real codes are 4 digits, so it can never match a family member.
+    static let demoCode = "31415926"
     private var revision = 0
     private var healthRevision = 0
     init() {
@@ -73,11 +78,23 @@ final class AppStore: ObservableObject {
            let root = URL(string: "https://\(host)"), let key = info["SUPABASE_PUBLIC_KEY"] as? String {
             backend = try? Backend(root: root, publicKey: key, vault: KeychainVault())
         } else { backend = nil }
+        liveBackend = backend
+    }
+    /// The App Review demo: the same sample household and health data the UI tests use, kept on the phone.
+    private func openDemo() {
+        backend = nil
+        session = Session(accessToken: "ui-test", refreshToken: "ui-test", owner: UITestFixtures.owner, member: "11111111-1111-4111-8111-111111111111")
+        profile = .object(["timezone": .string(TimeZone.current.identifier), "birthDate": .string("1990-01-01"), "aiProviderConsent": .bool(true)])
+        goals = UITestFixtures.goals(date: dateKey)
+        meals = UITestFixtures.meals(date: dateKey); workouts = UITestFixtures.workouts(date: dateKey); plans = UITestFixtures.plans()
+        weightLogs = UITestFixtures.weights(zone: timeZone); recipes = UITestFixtures.recipes()
+        steps = 6_240; burnedKcal = 410
+        phase = .signedIn
     }
     /// Real sessions open on the household home screen (like the web app); synthetic test sessions keep the health screens unless asked otherwise.
     var startsOnHealth: Bool {
 #if DEBUG
-        if let scenario = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ui-test-") }) { return scenario != "--ui-test-home" }
+        if let scenario = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ui-test-") }) { return scenario != "--ui-test-home" && scenario != "--ui-test-login" }
 #endif
         return false
     }
@@ -110,6 +127,7 @@ final class AppStore: ObservableObject {
         }
     }
     func login(_ pin: String) async {
+        if pin == Self.demoCode, !busy { error = nil; openDemo(); return }
         guard !busy, let backend else { return }
         busy = true; error = nil
         defer { busy = false }
@@ -248,6 +266,7 @@ final class AppStore: ObservableObject {
         candidates = []; selection = []; steps = nil; burnedKcal = nil; healthLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
         busy = false; loading = false; phase = .signingOut
         await backend?.signOut()
+        backend = liveBackend
         phase = .signedOut
     }
     func removeImportedWorkout(_ row: HealthRow) async -> Bool {
@@ -504,9 +523,7 @@ final class AppStore: ObservableObject {
     }
     /// Stores the preferences in the profile first, exactly like the web app, so the server reads the same values.
     func saveTrainingPreferences(_ prefs: TrainingPreferences) async -> Bool {
-#if DEBUG
         if backend == nil, session?.accessToken == "ui-test" { return true }
-#endif
         guard let row = profileRow, case .object(var fields) = row.data else { self.error = "צריך להשלים פרופיל באפליקציה הרגילה לפני שימוש במאמן."; return false }
         fields["trainingPreferences"] = prefs.json
         return await write("לא הצלחנו לשמור את ההעדפות.") { backend, owner in
@@ -532,9 +549,7 @@ final class AppStore: ObservableObject {
         let goalPayload: JSONValue = .object(["date": .string(goal.date), "kcal": .number(Double(goal.kcal)), "protein": .number(Double(goal.protein)), "carbs": .number(Double(goal.carbs)), "fat": .number(Double(goal.fat)), "method": .string(goal.method)])
         let existingGoal = goals.first { $0.data["date"].stringValue == goal.date }
         let base = profileRow
-#if DEBUG
         if backend == nil, session?.accessToken == "ui-test" { return true }
-#endif
         return await write("לא הצלחנו לשמור את הפרופיל והיעדים.") { backend, owner in
             let savedProfile = try await backend.save(table: "health_profiles", owner: owner, payload: .object(fields), existing: base)
             if session?.owner == owner { profileRow = savedProfile; profile = savedProfile.data }
@@ -599,13 +614,11 @@ final class AppStore: ObservableObject {
         guard !exercises.isEmpty else { error = "בתוכנית הזו אין תרגילים. הוסף תרגיל ונסה שוב."; return nil }
         let payload: JSONValue = .object(["date": .string(dateKey), "planId": .string(plan.id), "name": plan.data["name"].stringValue.map { .string($0) } ?? .string("אימון"), "status": .string("active"), "quick": .bool(false), "startedAt": .string(Self.iso(Date())), "endedAt": .null, "exercises": .array(exercises), "notes": .string("")])
         var result: HealthRow?
-#if DEBUG
         if backend == nil, session?.accessToken == "ui-test" {
             // Synthetic UI-test sessions never touch the network.
             let row = HealthRow(id: UUID().uuidString.lowercased(), owner_user_id: session?.owner ?? "", data: payload, version: 1)
             workouts.append(row); return row
         }
-#endif
         _ = await write("לא הצלחנו להתחיל את האימון.") { backend, owner in
             let row = try await backend.save(table: "workout_sessions", owner: owner, payload: payload)
             if session?.owner == owner { workouts.append(row); result = row }
@@ -615,9 +628,7 @@ final class AppStore: ObservableObject {
     /// Persists a new payload for an existing session (autosave on every change) and returns the saved row.
     func saveWorkout(_ row: HealthRow, payload: JSONValue) async -> HealthRow? {
         var result: HealthRow?
-#if DEBUG
         if backend == nil, session?.accessToken == "ui-test" { return HealthRow(id: row.id, owner_user_id: row.owner_user_id, data: payload, version: row.version + 1) }
-#endif
         _ = await write("לא הצלחנו לשמור את האימון. הנתונים האחרונים לא נשמרו.") { backend, owner in
             let saved = try await backend.save(table: "workout_sessions", owner: owner, payload: payload, existing: row)
             if session?.owner == owner, let index = workouts.firstIndex(where: { $0.id == row.id }) { workouts[index] = saved; result = saved }
@@ -708,13 +719,11 @@ final class AppStore: ObservableObject {
     }
     /// Calls an allow-listed edge function as the signed-in owner. Returns the server's error code on failure.
     func call(_ function: String, _ body: JSONValue) async -> Result<JSONValue, BackendError> {
-#if DEBUG
         if backend == nil, session?.accessToken == "ui-test" {
             if function == "wellness-chat" { return .success(UITestFixtures.chatState) }
             if function == "assistant" { return .success(UITestFixtures.assistantReply) }
             if function == "wellness-ai" { return .success(body["action"].stringValue == "apply" ? .object(["ok": .bool(true)]) : UITestFixtures.trainerProposal) }
         }
-#endif
         guard let owner = session?.owner, let backend else { return .failure(.sessionRequired) }
         do {
             let result = try await backend.invoke(function, body: body, owner: owner)

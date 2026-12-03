@@ -563,4 +563,37 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["כניסה"].isEnabled)
         capture(app, name: "native-login")
     }
+    /// The App Review demo code opens the sample household on the phone, without the server.
+    func testDemoCodeOpensSampleHousehold() {
+        let app = launch("login")
+        let pin = app.secureTextFields.firstMatch
+        XCTAssertTrue(pin.waitForExistence(timeout: 15))
+        pin.tap(); pin.typeText("31415926")
+        XCTAssertTrue(app.buttons["כניסה"].isEnabled)
+        app.buttons["כניסה"].tap()
+        XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000001"].waitForExistence(timeout: 15), "The demo opens the sample household")
+        XCTAssertTrue(app.buttons["wellness-entry"].exists)
+    }
+    /// App Store screenshots, in upload order. Run on its own by the App Store information workflow.
+    func testAppStoreScreenshots() {
+        func shot(_ app: XCUIApplication, _ name: String) { sleep(1); capture(app, name: name) }
+        var app = launch("home")
+        XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000001"].waitForExistence(timeout: 15))
+        shot(app, "appstore-1-home")
+        app.buttons["section-a0000000-0000-4000-8000-000000000002"].tap()
+        shot(app, "appstore-2-shopping")
+        app.buttons["root-calendar"].tap()
+        XCTAssertTrue(app.buttons["event-d0000000-0000-4000-8000-000000000001"].waitForExistence(timeout: 5))
+        shot(app, "appstore-3-calendar")
+        app.terminate()
+        app = launch("coach")
+        XCTAssertTrue(app.descendants(matching: .any)["calories-card"].firstMatch.waitForExistence(timeout: 15))
+        shot(app, "appstore-4-today")
+        app.buttons["tab-workouts"].tap()
+        shot(app, "appstore-5-workouts")
+        app.buttons["tab-today"].tap()
+        app.buttons["coach-button"].tap()
+        XCTAssertTrue(app.staticTexts["2/20 הודעות היום"].waitForExistence(timeout: 5))
+        shot(app, "appstore-6-coach")
+    }
 }

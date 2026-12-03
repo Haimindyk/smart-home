@@ -68,5 +68,6 @@ describe("AI estimate quality", () => {
     const [{ q }] = (await db.query<{ q: Record<string, unknown> }>("select public.wellness_ai_quality(30) q")).rows;
     expect(q).toMatchObject({ analyses: 3, completed: 2, failed: 1, medianMs: 5000, topError: "provider_timeout", mealsFromAi: 2, mealsCorrected: 1 });
     await db.close();
-  });
+    // Starting an in-memory Postgres alone can take several seconds on a CI runner.
+  }, 30000);
 });
