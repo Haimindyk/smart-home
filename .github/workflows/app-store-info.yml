@@ -12,6 +12,8 @@ on:
       - 'ios/App/UITests/**'
       - 'scripts/boot-screenshot-simulator.sh'
       - 'scripts/collect-appstore-screenshots.py'
+      - 'scripts/watch-appstore-screenshot.sh'
+      - 'ios/App/WatchSources/**'
       - '.github/workflows/app-store-info.yml'
   workflow_dispatch:
 
@@ -53,6 +55,8 @@ jobs:
         run: |
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Screens.xcresult" --output-path "$RUNNER_TEMP/Attachments"
           python3 -I scripts/collect-appstore-screenshots.py "$RUNNER_TEMP/Attachments" ios/fastlane/screenshots
+      - name: Take the Apple Watch screenshot
+        run: scripts/watch-appstore-screenshot.sh "$RUNNER_TEMP/WellnessDerivedData" ios/fastlane/screenshots
       - uses: actions/upload-artifact@v4
         with:
           name: appstore-screenshots
