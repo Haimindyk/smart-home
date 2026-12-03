@@ -397,5 +397,8 @@ describe("typed meal descriptions", () => {
   it("tells the model to assume typical portions instead of asking", () => {
     expect(textMealPrompt).toContain("typical adult portion");
     expect(textMealPrompt).toContain("ONLY when the text names no identifiable food");
+    expect(textMealPrompt).toContain("200 g cooked patty");
+    expect(textMealPrompt).toContain("Never ask how much oil");
+    expect(textMealPrompt).toContain("kept exactly as written");
   });
 });
