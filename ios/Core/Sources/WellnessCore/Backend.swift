@@ -102,7 +102,9 @@ public actor Backend {
         guard let stored = try vault.load() else { return nil }
         current = stored
         let (data, status) = try await authorized("/auth/v1/user", expectedOwner: stored.owner)
-        guard status == 200, try json(data)["id"].stringValue == stored.owner, let session = current else { throw BackendError.sessionChanged }
+        // Only a verified different user means the sign-in changed; a busy or failing server is not a reason to sign out.
+        guard status == 200 else { throw Self.isAuthRejection(status) ? BackendError.sessionRequired : BackendError.server(status) }
+        guard try json(data)["id"].stringValue == stored.owner, let session = current else { throw BackendError.sessionChanged }
         return session
     }
     private func refreshed(_ old: Session) async throws -> Session {
@@ -121,16 +123,36 @@ public actor Backend {
         let result = try json(data)
         guard status == 200, let token = result["access_token"].stringValue, let refresh = result["refresh_token"].stringValue else { throw BackendError.sessionRequired }
         let (user, userStatus) = try await raw("/auth/v1/user", token: token)
-        guard userStatus == 200, try json(user)["id"].stringValue == old.owner else { throw BackendError.sessionChanged }
+        guard userStatus == 200 else { throw Self.isAuthRejection(userStatus) ? BackendError.sessionRequired : BackendError.server(userStatus) }
+        guard try json(user)["id"].stringValue == old.owner else { throw BackendError.sessionChanged }
         try Task.checkCancellation()
         guard current?.refreshToken == old.refreshToken else { throw BackendError.sessionChanged }
         let session = Session(accessToken: token, refreshToken: refresh, owner: old.owner, member: old.member)
-        try vault.save(session); current = session; return session
+        // The server has already rotated the refresh token: keep the new one in memory even if the Keychain
+        // refuses the write right now, otherwise the next request would reuse the revoked token and sign out.
+        current = session
+        try? vault.save(session)
+        return session
+    }
+    /// 401 from the data API, 403 ("bad_jwt", e.g. an expired token) from the auth API.
+    static func isAuthRejection(_ status: Int) -> Bool { status == 401 || status == 403 }
+    /// Seconds until the access token expires, from its `exp` claim; nil if it cannot be read.
+    static func secondsToExpiry(_ token: String, now: Date = Date()) -> TimeInterval? {
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { return nil }
+        var encoded = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
+        guard let data = Data(base64Encoded: encoded), let claims = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let exp = claims["exp"].doubleValue else { return nil }
+        return Date(timeIntervalSince1970: exp).timeIntervalSince(now)
     }
     private func authorized(_ path: String, method: String = "GET", expectedOwner: String, body: JSONValue? = nil, query: [URLQueryItem] = [], binary: (Data, String)? = nil) async throws -> (Data, Int) {
         guard var session = current, session.owner == expectedOwner else { throw BackendError.sessionRequired }
+        // After hours in the background the access token has long expired: renew it first instead of
+        // sending a request that is bound to be rejected.
+        if let left = Self.secondsToExpiry(session.accessToken), left < 60 { session = try await refreshed(session) }
         var result = try await raw(path, method: method, token: session.accessToken, body: body, query: query, binary: binary)
-        if result.1 == 401 {
+        if result.1 == 401 || (result.1 == 403 && path.hasPrefix("/auth/v1/")) {
             session = try await refreshed(session)
             result = try await raw(path, method: method, token: session.accessToken, body: body, query: query, binary: binary)
         }

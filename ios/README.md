@@ -7,7 +7,7 @@ there is no web view and no replacement backend.
 ## Implemented
 
 - Existing four-digit PIN endpoint; verified Supabase user/member binding.
-- Session in device-only, unlocked-device Keychain; rotating refresh tokens;
+- Session in the device-only Keychain (readable after first unlock); rotating refresh tokens;
   sign out revokes only this device's session. The PIN is never persisted.
 - Hebrew RTL Today screen, visible month/year, date picker/week navigation,
   calorie and macro progress from real meals/goals. No water tracking.

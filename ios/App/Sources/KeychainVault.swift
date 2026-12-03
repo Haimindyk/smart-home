@@ -17,7 +17,7 @@ final class KeychainVault: SessionVault, @unchecked Sendable {
     }
     func save(_ session: Session) throws {
         let data = try JSONEncoder().encode(session)
-        let changes: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let changes: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let status = SecItemUpdate(query as CFDictionary, changes as CFDictionary)
         if status == errSecItemNotFound {
             var q = query; changes.forEach { q[$0.key] = $0.value }
