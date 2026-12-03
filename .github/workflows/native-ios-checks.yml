@@ -63,10 +63,12 @@ jobs:
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshots
           -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
       - name: Collect the screenshots
+        if: always()
         run: |
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Smoke.xcresult" --output-path "$RUNNER_TEMP/Attachments"
           python3 -I scripts/collect-appstore-screenshots.py "$RUNNER_TEMP/Attachments" "$RUNNER_TEMP/AppStoreScreenshots"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: appstore-screenshots
           path: ${{ runner.temp }}/AppStoreScreenshots/he
