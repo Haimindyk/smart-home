@@ -6,6 +6,8 @@ import UserNotifications
 final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        // Before any widget button or notification action is delivered to this launch.
+        WidgetBridge.install()
         return true
     }
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
@@ -15,6 +17,10 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         Task { @MainActor in PushManager.shared.registrationFailed() }
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound, .list] }
+    /// "בוצע" / "הזכר לי בעוד שעה" on a reminder.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        _ = await TaskReminderActions.handle(response)
+    }
 }
 
 /// Permission, registration and token upload for push notifications.

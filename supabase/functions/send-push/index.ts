@@ -143,7 +143,14 @@ async function apnsJwt(): Promise<string | null> {
 }
 
 /** Returns "ok", "dead" (the token should be removed) or "failed". */
-async function sendApns(device: ApnsDeviceRow, payload: { title: string; body: string; tag: string }): Promise<"ok" | "dead" | "failed"> {
+/** `category` and `taskId` add the "בוצע" / "הזכר לי בעוד שעה" buttons the iPhone app defines for reminders. */
+function apnsBody(payload: { title: string; body: string; tag: string; category?: string; taskId?: string }) {
+  const aps: Record<string, unknown> = { alert: { title: payload.title, body: payload.body }, sound: "default", "thread-id": payload.tag };
+  if (payload.category) aps.category = payload.category;
+  return payload.taskId ? { aps, task_id: payload.taskId } : { aps };
+}
+
+async function sendApns(device: ApnsDeviceRow, payload: { title: string; body: string; tag: string; category?: string; taskId?: string }): Promise<"ok" | "dead" | "failed"> {
   const jwt = await apnsJwt();
   const topic = Deno.env.get("APNS_TOPIC") ?? "com.haimindyk.smarthome.wellness";
   if (!jwt) return "failed";
@@ -157,7 +164,7 @@ async function sendApns(device: ApnsDeviceRow, payload: { title: string; body: s
       "apns-priority": "10",
       "content-type": "application/json",
     },
-    body: JSON.stringify({ aps: { alert: { title: payload.title, body: payload.body }, sound: "default", "thread-id": payload.tag } }),
+    body: JSON.stringify(apnsBody(payload)),
   });
   if (response.ok) return "ok";
   const reason = (await response.json().catch(() => ({})) as { reason?: string }).reason;
@@ -363,7 +370,7 @@ async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{
   }
   for (const device of (devices ?? []) as ApnsDeviceRow[]) {
     try {
-      const result = await sendApns(device, note);
+      const result = await sendApns(device, { ...note, category: "TASK_REMINDER", taskId: reminder.task_id });
       if (result === "ok") sent++;
       else {
         if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);

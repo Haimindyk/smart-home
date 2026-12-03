@@ -33,6 +33,11 @@ struct RootShell: View {
         }
         .transition(.opacity)
         .sensoryFeedback(.selection, trigger: tab)
+        // Widgets and the workout Live Activity open the matching tab.
+        .onOpenURL { url in
+            guard url.scheme == "khome" else { return }
+            switch url.host { case "health": tab = .health; case "home": tab = .home; default: break }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, started { home.startRealtime(); Task { await home.refreshIfLive() }; analysis.resumeIfNeeded(store: store) }
             if phase == .background { home.stopRealtime() }
