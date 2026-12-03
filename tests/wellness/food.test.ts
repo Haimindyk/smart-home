@@ -5,6 +5,8 @@ import {
   normalizeFoodEstimate,
   normalizeObservedMeal,
   parseObservations,
+  settleTextEstimate,
+  textMealPrompt,
 } from "../../supabase/functions/_shared/wellness-food";
 import { openFoodFactsProduct } from "../../supabase/functions/_shared/food-product";
 import { foodFromPrintedLabel } from "../../src/lib/health/product-label";
@@ -378,4 +380,22 @@ it("keeps a visible ambiguous condiment as an estimate in automatic capture", ()
     quantityHigh: 25,
   });
   expect(result.items[0].assumption).toContain("הזיהוי אינו ודאי");
+});
+
+describe("typed meal descriptions", () => {
+  it("does not block on a question once foods were estimated", () => {
+    const asked = { ...raw(), needsClarification: true, question: "כמה גרם?" };
+    const settled = settleTextEstimate(normalizeFoodEstimate(asked));
+    expect(settled.items).toHaveLength(1);
+    expect(settled.needsClarification).toBe(false);
+    expect(settled.question).toBe("");
+  });
+  it("keeps the question when nothing was recognised as food", () => {
+    const empty = { items: [], needsClarification: true, question: "מה אכלת?" };
+    expect(settleTextEstimate(normalizeFoodEstimate(empty)).question).toBe("מה אכלת?");
+  });
+  it("tells the model to assume typical portions instead of asking", () => {
+    expect(textMealPrompt).toContain("typical adult portion");
+    expect(textMealPrompt).toContain("ONLY when the text names no identifiable food");
+  });
 });
