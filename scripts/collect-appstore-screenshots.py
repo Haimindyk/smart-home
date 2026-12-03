@@ -10,7 +10,7 @@ import shutil
 import sys
 
 source, target = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-languages = ["he", "en-US"]
+languages = ["he"]  # The listing is Hebrew only: the app is in Hebrew, and "K&H" is taken in English.
 
 
 def attachments(node):
