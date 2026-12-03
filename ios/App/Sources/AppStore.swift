@@ -94,7 +94,7 @@ final class AppStore: ObservableObject {
     /// Real sessions open on the household home screen (like the web app); synthetic test sessions keep the health screens unless asked otherwise.
     var startsOnHealth: Bool {
 #if DEBUG
-        if let scenario = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ui-test-") }) { return scenario != "--ui-test-home" }
+        if let scenario = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ui-test-") }) { return scenario != "--ui-test-home" && scenario != "--ui-test-login" }
 #endif
         return false
     }
