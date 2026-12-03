@@ -190,35 +190,110 @@ public actor Backend {
     /// The signed-in session's access token, for the realtime channel (RLS decides what it may see).
     public func accessToken(owner: String) -> String? { current?.owner == owner ? current?.accessToken : nil }
 
-    // MARK: "Remind me" (task_reminders: the signed-in member's own reminders)
-    /// Pending reminders of the signed-in member, by task id.
-    public func pendingReminders(owner: String) async throws -> [String: Date] {
-        let (data, status) = try await authorized("/rest/v1/task_reminders", expectedOwner: owner,
-                                                  query: [.init(name: "select", value: "task_id,remind_at"), .init(name: "sent_at", value: "is.null")])
+    /// The Apple Health daily summaries synced to the account (last 62 days), "yyyy-MM-dd" → metric → value.
+    public func dailyMetrics(owner: String) async throws -> [String: [String: Double]] {
+        let (data, status) = try await authorized("/rest/v1/health_daily_metrics", expectedOwner: owner,
+                                                  query: [.init(name: "select", value: "date,data"), .init(name: "order", value: "date.desc"), .init(name: "limit", value: "62")])
         guard status == 200 else { throw BackendError.server(status) }
-        var result: [String: Date] = [:]
+        var out: [String: [String: Double]] = [:]
         for row in try json(data).arrayValue {
-            if let task = row["task_id"].stringValue, let at = Self.parseTimestamp(row["remind_at"].stringValue) { result[task] = at }
+            guard let day = row["date"].stringValue, case .object(let values) = row["data"] else { continue }
+            out[day] = values.compactMapValues(\.doubleValue)
         }
-        return result
+        return out
     }
-    /// Sets (replacing any earlier one) the member's reminder for a task.
-    public func setReminder(taskID: String, memberID: String, at date: Date, owner: String) async throws {
-        guard UUID(uuidString: taskID) != nil, UUID(uuidString: memberID) != nil else { throw BackendError.invalidResponse }
-        try await clearReminder(taskID: taskID, owner: owner)
-        let (_, status) = try await authorized("/rest/v1/task_reminders", method: "POST", expectedOwner: owner,
-                                               body: .object(["task_id": .string(taskID), "member_id": .string(memberID), "remind_at": .string(ISO8601DateFormatter().string(from: date))]))
+    /// Uploads Apple Health daily summaries (see HealthDaily.payload); the server keeps only known, plausible values.
+    @discardableResult
+    public func upsertDailyMetrics(_ payload: JSONValue, owner: String) async throws -> Int {
+        guard payload.arrayValue.count <= 62 else { throw BackendError.invalidResponse }
+        if payload.arrayValue.isEmpty { return 0 }
+        let (data, status) = try await authorized("/rest/v1/rpc/upsert_health_daily_metrics", method: "POST", expectedOwner: owner, body: .object(["p_days": payload]))
+        guard status == 200 else { throw BackendError.server(status) }
+        return Int(try json(data).doubleValue ?? 0)
+    }
+
+    /// The signed-in member's personal board (created on first use); a section on it is visible to that member only.
+    public func myPersonalBoard(owner: String) async throws -> String {
+        let (data, status) = try await authorized("/rest/v1/rpc/my_personal_board", method: "POST", expectedOwner: owner, body: .object([:]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard let board = try json(data).stringValue, UUID(uuidString: board) != nil else { throw BackendError.invalidResponse }
+        return board
+    }
+
+    // MARK: Task conversation (task_comments)
+    public struct TaskComment: Equatable, Sendable, Identifiable {
+        public let id: String, taskID: String, authorID: String, body: String, createdAt: Date
+    }
+    public func taskComments(taskID: String, owner: String) async throws -> [TaskComment] {
+        guard UUID(uuidString: taskID) != nil else { throw BackendError.invalidResponse }
+        let (data, status) = try await authorized("/rest/v1/task_comments", expectedOwner: owner,
+                                                  query: [.init(name: "select", value: "id,task_id,author_id,body,created_at"), .init(name: "task_id", value: "eq.\(taskID)"), .init(name: "order", value: "created_at.asc"), .init(name: "limit", value: "200")])
+        guard status == 200 else { throw BackendError.server(status) }
+        return try json(data).arrayValue.compactMap { row in
+            guard let id = row["id"].stringValue, let task = row["task_id"].stringValue, let author = row["author_id"].stringValue,
+                  let body = row["body"].stringValue, let at = Self.parseTimestamp(row["created_at"].stringValue) else { return nil }
+            return TaskComment(id: id, taskID: task, authorID: author, body: body, createdAt: at)
+        }
+    }
+    /// Posts a message on a task as the signed-in member; the server pushes it to the people on the task.
+    public func addTaskComment(taskID: String, authorID: String, body: String, owner: String) async throws {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard UUID(uuidString: taskID) != nil, UUID(uuidString: authorID) != nil, !text.isEmpty, text.count <= 2000 else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/rest/v1/task_comments", method: "POST", expectedOwner: owner,
+                                               body: .object(["task_id": .string(taskID), "author_id": .string(authorID), "body": .string(text)]))
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    public func deleteTaskComment(id: String, owner: String) async throws {
+        guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/rest/v1/task_comments", method: "DELETE", expectedOwner: owner, query: [.init(name: "id", value: "eq.\(id)")])
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+
+    // MARK: "Remind me" (task_reminders: the signed-in member's own reminders)
+    public struct Reminder: Equatable, Sendable, Identifiable {
+        public let id: String, taskID: String, remindAt: Date, repeatRule: String, beforeDueMinutes: Int?
+        /// Whose reminder it is, "active" or "proposed" (suggested by `proposedBy`, waiting for `memberID` to approve).
+        public let memberID: String, status: String, proposedBy: String?
+    }
+    /// Pending reminders of the signed-in member, oldest first.
+    public func pendingReminders(owner: String) async throws -> [Reminder] {
+        let (data, status) = try await authorized("/rest/v1/task_reminders", expectedOwner: owner,
+                                                  query: [.init(name: "select", value: "id,task_id,member_id,status,proposed_by,remind_at,repeat,before_due_minutes"), .init(name: "sent_at", value: "is.null"), .init(name: "order", value: "remind_at.asc")])
+        guard status == 200 else { throw BackendError.server(status) }
+        return try json(data).arrayValue.compactMap { row in
+            guard let id = row["id"].stringValue, let task = row["task_id"].stringValue, let at = Self.parseTimestamp(row["remind_at"].stringValue) else { return nil }
+            return Reminder(id: id, taskID: task, remindAt: at, repeatRule: row["repeat"].stringValue ?? "none", beforeDueMinutes: row["before_due_minutes"].doubleValue.map { Int($0) },
+                            memberID: row["member_id"].stringValue ?? "", status: row["status"].stringValue ?? "active", proposedBy: row["proposed_by"].stringValue)
+        }
+    }
+    /// Adds a reminder: at a time (repeat "none", "daily" or "weekly"), or `beforeDueMinutes` before the task's due date.
+    /// `forMemberID`: suggest it to another member instead; it waits for them to approve it.
+    public func addReminder(taskID: String, memberID: String, at date: Date, repeatRule: String = "none", beforeDueMinutes: Int? = nil, forMemberID: String? = nil, owner: String) async throws {
+        guard UUID(uuidString: taskID) != nil, UUID(uuidString: memberID) != nil, ["none", "daily", "weekly"].contains(repeatRule) else { throw BackendError.invalidResponse }
+        let target = forMemberID ?? memberID
+        guard UUID(uuidString: target) != nil else { throw BackendError.invalidResponse }
+        var body: [String: JSONValue] = ["task_id": .string(taskID), "member_id": .string(target), "remind_at": .string(ISO8601DateFormatter().string(from: date)), "repeat": .string(repeatRule)]
+        if target != memberID { body["status"] = .string("proposed"); body["proposed_by"] = .string(memberID) }
+        if let beforeDueMinutes { body["before_due_minutes"] = .number(Double(beforeDueMinutes)) }
+        let (_, status) = try await authorized("/rest/v1/task_reminders", method: "POST", expectedOwner: owner, body: .object(body))
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    /// Approves a reminder someone suggested to me.
+    public func approveReminder(id: String, owner: String) async throws {
+        guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }
+        let (data, status) = try await authorized("/rest/v1/task_reminders", method: "PATCH", expectedOwner: owner, body: .object(["status": .string("active")]), query: [.init(name: "id", value: "eq.\(id)")])
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+        guard !(try json(data).arrayValue.isEmpty) else { throw BackendError.conflict }
+    }
+    public func deleteReminder(id: String, owner: String) async throws {
+        guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/rest/v1/task_reminders", method: "DELETE", expectedOwner: owner, query: [.init(name: "id", value: "eq.\(id)")])
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
     static func parseTimestamp(_ value: String?) -> Date? {
         guard let value else { return nil }
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return fractional.date(from: value) ?? ISO8601DateFormatter().date(from: value)
-    }
-    public func clearReminder(taskID: String, owner: String) async throws {
-        guard UUID(uuidString: taskID) != nil else { throw BackendError.invalidResponse }
-        let (_, status) = try await authorized("/rest/v1/task_reminders", method: "DELETE", expectedOwner: owner, query: [.init(name: "task_id", value: "eq.\(taskID)")])
-        guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
 
     // MARK: Attachments (private `attachments` bucket; paths are `<parentId>/<uuid>-<name>`)

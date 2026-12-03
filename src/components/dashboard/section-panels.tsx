@@ -1,6 +1,5 @@
 "use client";
 
-import { useMemo } from "react";
 import {
   DndContext,
   closestCenter,
@@ -13,7 +12,6 @@ import {
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useAppStore } from "@/lib/store/app-store";
-import { sortByPosition } from "@/lib/ordering/rank";
 import { SectionPanel } from "@/components/dashboard/section-panel";
 import type { Section } from "@/types/domain";
 
@@ -35,7 +33,8 @@ function SortablePanel({ section, index }: { section: Section; index: number }) 
 
 export function SectionPanels({ sections }: { sections: Section[] }) {
   const reorderSection = useAppStore((s) => s.reorderSection);
-  const ordered = useMemo(() => sortByPosition(sections), [sections]);
+  // The page already orders them (its own order, empty categories last).
+  const ordered = sections;
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -56,7 +55,11 @@ export function SectionPanels({ sections }: { sections: Section[] }) {
     reordered.splice(toIndex, 0, String(active.id));
     const newIndex = reordered.indexOf(String(active.id));
     const beforeId = newIndex > 0 ? reordered[newIndex - 1] : null;
-    const afterId = newIndex < reordered.length - 1 ? reordered[newIndex + 1] : null;
+    let afterId = newIndex < reordered.length - 1 ? reordered[newIndex + 1] : null;
+    // Empty categories are shown last whatever their saved position, so neighbours on screen can be out of
+    // saved order; then rank right after the one above instead of between the two.
+    const byId = new Map(ordered.map((s) => [s.id, s.position]));
+    if (beforeId && afterId && (byId.get(beforeId) ?? "") >= (byId.get(afterId) ?? "")) afterId = null;
 
     void reorderSection(String(active.id), beforeId, afterId);
   }

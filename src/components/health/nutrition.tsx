@@ -31,6 +31,7 @@ import { MealCamera } from "./meal-camera";
 import { MealDetails } from "./meal-details";
 import { MealImage } from "./meal-image";
 import { RecentMeals } from "./recent-meals";
+import { ActivityToday } from "./activity-today";
 import { copyMealsFromDay, mealsOnDay, previousDay, repeatedMealData } from "@/lib/health/meal-editing";
 const kinds = ["breakfast", "lunch", "dinner", "snack"] as const;
 export function Nutrition({ date, initialAdd=false, addRequest=0, onAddClosed }: { date: string; initialAdd?:boolean; addRequest?:number; onAddClosed?:()=>void }) {
@@ -144,6 +145,7 @@ export function Nutrition({ date, initialAdd=false, addRequest=0, onAddClosed }:
 
       </Panel>
       </div>
+      <ActivityToday date={date} />
 
       <Dialog open={addMenu} onOpenChange={open=>{if(open)setAddMenu(true);else closeAdd()}}><DialogContent className="health-app meal-actions start-0 top-auto bottom-0 translate-x-0 translate-y-0 rtl:translate-x-0" showCloseButton={false}><DialogTitle>{h("מה מוסיפים?", "What would you like to add?")}</DialogTitle><div className="meal-action-grid">
         <button onClick={()=>openEntry("photo")}><span><Camera/></span>{h("צלם ארוחה", "Photograph a meal")}</button>

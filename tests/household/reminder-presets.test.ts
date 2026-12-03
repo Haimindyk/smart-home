@@ -21,3 +21,16 @@ describe("reminder presets", () => {
     expect(toLocalInputValue(tomorrow.at)).toBe("2027-01-01T09:00");
   });
 });
+
+describe("repeating reminder start", async () => {
+  const { firstOccurrence } = await import("@/lib/reminders/presets");
+  it("starts today when the time is still ahead, otherwise tomorrow", () => {
+    expect(toLocalInputValue(firstOccurrence(new Date(2026, 11, 2, 7, 0), "08:30"))).toBe("2026-12-02T08:30");
+    expect(toLocalInputValue(firstOccurrence(new Date(2026, 11, 2, 9, 0), "08:30"))).toBe("2026-12-03T08:30");
+  });
+  it("finds the next chosen weekday (2 Dec 2026 is a Wednesday)", () => {
+    expect(toLocalInputValue(firstOccurrence(new Date(2026, 11, 2, 9, 0), "20:00", 0))).toBe("2026-12-06T20:00");
+    expect(toLocalInputValue(firstOccurrence(new Date(2026, 11, 2, 9, 0), "20:00", 3))).toBe("2026-12-02T20:00");
+    expect(toLocalInputValue(firstOccurrence(new Date(2026, 11, 2, 21, 0), "20:00", 3))).toBe("2026-12-09T20:00");
+  });
+});

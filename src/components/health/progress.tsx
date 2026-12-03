@@ -8,6 +8,7 @@ import {
   workoutVolume,
 } from "@/lib/health/calculations";
 import { exerciseKey, strengthHistory } from "@/lib/health/strength";
+import { useDailyMetrics } from "@/lib/health/daily-metrics";
 import { useHealthText } from "@/lib/health/i18n";
 import { Panel, SelectField, Empty, ChoiceTabs, Disclosure, round } from "./shared";
 import { Button } from "@/components/ui/button";
@@ -131,6 +132,9 @@ export function HealthProgress({ date }: { date: string }) {
         : null,
     };
   });
+  const daily = useDailyMetrics([...dates].sort()[0], [...dates].sort()[dates.length - 1]);
+  const activity = dates.map((d) => ({ date: d, value: daily[d]?.steps ?? null }));
+  const sleep = dates.map((d) => ({ date: d, value: daily[d]?.sleepMinutes != null ? daily[d].sleepMinutes / 60 : null }));
   const weights = dates.map((d) => ({
     date: d,
     value: data.weight_logs.find((w) => w.data.date === d)?.data.weight ?? null,
@@ -256,6 +260,12 @@ export function HealthProgress({ date }: { date: string }) {
               </table>
             </div>
           </Disclosure>
+          {activity.some((p) => p.value !== null) && (
+            <Chart title={h("צעדים (Apple Health)", "Steps (Apple Health)")} points={activity} unit={h("צעדים", "steps")} />
+          )}
+          {sleep.some((p) => p.value !== null) && (
+            <Chart title={h("שעות שינה (Apple Health)", "Sleep hours (Apple Health)")} points={sleep} unit={h("שעות", "h")} precision={1} />
+          )}
           <Chart
             title={h("מעקב משקל", "Weight history")}
             points={weights}

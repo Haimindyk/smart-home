@@ -220,9 +220,9 @@ private struct SummaryCarousel: View {
 private struct ActivityPage: View {
     @EnvironmentObject private var store: AppStore
     var body: some View {
-        // Steps and active energy are read for today only: another day must not show today's numbers.
-        let isToday = Calendar.current.isDateInToday(store.selectedDate)
-        let steps = isToday ? store.steps : nil, burned = isToday ? store.burnedKcal : nil
+        // Each day shows its own numbers: today's live reading, or the day's synced Apple Health summary.
+        let activity = store.activity(on: store.selectedDate)
+        let steps = activity.steps, burned = activity.activeKcal
         VStack(spacing: 12) {
             HStack(spacing: 12) {
                 StatTile(title: "צעדים", value: steps.map { Int($0.rounded()) }, unit: "/ 10,000", ring: (steps ?? 0, 10_000, Color.wellnessInk, "figure.walk"))
@@ -239,7 +239,7 @@ private struct LinkChips: View {
     @EnvironmentObject private var store: AppStore
     @ObservedObject private var watch = PhoneConnectivity.shared
     @Environment(\.openURL) private var openURL
-    private var healthConnected: Bool { store.steps != nil || store.burnedKcal != nil }
+    private var healthConnected: Bool { store.healthConnected || store.steps != nil || store.burnedKcal != nil }
     var body: some View {
         HStack(spacing: 10) {
             if healthConnected {

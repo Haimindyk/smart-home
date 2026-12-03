@@ -143,6 +143,7 @@ struct MealCameraScreen: View {
         .sheet(isPresented: $showMore) { AddMealSheet().environmentObject(store).presentationDragIndicator(.visible) }
         .sheet(isPresented: $showBarcode) { AddMealSheet(autoScan: true).environmentObject(store).presentationDragIndicator(.visible) }
         .sheet(isPresented: $showDescribe) { DescribeMealSheet { text in center.startText(description: text, store: store) }.environmentObject(store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $center.answering) { MealQuestionSheet(center: center).environmentObject(store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $showHelp) { CameraHelpSheet().presentationDetents([.medium]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $showConsent) { AIConsentView().environmentObject(store).presentationDetents([.large]).presentationDragIndicator(.visible) }
     }
@@ -245,8 +246,15 @@ struct MealCameraScreen: View {
     // MARK: Analysis overlay
 
     @ViewBuilder private func analysisOverlay(_ phase: MealAnalysisCenter.Phase) -> some View {
-        ScanAnalysisView(image: center.preview, phase: phase, onBackground: { dismiss() }, onRetry: { center.clear() })
-            .transition(.opacity)
+        if center.isTextOnly {
+            // A description has no photo to scan: a plain text screen, with a retry that reopens the description.
+            TextAnalysisView(text: center.describedText, phase: phase, onBackground: { dismiss() },
+                             onRetry: { center.clear(); showDescribe = true }, onAnswer: { center.answering = true }, onClose: { center.clear() })
+                .transition(.opacity)
+        } else {
+            ScanAnalysisView(image: center.preview, phase: phase, onBackground: { dismiss() }, onRetry: { center.clear() }, onAnswer: { center.answering = true })
+                .transition(.opacity)
+        }
     }
 }
 
@@ -262,6 +270,7 @@ struct ScanAnalysisView: View {
     let phase: MealAnalysisCenter.Phase
     let onBackground: () -> Void
     let onRetry: () -> Void
+    let onAnswer: () -> Void
     @State private var sweep: CGFloat = 0
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -293,6 +302,11 @@ struct ScanAnalysisView: View {
                     Text(message).font(.hb(.footnote)).foregroundStyle(.white.opacity(0.85)).multilineTextAlignment(.center).padding(.horizontal, 36)
                     Button { onRetry() } label: { Text("צילום מחדש").font(.hb(.subheadline, .semibold)).foregroundStyle(.black).padding(.horizontal, 22).frame(minHeight: 46).background(.white, in: Capsule()) }
                         .accessibilityIdentifier("scan-retry")
+                case .question(let question):
+                    Label("צריך עוד פרט אחד", systemImage: "questionmark.bubble").font(.hb(.headline, .bold)).foregroundStyle(.white)
+                    Text(question).font(.hb(.subheadline)).foregroundStyle(.white.opacity(0.9)).multilineTextAlignment(.center).padding(.horizontal, 36)
+                    Button { onAnswer() } label: { Text("לענות").font(.hb(.subheadline, .semibold)).foregroundStyle(.black).padding(.horizontal, 22).frame(minHeight: 46).background(.white, in: Capsule()) }
+                        .accessibilityIdentifier("scan-answer")
                 case .ready:
                     Label("מוכן", systemImage: "checkmark.circle.fill").font(.hb(.headline, .bold)).foregroundStyle(.white)
                 }
@@ -314,6 +328,58 @@ struct ScanAnalysisView: View {
                     .position(x: corner == 0 || corner == 3 ? rect.minX + 20 : rect.maxX - 20, y: corner < 2 ? rect.minY + 20 : rect.maxY - 20)
             }
         }.allowsHitTesting(false)
+    }
+}
+
+// MARK: - Analysing a description
+
+/// The description being analysed (no photo, so no camera frame or scan animation).
+struct TextAnalysisView: View {
+    let text: String
+    let phase: MealAnalysisCenter.Phase
+    let onBackground: () -> Void
+    let onRetry: () -> Void
+    let onAnswer: () -> Void
+    let onClose: () -> Void
+    var body: some View {
+        ZStack {
+            Color.wellnessCanvas.ignoresSafeArea()
+            VStack(spacing: 18) {
+                Spacer()
+                Image(systemName: icon).font(.system(size: 40, weight: .semibold)).foregroundStyle(Color.wellnessPrimary).symbolEffect(.pulse, isActive: phase == .analyzing)
+                if !text.isEmpty {
+                    Text("״\(text)״").font(.hb(.body)).foregroundStyle(Color.wellnessInk).multilineTextAlignment(.center)
+                        .padding(16).frame(maxWidth: .infinity).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                switch phase {
+                case .analyzing:
+                    HStack(spacing: 10) { ProgressView(); Text("מנתח את התיאור…").font(.hb(.headline, .bold)) }.foregroundStyle(Color.wellnessInk)
+                    Text("אפשר להמשיך להשתמש באפליקציה, הניתוח ימשיך ברקע.").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center)
+                    Button("המשך ברקע") { onBackground() }.buttonStyle(.bordered).accessibilityIdentifier("text-background")
+                case .question(let question):
+                    Text("צריך עוד פרט אחד").font(.hb(.headline, .bold)).foregroundStyle(Color.wellnessInk)
+                    Text(question).font(.hb(.subheadline)).foregroundStyle(Color.wellnessInk).multilineTextAlignment(.center)
+                    Button { onAnswer() } label: { Text("לענות") }.buttonStyle(PrimaryButton()).accessibilityIdentifier("text-answer")
+                    Button("ביטול") { onClose() }
+                case .failed(let message):
+                    Text("הניתוח לא הצליח").font(.hb(.headline, .bold)).foregroundStyle(Color.wellnessInk)
+                    Text(message).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center)
+                    Button { onRetry() } label: { Text("לתאר שוב") }.buttonStyle(PrimaryButton()).accessibilityIdentifier("text-retry")
+                    Button("סגירה") { onClose() }
+                case .ready:
+                    Label("מוכן", systemImage: "checkmark.circle.fill").font(.hb(.headline, .bold)).foregroundStyle(Color.wellnessInk)
+                }
+                Spacer()
+            }.padding(.horizontal, 28)
+        }
+    }
+    private var icon: String {
+        switch phase {
+        case .analyzing: return "text.bubble"
+        case .question: return "questionmark.bubble"
+        case .failed: return "exclamationmark.triangle"
+        case .ready: return "checkmark.circle"
+        }
     }
 }
 

@@ -38,6 +38,17 @@ final class HomeStore: ObservableObject {
 
     var me: HMember? { members.first { $0.id == app?.session?.member } }
     var timeZone: TimeZone { app?.timeZone ?? .current }
+    /// Categories as shown on the home screen: their own order, with the ones that have nothing open moved to the end.
+    var displaySections: [HSection] {
+        let empty = Set(sections.filter { section in
+            switch section.kind {
+            case "chores": return !chores.contains { $0.sectionID == section.id }
+            case "info": return !tasks.contains { $0.sectionID == section.id }
+            default: return !tasks.contains { $0.sectionID == section.id && !$0.isCompleted }
+            }
+        }.map(\.id))
+        return sections.filter { !empty.contains($0.id) } + sections.filter { empty.contains($0.id) }
+    }
     var currentSection: HSection? { sections.first { $0.id == selectedSectionID } ?? sections.first }
     func member(_ id: String?) -> HMember? { id.flatMap { id in members.first { $0.id == id } } }
     func tasks(in section: String) -> [HTask] { tasks.filter { $0.sectionID == section }.sorted { $0.position < $1.position } }
@@ -47,7 +58,9 @@ final class HomeStore: ObservableObject {
     /// Background refresh: only against the real backend, and never while a write is in flight (it would flicker optimistic rows).
     private static let loadFailedMessage = "לא הצלחנו לטעון את נתוני הבית. אפשר למשוך לרענון."
     func refreshIfLive() async { guard app?.backend != nil, !loading else { return }; await refresh() }
-    func refresh() async {
+    /// `userInitiated`: the person pulled to refresh, so a failure is always reported. Automatic refreshes (realtime,
+    /// polling, coming back to the app) retry once and stay quiet while household data is already on screen.
+    func refresh(userInitiated: Bool = false) async {
         guard let app, let owner = app.session?.owner else { return }
 #if DEBUG
         if app.backend == nil, app.session?.accessToken == "ui-test" { loadFixtures(); return }
@@ -77,13 +90,28 @@ final class HomeStore: ObservableObject {
             if selectedSectionID == nil || !sections.contains(where: { $0.id == selectedSectionID }) { selectedSectionID = sections.first?.id }
             // A successful load makes an earlier load error obsolete.
             if self.error == Self.loadFailedMessage { self.error = nil }
+            await loadReminders()   // includes reminders other members suggested to me
         } catch is CancellationError {
             return   // cancelled (for example the pull to refresh was interrupted): not an error to show
         } catch {
             if request == revision, app.session?.owner == owner, await app.handleSessionLoss(error) { return }
-            if request == revision, app.session?.owner == owner { self.error = Self.loadFailedMessage }
+            guard request == revision, app.session?.owner == owner else { return }
+            if let urlError = error as? URLError, urlError.code == .cancelled { return }
+            let showingData = !sections.isEmpty
+            if !userInitiated && showingData {
+                // A blip while the app wakes up or the network switches: try once more in a moment, without alarming anyone.
+                if !retryingQuietly {
+                    retryingQuietly = true
+                    try? await Task.sleep(for: .seconds(3))
+                    retryingQuietly = false
+                    if request == revision, app.session?.owner == owner { await refresh() }
+                }
+                return
+            }
+            self.error = Self.loadFailedMessage
         }
     }
+    private var retryingQuietly = false
     func reset() {
         revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; selectedSectionID = nil; error = nil
         stopRealtime(); realtime = nil; reminders = [:]
@@ -103,9 +131,9 @@ final class HomeStore: ObservableObject {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
         if realtime == nil {
             realtime = HouseholdRealtime(root: backend.realtimeRoot, publicKey: backend.realtimePublicKey,
-                                         tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members"],
+                                         tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members", "task_comments", "task_reminders"],
                                          token: { await backend.accessToken(owner: owner) },
-                                         onChange: { [weak self] in Task { @MainActor in await self?.refreshIfLive() } })
+                                         onChange: { [weak self] in Task { @MainActor in self?.liveChanges += 1; await self?.refreshIfLive() } })
         }
         realtime?.start()
     }
@@ -169,20 +197,52 @@ final class HomeStore: ObservableObject {
     }
     func discardRefused() { refusedWrites = []; refusedFile.save(refusedWrites) }
 
+    /// Bumped on every live change from another device, so an open task conversation reloads.
+    @Published private(set) var liveChanges = 0
+
+    // MARK: Task conversation
+    func comments(for task: HTask) async -> [Backend.TaskComment]? {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
+        return try? await backend.taskComments(taskID: task.id, owner: owner)
+    }
+    func postComment(_ body: String, on task: HTask) async -> Bool {
+        guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
+        do { try await backend.addTaskComment(taskID: task.id, authorID: me.id, body: body, owner: owner); return true }
+        catch { self.error = "לא הצלחנו לשלוח את ההודעה. בדקו חיבור ונסו שוב."; return false }
+    }
+    func deleteComment(_ comment: Backend.TaskComment) async -> Bool {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return false }
+        return (try? await backend.deleteTaskComment(id: comment.id, owner: owner)) != nil
+    }
+
     // MARK: "Remind me" (the signed-in member's own reminders, see the web app's reminder picker)
-    @Published private(set) var reminders: [String: Date] = [:]
+    /// My pending reminders by task id.
+    @Published private(set) var reminders: [String: [Backend.Reminder]] = [:]
     func loadReminders() async {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
-        if let pending = try? await backend.pendingReminders(owner: owner), app.session?.owner == owner { reminders = pending }
+        if let pending = try? await backend.pendingReminders(owner: owner), app.session?.owner == owner { reminders = Dictionary(grouping: pending, by: \.taskID) }
     }
-    /// Sets (date) or clears (nil) my reminder for a task. Needs a connection: the server sends the reminder.
-    func setReminder(_ task: HTask, at date: Date?) async -> Bool {
+    /// Adds a reminder for a task: at a time (once / "daily" / "weekly"), or `beforeDueMinutes` before its due date.
+    /// Needs a connection: the server sends the reminder.
+    /// `forMember`: suggest it to another member; it starts only after they approve it.
+    func addReminder(_ task: HTask, at date: Date, repeatRule: String = "none", beforeDueMinutes: Int? = nil, forMember: String? = nil) async -> Bool {
         guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
         do {
-            if let date { try await backend.setReminder(taskID: task.id, memberID: me.id, at: date, owner: owner); reminders[task.id] = date }
-            else { try await backend.clearReminder(taskID: task.id, owner: owner); reminders[task.id] = nil }
-            return true
+            try await backend.addReminder(taskID: task.id, memberID: me.id, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDueMinutes, forMemberID: forMember == me.id ? nil : forMember, owner: owner)
+            await loadReminders(); return true
         } catch { self.error = "לא הצלחנו לשמור את התזכורת. בדקו חיבור ונסו שוב."; return false }
+    }
+    /// Reminders other members suggested to me, waiting for my approval.
+    var incomingProposals: [Backend.Reminder] { reminders.values.flatMap { $0 }.filter { $0.status == "proposed" && $0.memberID == me?.id } }
+    func approveReminder(_ reminder: Backend.Reminder) async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        do { try await backend.approveReminder(id: reminder.id, owner: owner); await loadReminders() }
+        catch { self.error = "לא הצלחנו לאשר את התזכורת. בדקו חיבור ונסו שוב." }
+    }
+    func removeReminder(_ reminder: Backend.Reminder) async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        do { try await backend.deleteReminder(id: reminder.id, owner: owner); reminders[reminder.taskID]?.removeAll { $0.id == reminder.id } }
+        catch { self.error = "לא הצלחנו למחוק את התזכורת. בדקו חיבור ונסו שוב." }
     }
 
     func loadActivity() async {
@@ -225,6 +285,31 @@ final class HomeStore: ObservableObject {
             return line
         }
         return "\(section.emoji ?? "🛒") \(section.name)\n" + lines.joined(separator: "\n")
+    }
+
+    // MARK: Category order
+    private func setSectionPosition(_ sectionID: String, _ position: String) async {
+        guard let index = sections.firstIndex(where: { $0.id == sectionID }) else { return }
+        let backup = sections
+        sections[index].position = position; sections.sort { $0.position < $1.position }
+        var fields: [String: JSONValue] = ["position": .string(position)]; if let me { fields["updated_by"] = .string(me.id) }
+        _ = await write("לא הצלחנו לשנות את סדר המדורים.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: sectionID, fields: fields)])
+    }
+    /// Drag a category tab onto another: it takes that place (after it when dragged forward, before it when dragged back).
+    func reorderSection(_ sectionID: String, onto targetID: String) async {
+        let ordered = sections.sorted { $0.position < $1.position }
+        guard let position = Reorder.position(ordered.map { ($0.id, $0.position) }, moving: sectionID, onto: targetID) else { return }
+        await setSectionPosition(sectionID, position)
+    }
+    /// The arrange sheet's drag handles (List.onMove offsets).
+    func moveSections(from source: IndexSet, to destination: Int) async {
+        var ordered = sections.sorted { $0.position < $1.position }
+        guard source.count == 1, let from = source.first, ordered.indices.contains(from) else { return }
+        let item = ordered.remove(at: from)
+        let to = min(max(0, destination > from ? destination - 1 : destination), ordered.count)
+        ordered.insert(item, at: to)
+        guard let position = try? FractionalIndex.between(to > 0 ? ordered[to - 1].position : nil, to + 1 < ordered.count ? ordered[to + 1].position : nil) else { return }
+        await setSectionPosition(item.id, position)
     }
 
     // MARK: Ordering
@@ -326,16 +411,30 @@ final class HomeStore: ObservableObject {
     }
 
     // MARK: Sections
-    func addSection(name: String, emoji: String, kind: String) async {
+    /// `personal`: a category only I see (on my own board, created on first use; needs a connection once).
+    func addSection(name: String, emoji: String, kind: String, personal: Bool = false, tools: [String]? = nil) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.count <= 80, ["tasks", "shopping", "chores", "info"].contains(kind), let position = try? FractionalIndex.atEnd(sections.map(\.position).max()) else { return }
         let id = UUID().uuidString.lowercased()
         var fields: [String: JSONValue] = ["id": .string(id), "name": .string(clean), "kind": .string(kind), "position": .string(position)]
+        if personal {
+            guard let app, let owner = app.session?.owner, let backend = app.backend,
+                  let board = try? await backend.myPersonalBoard(owner: owner) else { error = "לא הצלחנו ליצור קטגוריה אישית. בדקו חיבור ונסו שוב."; return }
+            fields["board_id"] = .string(board)
+        }
+        if let tools, kind == "tasks" || kind == "shopping" { fields["tools"] = .array(tools.map { .string($0) }) }
         let icon = emoji.trimmingCharacters(in: .whitespaces); if !icon.isEmpty { fields["emoji"] = .string(String(icon.prefix(8))) }
         if let me { fields["created_by"] = .string(me.id) }
         guard let section = HSection(.object(fields)) else { return }
         let backup = sections; sections.append(section); selectedSectionID = id
         _ = await write("לא הצלחנו ליצור את המדור.", rollback: { [weak self] in self?.sections = backup; self?.selectedSectionID = backup.first?.id }, [.insert(table: "sections", fields: fields)])
+    }
+    /// Which tools (scan, share, prices) the category shows.
+    func setTools(_ section: HSection, _ tools: [String]) async {
+        guard let index = sections.firstIndex(where: { $0.id == section.id }) else { return }
+        let backup = sections; sections[index].tools = tools
+        var fields: [String: JSONValue] = ["tools": .array(tools.map { .string($0) })]; if let me { fields["updated_by"] = .string(me.id) }
+        _ = await write("לא הצלחנו לשמור את כלי המדור.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: section.id, fields: fields)])
     }
     func rename(_ section: HSection, name: String, emoji: String) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -372,7 +471,11 @@ final class HomeStore: ObservableObject {
         guard !clean.isEmpty, clean.count <= 500, let position = try? FractionalIndex.atEnd(tasks.filter { $0.sectionID == section.id && $0.parentID == parent?.id }.map(\.position).max()) else { return }
         let id = UUID().uuidString.lowercased()
         var fields: [String: JSONValue] = ["id": .string(id), "section_id": .string(section.id), "parent_task_id": parent.map { .string($0.id) } ?? .null, "position": .string(position), "title": .string(clean)]
-        if let me = me { fields["created_by"] = .string(me.id) }
+        if let me = me {
+            fields["created_by"] = .string(me.id)
+            // Whoever adds an item is assigned to it by default, as on the web; notes have no assignee.
+            if !isNote { fields["assignee_kind"] = .string("member"); fields["assignee_member_id"] = .string(me.id); fields["assignee_member_ids"] = .array([.string(me.id)]) }
+        }
         if isNote { fields["is_note"] = .bool(true) }
         if let quantity { fields["quantity"] = .number(quantity) }
         if let due { fields["due_at"] = .string(DateParsing.iso(due)) }
@@ -535,10 +638,13 @@ final class HomeStore: ObservableObject {
         _ = await write("לא הצלחנו למחוק את המטלה.", rollback: { [weak self] in self?.chores = old }, [.update(table: "chores", id: chore.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])])
     }
 
-    func saveEvent(id: String?, title: String, kind: String, date: Date, yearly: Bool, notes: String, emoji: String?) async {
+    /// `endDate`: the last day of an event that spans several days (nil for a one-day event).
+    func saveEvent(id: String?, title: String, kind: String, date: Date, endDate: Date? = nil, yearly: Bool, notes: String, emoji: String?) async {
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.count <= 300, ["birthday", "medical", "other"].contains(kind) else { return }
-        var fields: [String: JSONValue] = ["title": .string(clean), "kind": .string(kind), "event_date": .string(DateParsing.dayString(date, zone: timeZone)), "recurrence": .string(yearly ? "yearly" : "none"),
+        let startDay = DateParsing.dayString(date, zone: timeZone)
+        let endDay = endDate.map { DateParsing.dayString($0, zone: timeZone) }.flatMap { $0 > startDay ? $0 : nil }
+        var fields: [String: JSONValue] = ["title": .string(clean), "kind": .string(kind), "event_date": .string(startDay), "end_date": endDay.map { .string($0) } ?? .null, "recurrence": .string(yearly ? "yearly" : "none"),
                                            "notes": notes.isEmpty ? .null : .string(String(notes.prefix(2000))), "emoji": emoji.map { .string($0) } ?? .null]
         let backup = events
         if let id {

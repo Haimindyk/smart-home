@@ -22,3 +22,26 @@ export function toLocalInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
+
+/** Choices for "before the due date", in minutes. */
+export const BEFORE_DUE_OPTIONS = [
+  { minutes: 60, key: "reminderHourBefore" },
+  { minutes: 24 * 60, key: "reminderDayBefore" },
+  { minutes: 2 * 24 * 60, key: "reminderTwoDaysBefore" },
+  { minutes: 7 * 24 * 60, key: "reminderWeekBefore" },
+] as const;
+
+/** The first time on or after `now` at `time` ("HH:MM"), on `weekday` (0 = Sunday) for a weekly reminder. */
+export function firstOccurrence(now: Date, time: string, weekday?: number): Date {
+  const [h, m] = time.split(":").map(Number);
+  const at = new Date(now);
+  at.setHours(h || 0, m || 0, 0, 0);
+  if (weekday === undefined) {
+    if (at <= now) at.setDate(at.getDate() + 1);
+    return at;
+  }
+  let add = (weekday - at.getDay() + 7) % 7;
+  if (add === 0 && at <= now) add = 7;
+  at.setDate(at.getDate() + add);
+  return at;
+}

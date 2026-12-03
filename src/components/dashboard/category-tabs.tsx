@@ -82,6 +82,7 @@ export function CategoryTabs({ sections }: { sections: Section[] }) {
             >
               <span>{section.emoji}</span>
               <span dir="auto">{section.name}</span>
+              {section.board_id && <span aria-hidden="true">🔒</span>}
             </button>
           ))}
         </div>

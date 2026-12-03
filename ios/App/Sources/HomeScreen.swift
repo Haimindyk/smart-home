@@ -79,8 +79,8 @@ extension Color {
 }
 
 enum HomeSheet: Identifiable {
-    case search, newSection, editSection(HSection), history, members
-    var id: String { switch self { case .search: "search"; case .newSection: "new"; case .editSection(let s): "edit-\(s.id)"; case .history: "history"; case .members: "members" } }
+    case search, newSection, editSection(HSection), history, members, arrange
+    var id: String { switch self { case .search: "search"; case .newSection: "new"; case .editSection(let s): "edit-\(s.id)"; case .history: "history"; case .members: "members"; case .arrange: "arrange" } }
 }
 
 private struct PanelOffsetKey: PreferenceKey {
@@ -116,8 +116,9 @@ struct HomeScreen: View {
                         hero
                         wellnessCard
                         AssistantCards()
+                        ReminderProposalsCard()
                         if home.sections.isEmpty && !home.loading { ContentUnavailableView { Label("אין עדיין מדורים", systemImage: "square.grid.2x2") } description: { Text("מדורים מארגנים את הבית: קניות, משימות, תחזוקה ועוד.") } actions: { Button { sheet = .newSection } label: { Label("מדור חדש", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary) } }
-                        ForEach(home.sections) { SectionPanel(section: $0).id($0.id) }
+                        ForEach(home.displaySections) { SectionPanel(section: $0).id($0.id) }
                         Color.clear.frame(height: 110)
                     }.padding(.horizontal, 16).padding(.top, 6).shimmer(home.loading && home.sections.isEmpty)
                 }
@@ -128,7 +129,7 @@ struct HomeScreen: View {
                     if home.selectedSectionID != best.key { home.selectedSectionID = best.key }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) { chrome(proxy) }
-                .refreshable { await Task { await home.refresh() }.value }
+                .refreshable { await Task { await home.refresh(userInitiated: true) }.value }
             }
             .wellnessScreen().toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSettings) { SettingsScreen(isSheet: true).environmentObject(store) }
@@ -146,6 +147,7 @@ struct HomeScreen: View {
                 case .editSection(let section): SectionEditorSheet(section: section).environmentObject(home)
                 case .history: HistorySheet().environmentObject(home)
                 case .members: MembersSheet().environmentObject(home)
+                case .arrange: ArrangeSectionsSheet().environmentObject(home)
                 }
             }
             .errorBanner($home.error)
@@ -215,6 +217,7 @@ struct HomeScreen: View {
                 Menu {
                     Button { sheet = .newSection } label: { Label("מדור חדש", systemImage: "plus.rectangle.on.rectangle") }
                     if let current = home.currentSection { Button { sheet = .editSection(current) } label: { Label("עריכת המדור", systemImage: "pencil") } }
+                    Button { sheet = .arrange } label: { Label("סידור מדורים", systemImage: "arrow.up.arrow.down") }.disabled(home.sections.count < 2)
                     Button { sheet = .history } label: { Label("היסטוריה", systemImage: "clock.arrow.circlepath") }
                     Button { sheet = .members } label: { Label("בני הבית", systemImage: "person.2") }
                     Divider()
@@ -237,19 +240,26 @@ struct HomeScreen: View {
         ScrollViewReader { tabs in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(home.sections) { section in
+                    ForEach(home.displaySections) { section in
                         let selected = section.id == home.currentSection?.id
                         Button {
                             jumping = true; home.selectedSectionID = section.id
                             withAnimation(.easeInOut(duration: 0.45)) { proxy.scrollTo(section.id, anchor: .top) }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { jumping = false }
                         } label: {
-                            HStack(spacing: 6) { if let e = section.emoji { Text(e) }; Text(section.name).font(.hb(.subheadline, .semibold)) }
+                            HStack(spacing: 6) { if let e = section.emoji { Text(e) }; Text(section.name).font(.hb(.subheadline, .semibold)); if section.isPersonal { Image(systemName: "lock.fill").font(.caption2).accessibilityLabel("אישי") } }
                                 .padding(.horizontal, 14).frame(minHeight: 40)
                                 .foregroundStyle(selected ? Color.wellnessOnPrimary : Color.wellnessSecondary)
                                 .background { if selected { Capsule().fill(Color.wellnessPrimary).shadow(color: .black.opacity(0.15), radius: 4, y: 2) } }
                                 .scaleEffect(selected ? 1.04 : 1)
                         }.buttonStyle(.plain).accessibilityLabel(section.name).accessibilityAddTraits(selected ? [.isSelected] : []).accessibilityIdentifier("section-\(section.id)").id(section.id)
+                        // Long-press a tab and drag it onto another to change the order of the categories.
+                        .draggable("section:" + section.id) { Text(section.name).font(.hb(.subheadline, .semibold)).padding(10).background(Color.wellnessCard, in: Capsule()) }
+                        .dropDestination(for: String.self) { ids, _ in
+                            guard let dragged = ids.first, dragged.hasPrefix("section:") else { return false }
+                            let id = String(dragged.dropFirst("section:".count))
+                            Task { await home.reorderSection(id, onto: section.id) }; return true
+                        }
                     }
                 }.padding(.horizontal, 6).padding(.vertical, 6).animation(.snappy, value: home.selectedSectionID)
             }
@@ -292,7 +302,7 @@ struct SectionPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if section.kind == "shopping" { shoppingActions }
+            if !section.toolSet.isEmpty { shoppingActions }
             if section.kind != "info" { ProgressBar(value: progress, tint: section.kindColor) }
             switch section.kind {
             case "chores": ChorePanelBody(section: section)
@@ -341,7 +351,10 @@ struct SectionPanel: View {
                 if let e = section.emoji, !e.isEmpty { Text(e).font(.system(size: 21)) } else { Image(systemName: section.kindIcon).font(.system(size: 17, weight: .semibold)).foregroundStyle(section.kindColor) }
             }.frame(width: 42, height: 42).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(section.name).font(.hb(.title3, .bold)).tracking(-0.3).foregroundStyle(Color.wellnessInk).lineLimit(2)
+                HStack(spacing: 6) {
+                    Text(section.name).font(.hb(.title3, .bold)).tracking(-0.3).foregroundStyle(Color.wellnessInk).lineLimit(2)
+                    if section.isPersonal { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.wellnessSecondary).accessibilityLabel("קטגוריה אישית — רק את/ה רואים") }
+                }
                 Text(countText).font(.hb(.caption2, .semibold)).monospacedDigit().foregroundStyle(Color.wellnessInk).padding(.horizontal, 8).frame(height: 20)
                     .background(section.kindColor.opacity(0.14), in: Capsule())
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -349,12 +362,19 @@ struct SectionPanel: View {
     }
     private var shoppingActions: some View {
         HStack(spacing: 6) {
-            Button { scanning = true } label: { Label("סריקה", systemImage: "barcode.viewfinder").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessOnPrimary).background(Color.wellnessPrimary, in: Capsule()) }
-                .buttonStyle(PressableStyle()).accessibilityLabel("סריקת ברקוד").accessibilityIdentifier("scan-barcode")
-            ShareLink(item: home.shareText(for: section)) { Label("שיתוף", systemImage: "square.and.arrow.up").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
-                .accessibilityLabel("שיתוף הרשימה").accessibilityIdentifier("share-list")
-            Button { comparing = true } label: { Label("מחירים", systemImage: "chart.line.downtrend.xyaxis").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
-                .buttonStyle(PressableStyle()).accessibilityLabel("השוואת מחירים").accessibilityIdentifier("compare-prices")
+            let tools = section.toolSet
+            if tools.contains("scan") {
+                Button { scanning = true } label: { Label("סריקה", systemImage: "barcode.viewfinder").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessOnPrimary).background(Color.wellnessPrimary, in: Capsule()) }
+                    .buttonStyle(PressableStyle()).accessibilityLabel("סריקת ברקוד").accessibilityIdentifier("scan-barcode")
+            }
+            if tools.contains("share") {
+                ShareLink(item: home.shareText(for: section)) { Label("שיתוף", systemImage: "square.and.arrow.up").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
+                    .accessibilityLabel("שיתוף הרשימה").accessibilityIdentifier("share-list")
+            }
+            if tools.contains("prices") {
+                Button { comparing = true } label: { Label("מחירים", systemImage: "chart.line.downtrend.xyaxis").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
+                    .buttonStyle(PressableStyle()).accessibilityLabel("השוואת מחירים").accessibilityIdentifier("compare-prices")
+            }
             Spacer(minLength: 0)
         }
     }
@@ -377,12 +397,14 @@ struct ProgressBar: View {
 struct SwipeToDelete: ViewModifier {
     let onDelete: () -> Void
     @State private var dx: CGFloat = 0
+    /// The drag reports screen direction, but in right-to-left layout SwiftUI mirrors `offset`; undo that so the row follows the finger.
+    @Environment(\.layoutDirection) private var direction
     func body(content: Content) -> some View {
         ZStack(alignment: .leading) {
             HStack { if dx < 0 { Spacer() }; Image(systemName: "trash").font(.headline).foregroundStyle(.white).padding(dx < 0 ? .trailing : .leading, 20); if dx >= 0 { Spacer() } }
                 .frame(maxHeight: .infinity).background(Color.fatCoral, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .environment(\.layoutDirection, .leftToRight).opacity(abs(dx) > 6 ? 1 : 0)
-            content.background(Color.wellnessCard).offset(x: dx)
+            content.background(Color.wellnessCard).offset(x: direction == .rightToLeft ? -dx : dx)
                 .simultaneousGesture(DragGesture(minimumDistance: 28).onChanged { v in
                     guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
                     dx = max(-170, min(170, v.translation.width))
@@ -465,6 +487,12 @@ struct TaskPanelBody: View {
                 if depth == 0 && !notesStyle {
                     Button { Task { await home.move(task, in: section, by: -1) } } label: { Label("הזז למעלה", systemImage: "arrow.up") }
                     Button { Task { await home.move(task, in: section, by: 1) } } label: { Label("הזז למטה", systemImage: "arrow.down") }
+                    let targets = home.sections.filter { ($0.kind == "tasks" || $0.kind == "shopping") && $0.id != section.id }
+                    if !targets.isEmpty {
+                        Menu {
+                            ForEach(targets) { target in Button((target.emoji.map { $0 + " " } ?? "") + target.name) { Task { await home.moveToSection(task.id, section: target) } } }
+                        } label: { Label("העבר למדור…", systemImage: "arrow.right.doc.on.clipboard") }
+                    }
                 }
                 Button(role: .destructive) { Task { await home.delete(task) } } label: { Label("מחיקה", systemImage: "trash") }
             }
@@ -583,6 +611,8 @@ struct TaskEditorSheet: View {
     @State private var priority = 0
     @State private var hasDue = false
     @State private var due = Date()
+    @State private var hasEnd = false
+    @State private var dueEnd = Date()
     @State private var assignees: Set<String> = []
     @State private var quantity = ""
     @State private var unit = ""
@@ -596,9 +626,15 @@ struct TaskEditorSheet: View {
                     Section("עדיפות") { Picker("עדיפות", selection: $priority) { Text("ללא").tag(0); Text("רגיל").tag(1); Text("חשוב").tag(2); Text("דחוף").tag(3) }.pickerStyle(.segmented) }
                     Section("מועד") {
                         Toggle("הגדרת מועד", isOn: $hasDue.animation()).tint(Color.wellnessPrimary)
-                        if hasDue { DatePicker("מועד", selection: $due).environment(\.locale, Locale(identifier: "he_IL")) }
+                        if hasDue {
+                            DatePicker(hasEnd ? "מתחיל ב" : "מועד", selection: $due).environment(\.locale, Locale(identifier: "he_IL"))
+                            Toggle("נמשך כמה ימים (עד תאריך)", isOn: $hasEnd.animation()).tint(Color.wellnessPrimary).accessibilityIdentifier("task-has-end")
+                                .onChange(of: hasEnd) { _, on in if on, dueEnd <= due { dueEnd = Calendar.current.date(byAdding: .day, value: 1, to: due) ?? due } }
+                            if hasEnd { DatePicker("נגמר ב", selection: $dueEnd, in: due...).environment(\.locale, Locale(identifier: "he_IL")) }
+                        }
                     }
                     if !task.isCompleted { ReminderSection(task: task) }
+                    TaskChatSection(task: task)
                     Section("מי אחראי") {
                         ForEach(home.members) { m in
                             Button { if assignees.contains(m.id) { assignees.remove(m.id) } else { assignees.insert(m.id) } } label: {
@@ -622,6 +658,20 @@ struct TaskEditorSheet: View {
                     Section("כמות") { HStack { TextField("כמות", text: $quantity).keyboardType(.decimalPad); TextField("יחידה (ק״ג, יח׳…)", text: $unit) } }
                 }
                 AttachmentsSection(taskID: task.id)
+                if task.parentID == nil, !task.isNote {
+                    let targets = home.sections.filter { ($0.kind == "tasks" || $0.kind == "shopping") && $0.id != section.id }
+                    if !targets.isEmpty {
+                        Section("העברה למדור אחר") {
+                            Menu {
+                                ForEach(targets) { target in
+                                    Button { Task { await home.moveToSection(task.id, section: target); dismiss() } } label: {
+                                        Label((target.emoji.map { $0 + " " } ?? "") + target.name, systemImage: target.isPersonal ? "lock.fill" : "folder")
+                                    }
+                                }
+                            } label: { Label("העבר ל…", systemImage: "arrow.right.doc.on.clipboard") }.accessibilityIdentifier("task-move")
+                        }
+                    }
+                }
                 Section { Button("מחיקה", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity) }
             }
             .wellnessList().navigationTitle("עריכה").navigationBarTitleDisplayMode(.inline)
@@ -630,7 +680,7 @@ struct TaskEditorSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("שמירה") { Task { await save() } }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty) }
             }
             .confirmationDialog("למחוק?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { Task { await home.delete(task); dismiss() } } }
-            .onAppear { title = task.title; notes = task.notes ?? ""; priority = task.priority ?? 0; if let d = task.dueAt { hasDue = true; due = d }; assignees = Set(task.assigneeIDs); quantity = task.quantity.map { $0.formatted() } ?? ""; unit = task.unit ?? "" }
+            .onAppear { title = task.title; notes = task.notes ?? ""; priority = task.priority ?? 0; if let d = task.dueAt { hasDue = true; due = d }; if let e = task.dueEndAt { hasEnd = true; dueEnd = e } else { dueEnd = due.addingTimeInterval(86_400) }; assignees = Set(task.assigneeIDs); quantity = task.quantity.map { $0.formatted() } ?? ""; unit = task.unit ?? "" }
         }
     }
     @MainActor private func save() async {
@@ -640,11 +690,12 @@ struct TaskEditorSheet: View {
         var fields: [String: JSONValue] = [
             "title": .string(cleanTitle), "notes": notes.isEmpty ? .null : .string(String(notes.prefix(4000))), "priority": priority == 0 ? .null : .number(Double(priority)),
             "due_at": hasDue ? .string(DateParsing.iso(due)) : .null,
+            "due_end_at": hasDue && hasEnd && dueEnd > due ? .string(DateParsing.iso(dueEnd)) : .null,
             "assignee_kind": .string(ids.isEmpty ? "unassigned" : "member"), "assignee_member_ids": .array(ids.map { .string($0) }), "assignee_member_id": ids.first.map { .string($0) } ?? .null,
         ]
         if section.kind == "shopping" { fields["quantity"] = qty.map { .number($0) } ?? .null; fields["unit"] = unit.isEmpty ? .null : .string(String(unit.prefix(40))) }
         await home.update(task, fields: fields) { t in
-            t.title = cleanTitle; t.notes = notes.isEmpty ? nil : notes; t.priority = priority == 0 ? nil : priority; t.dueAt = hasDue ? due : nil
+            t.title = cleanTitle; t.notes = notes.isEmpty ? nil : notes; t.priority = priority == 0 ? nil : priority; t.dueAt = hasDue ? due : nil; t.dueEndAt = hasDue && hasEnd && dueEnd > due ? dueEnd : nil
             t.assigneeIDs = ids; t.assigneeKind = ids.isEmpty ? "unassigned" : "member"
             if section.kind == "shopping" { t.quantity = qty; t.unit = unit.isEmpty ? nil : unit }
         }
@@ -652,14 +703,20 @@ struct TaskEditorSheet: View {
     }
 }
 
-/// "Remind me": one notification to me only, at a time I pick (the web app's reminder picker).
+/// "Remind me": notifications to me only — once, every day, every week, or before the due date (the web app's picker).
 struct ReminderSection: View {
     @EnvironmentObject private var home: HomeStore
     let task: HTask
+    @State private var mode = "once"
     @State private var custom = Date().addingTimeInterval(3600)
-    @State private var choosing = false
+    @State private var repeatTime = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? Date()
+    @State private var weekday = Calendar.current.component(.weekday, from: Date())
     @State private var busy = false
+    @State private var forMember = ""
     private static let format: Date.FormatStyle = .dateTime.day().month().hour().minute().locale(Locale(identifier: "he_IL"))
+    private static let time: Date.FormatStyle = .dateTime.hour().minute().locale(Locale(identifier: "he_IL"))
+    private static let days = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
+    private static let beforeDue = [(60, "שעה לפני"), (1440, "יום לפני"), (2880, "יומיים לפני"), (10080, "שבוע לפני")]
     private var presets: [(String, Date)] {
         let now = Date(), calendar = Calendar.current
         var list: [(String, Date)] = [("בעוד שעה", now.addingTimeInterval(3600))]
@@ -667,29 +724,153 @@ struct ReminderSection: View {
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) { list.append(("מחר ב־09:00", morning)) }
         return list
     }
+    private func describe(_ r: Backend.Reminder) -> String {
+        if let minutes = r.beforeDueMinutes { return (Self.beforeDue.first { $0.0 == minutes }?.1 ?? "לפני המועד") + " · " + r.remindAt.formatted(Self.format) }
+        switch r.repeatRule {
+        case "daily": return "כל יום ב־" + r.remindAt.formatted(Self.time)
+        case "weekly": return "כל שבוע ביום " + Self.days[(Calendar.current.component(.weekday, from: r.remindAt) - 1) % 7] + " ב־" + r.remindAt.formatted(Self.time)
+        default: return r.remindAt.formatted(Self.format)
+        }
+    }
+    /// First time on or after now at the chosen time of day (and weekday, 1 = Sunday, for weekly).
+    private func firstOccurrence(weekly: Bool) -> Date {
+        let calendar = Calendar.current, now = Date()
+        var parts = calendar.dateComponents([.hour, .minute], from: repeatTime)
+        if weekly { parts.weekday = weekday }
+        return calendar.nextDate(after: now, matching: parts, matchingPolicy: .nextTime) ?? now.addingTimeInterval(86_400)
+    }
     var body: some View {
+        let all = home.reminders[task.id] ?? []
+        let myID = home.me?.id ?? ""
+        let others = home.members.filter { $0.id != myID }
         Section {
-            if let at = home.reminders[task.id] {
-                HStack {
-                    Label("תזכורת ב־\(at.formatted(Self.format))", systemImage: "bell.fill")
-                    Spacer()
-                    Button("ביטול") { set(nil) }.disabled(busy)
-                }
-            } else {
-                let options = presets
-                ForEach(options.indices, id: \.self) { i in Button(options[i].0) { set(options[i].1) }.disabled(busy) }
-                Button("בחירת מועד…") { choosing.toggle() }.disabled(busy)
-                if choosing {
-                    DatePicker("מועד", selection: $custom, in: Date()..., displayedComponents: [.date, .hourAndMinute]).environment(\.locale, Locale(identifier: "he_IL"))
-                    Button("קבע תזכורת") { set(custom) }.disabled(busy)
+            ForEach(all.filter { $0.status == "proposed" && $0.memberID == myID }) { r in
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("הצעה מ\(home.member(r.proposedBy)?.name ?? ""): \(describe(r))", systemImage: "bell.badge")
+                    HStack {
+                        Button("אישור") { busy = true; Task { await home.approveReminder(r); busy = false } }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary)
+                        Button("דחייה", role: .destructive) { busy = true; Task { await home.removeReminder(r); busy = false } }
+                    }.disabled(busy)
                 }
             }
-        } header: { Text("תזכיר לי") } footer: { Text("התזכורת תגיע רק אליך, פעם אחת.") }
+            ForEach(all.filter { $0.status == "proposed" && $0.proposedBy == myID && $0.memberID != myID }) { r in
+                HStack {
+                    Label("ממתין לאישור של \(home.member(r.memberID)?.name ?? ""): \(describe(r))", systemImage: "hourglass").foregroundStyle(Color.wellnessSecondary)
+                    Spacer()
+                    Button { busy = true; Task { await home.removeReminder(r); busy = false } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.wellnessSecondary) }
+                        .buttonStyle(.plain).disabled(busy).accessibilityLabel("ביטול ההצעה")
+                }
+            }
+            ForEach(all.filter { $0.status == "active" && $0.memberID == myID }) { r in
+                HStack {
+                    Label(describe(r), systemImage: r.repeatRule == "none" ? "bell.fill" : "repeat")
+                    Spacer()
+                    Button { busy = true; Task { await home.removeReminder(r); busy = false } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.wellnessSecondary) }
+                        .buttonStyle(.plain).disabled(busy).accessibilityLabel("ביטול התזכורת")
+                }
+            }
+            if !others.isEmpty {
+                Picker("למי", selection: $forMember) {
+                    Text("לי").tag("")
+                    ForEach(others) { m in Text("\(m.name) (יצטרך לאשר)").tag(m.id) }
+                }.accessibilityIdentifier("reminder-for")
+            }
+            Picker("סוג", selection: $mode) {
+                Text("פעם אחת").tag("once"); Text("כל יום").tag("daily"); Text("כל שבוע").tag("weekly")
+                if task.dueAt != nil { Text("לפני המועד").tag("beforeDue") }
+            }.pickerStyle(.segmented).accessibilityIdentifier("reminder-mode")
+            switch mode {
+            case "daily", "weekly":
+                if mode == "weekly" {
+                    Picker("יום", selection: $weekday) { ForEach(1...7, id: \.self) { Text(Self.days[$0 - 1]).tag($0) } }
+                }
+                DatePicker("שעה", selection: $repeatTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL"))
+                Button("קבע תזכורת חוזרת") { add(firstOccurrence(weekly: mode == "weekly"), repeatRule: mode) }.disabled(busy).accessibilityIdentifier("reminder-repeat-set")
+            case "beforeDue":
+                if let due = task.dueAt {
+                    let options = Self.beforeDue.filter { due.addingTimeInterval(-Double($0.0) * 60) > Date() }
+                    ForEach(options.indices, id: \.self) { i in Button(options[i].1) { add(Date(), beforeDue: options[i].0) }.disabled(busy) }
+                }
+            default:
+                let options = presets
+                ForEach(options.indices, id: \.self) { i in Button(options[i].0) { add(options[i].1) }.disabled(busy) }
+                DatePicker("מועד אחר", selection: $custom, in: Date()..., displayedComponents: [.date, .hourAndMinute]).environment(\.locale, Locale(identifier: "he_IL"))
+                Button("קבע תזכורת") { add(custom) }.disabled(busy)
+            }
+        } header: { Text("תזכיר לי") } footer: { Text(forMember.isEmpty ? "התזכורות מגיעות רק אליך. תזכורת חוזרת נעצרת כשהמשימה מסומנת כבוצעה." : "זו הצעה: היא תפעל רק אחרי שבן הבית יאשר אותה, והוא יקבל עליה התראה עכשיו.") }
         .task { await home.loadReminders() }
     }
-    private func set(_ date: Date?) {
+    private func add(_ date: Date, repeatRule: String = "none", beforeDue: Int? = nil) {
         busy = true
-        Task { _ = await home.setReminder(task, at: date); busy = false; choosing = false }
+        Task { _ = await home.addReminder(task, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDue, forMember: forMember.isEmpty ? nil : forMember); busy = false }
+    }
+}
+
+/// A short conversation on a task ("which conditioner?"); each message is pushed at once to the people on the task.
+struct TaskChatSection: View {
+    @EnvironmentObject private var home: HomeStore
+    let task: HTask
+    @State private var comments: [Backend.TaskComment] = []
+    @State private var draft = ""
+    @State private var sending = false
+    var body: some View {
+        Section {
+            if comments.isEmpty { Text("אפשר לשאול כאן שאלה על המשימה (למשל ״איזה מרכך?״).").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) }
+            ForEach(comments) { c in
+                let mine = c.authorID == home.me?.id
+                HStack(alignment: .top, spacing: 8) {
+                    MemberAvatar(member: home.member(c.authorID), size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text((home.member(c.authorID)?.name ?? "?") + " · " + c.createdAt.formatted(.relative(presentation: .named))).font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary)
+                        Text(c.body).font(.hb(.body)).foregroundStyle(Color.wellnessInk)
+                    }
+                }
+                .swipeActions { if mine { Button(role: .destructive) { Task { if await home.deleteComment(c) { comments.removeAll { $0.id == c.id } } } } label: { Label("מחיקה", systemImage: "trash") } } }
+            }
+            HStack(alignment: .bottom) {
+                TextField("כתבו הודעה…", text: $draft, axis: .vertical).lineLimit(1...4).accessibilityIdentifier("task-chat-field")
+                Button { send() } label: { Image(systemName: "paperplane.fill").frame(width: 36, height: 36) }
+                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("שליחה").accessibilityIdentifier("task-chat-send")
+            }
+        } header: { Text("שיחה על המשימה") } footer: { Text("ההודעה נשלחת מיד כהתראה למי שמשויך למשימה, למי שיצר אותה ולמי שכבר כתב כאן.") }
+        .task(id: home.liveChanges) { if let loaded = await home.comments(for: task) { comments = loaded } }
+    }
+    private func send() {
+        let text = draft
+        sending = true
+        Task {
+            if await home.postComment(text, on: task) {
+                draft = ""
+                if let loaded = await home.comments(for: task) { comments = loaded }
+            }
+            sending = false
+        }
+    }
+}
+
+/// Reminders other members suggested to me, waiting for my approval (top of the home screen).
+struct ReminderProposalsCard: View {
+    @EnvironmentObject private var home: HomeStore
+    @State private var busy = false
+    var body: some View {
+        let proposals = home.incomingProposals.filter { p in home.tasks.contains { $0.id == p.taskID } }
+        if !proposals.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("הצעות לתזכורות", systemImage: "bell.badge").font(.hb(.headline, .semibold))
+                ForEach(proposals) { p in
+                    let task = home.tasks.first { $0.id == p.taskID }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(home.member(p.proposedBy)?.name ?? "") · \(task?.title ?? "")").font(.hb(.subheadline, .semibold))
+                        Text(p.beforeDueMinutes != nil ? "לפני המועד" : p.repeatRule == "daily" ? "כל יום" : p.repeatRule == "weekly" ? "כל שבוע" : p.remindAt.formatted(.dateTime.day().month().hour().minute()))
+                            .font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                        HStack {
+                            Button("אישור") { busy = true; Task { await home.approveReminder(p); busy = false } }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary)
+                            Button("דחייה", role: .destructive) { busy = true; Task { await home.removeReminder(p); busy = false } }
+                        }.disabled(busy).font(.hb(.subheadline))
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).wellnessCard().accessibilityIdentifier("reminder-proposals")
+        }
     }
 }
 

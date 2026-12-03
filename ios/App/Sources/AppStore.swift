@@ -32,8 +32,20 @@ final class AppStore: ObservableObject {
     @Published private(set) var weightLogs: [HealthRow] = []
     @Published private(set) var candidates: [AppleWorkout] = []
     @Published private(set) var steps: Double?
+    /// Apple Health daily summaries ("yyyy-MM-dd" → metric → value), last 30 days, for the activity screen.
+    @Published private(set) var dailyMetrics: [String: [String: Double]] = [:]
+    private var lastMetricsSync: Date?
     @Published private(set) var burnedKcal: Double?
     @Published private(set) var healthLoaded = false
+    /// Apple Health was connected on this phone once; from then on it is read automatically (iOS remembers the permission).
+    @Published private(set) var healthConnected = UserDefaults.standard.bool(forKey: "healthConnected")
+    private func markHealthConnected() { if !healthConnected { healthConnected = true; UserDefaults.standard.set(true, forKey: "healthConnected") } }
+    /// Activity for a day: what this phone read from Health, else what was synced earlier (server), else today's live reading.
+    func activity(on date: Date) -> (steps: Double?, activeKcal: Double?) {
+        let day = dailyMetrics[Self.dateKey(date, zone: timeZone)] ?? [:]
+        let today = Calendar.current.isDateInToday(date)
+        return (today ? (steps ?? day["steps"]) : day["steps"], today ? (burnedKcal ?? day["activeKcal"]) : day["activeKcal"])
+    }
     @Published var selection: Set<UUID> = []
     @Published var importMessage: String?
     let health = HealthReader()
@@ -124,6 +136,10 @@ final class AppStore: ObservableObject {
             guard request == revision, session?.owner == owner else { return }
             meals = snapshot.0; goals = snapshot.1; plans = snapshot.2; workouts = snapshot.3; profile = snapshot.4.first?.data ?? .null; profileRow = snapshot.4.first
             waterLogs = extras.0; weightLogs = extras.1; personalFoods = library.0; recipes = library.1
+            // Activity synced earlier (this or another phone) shows even before Health is read again.
+            if let synced = try? await backend.dailyMetrics(owner: owner), session?.owner == owner {
+                dailyMetrics = synced.merging(dailyMetrics) { server, local in server.merging(local) { _, fresh in fresh } }
+            }
             candidates = pendingAppleWorkouts(candidates, existing: importedIDs)
             selection.formIntersection(Set(candidates.map(\.id)))
             publishToWatch()
@@ -131,9 +147,23 @@ final class AppStore: ObservableObject {
             return   // cancelled (for example the pull to refresh was interrupted): not an error to show
         } catch {
             if request == revision, session?.owner == owner, await handleSessionLoss(error) { return }
-            if request == revision, session?.owner == owner { self.error = Self.message(error) }
+            guard request == revision, session?.owner == owner else { return }
+            // A connection blip while data is already on screen (typically right after coming back to the app):
+            // retry once quietly instead of showing an error for data that is in fact fine.
+            let transient: Bool = { if case BackendError.connection = error { return true }; if case BackendError.server(let code) = error { return code >= 500 }; return false }()
+            if transient, profileRow != nil || !meals.isEmpty || !workouts.isEmpty {
+                if !retryingQuietly {
+                    retryingQuietly = true
+                    try? await Task.sleep(for: .seconds(3))
+                    retryingQuietly = false
+                    if request == revision, session?.owner == owner { await refresh() }
+                }
+                return
+            }
+            self.error = Self.message(error)
         }
     }
+    private var retryingQuietly = false
     /// The server no longer accepts this sign-in (for example another sign-in replaced it): go back to the code screen
     /// with an explanation, instead of a vague "could not load" while every request keeps failing.
     @discardableResult
@@ -155,7 +185,22 @@ final class AppStore: ObservableObject {
             guard session?.owner == owner else { return }
             if let s { steps = s }
             if let e { burnedKcal = e }
+            markHealthConnected()
         } catch {}
+        await syncDailyMetrics()
+    }
+    /// Reads 30 days of Apple Health summaries and uploads them for the coach (at most every 30 minutes unless forced).
+    /// Quiet on failure: the activity screen still shows what was read on the phone.
+    func syncDailyMetrics(force: Bool = false) async {
+        guard let owner = session?.owner, session?.accessToken != "ui-test", health.available else { return }
+        if !force, let last = lastMetricsSync, Date().timeIntervalSince(last) < 30 * 60 { return }
+        lastMetricsSync = Date()
+        let metrics = await health.dailyMetrics(days: 30, zone: timeZone)
+        guard session?.owner == owner else { return }
+        // Keep days already known (synced earlier or from another device) and overlay what the phone just read.
+        dailyMetrics.merge(metrics) { old, new in old.merging(new) { _, fresh in fresh } }
+        guard let backend, !metrics.isEmpty else { return }
+        _ = try? await backend.upsertDailyMetrics(HealthDaily.payload(metrics), owner: owner)
     }
     func readHealth() async {
         guard !busy, let owner = session?.owner else { return }
@@ -169,6 +214,8 @@ final class AppStore: ObservableObject {
             guard session?.owner == owner, request == healthRevision else { return }
             candidates = pendingAppleWorkouts(found, existing: importedIDs); steps = count
             selection = []; healthLoaded = true
+            markHealthConnected()
+            Task { await syncDailyMetrics(force: true) }
         } catch { if session?.owner == owner, request == healthRevision { self.error = "לא הצלחנו לקרוא את הפעילות. אפשר לנסות שוב ולבדוק הרשאות ביישום בריאות." } }
     }
     func importSelected() async {
@@ -198,7 +245,7 @@ final class AppStore: ObservableObject {
         if let token = PushManager.shared.deviceToken, let owner = session?.owner { try? await backend?.unregisterPushDevice(token: token, owner: owner) }
         revision += 1; healthRevision += 1
         session = nil; meals = []; goals = []; plans = []; workouts = []; profile = .null; profileRow = nil; waterLogs = []; weightLogs = []
-        candidates = []; selection = []; steps = nil; burnedKcal = nil; healthLoaded = false; importMessage = nil; error = nil
+        candidates = []; selection = []; steps = nil; burnedKcal = nil; healthLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
         busy = false; loading = false; phase = .signingOut
         await backend?.signOut()
         phase = .signedOut
@@ -674,7 +721,8 @@ final class AppStore: ObservableObject {
             return session?.owner == owner ? .success(result) : .failure(.sessionChanged)
         } catch let error as BackendError { return .failure(error) } catch { return .failure(.connection) }
     }
-    enum AnalysisOutcome { case ready(MealAnalysis); case failed(String) }
+    /// `clarify`: the AI needs one more detail (for example the portion size) before it can estimate anything.
+    enum AnalysisOutcome { case ready(MealAnalysis); case clarify(String); case failed(String) }
     var isFixture: Bool { isFixtureSession }
     func reportError(_ message: String) { error = message }
     /// Uploads the photo and analyzes it (used by the older "meal from photo" sheet).
@@ -685,6 +733,7 @@ final class AppStore: ObservableObject {
             switch await runMealAnalysis(imagePath: path, requestID: UUID().uuidString.lowercased(), description: description) {
             case .ready(let analysis): return analysis
             case .failed(let message): if !message.isEmpty, session?.owner == owner { self.error = message }; return nil
+            case .clarify(let question): if session?.owner == owner { self.error = "צריך פרט נוסף: " + question }; return nil
             }
         } catch { if session?.owner == owner { self.error = "הניתוח לא הושלם. בדוק חיבור ונסה שוב." }; return nil }
     }
@@ -712,7 +761,12 @@ final class AppStore: ObservableObject {
                     if let assumption = item["assumption"].stringValue { fields["assumption"] = .string(assumption) }
                     return .object(fields)
                 }
-                guard let analysisId = raw["analysisId"].stringValue, !items.isEmpty else { return .failed("לא הצלחנו לזהות את הארוחה. אפשר לנסות תמונה אחרת או להוסיף ידנית.") }
+                if items.isEmpty, raw["needsClarification"].boolValue == true, let question = raw["question"].stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty {
+                    return .clarify(question)
+                }
+                guard let analysisId = raw["analysisId"].stringValue, !items.isEmpty else {
+                    return .failed(imagePath == nil ? "לא הצלחנו לזהות מה אכלת מהתיאור. אפשר לפרט יותר (מה, כמה ואיך הוכן) או להוסיף ידנית." : "לא הצלחנו לזהות את הארוחה. אפשר לנסות תמונה אחרת או להוסיף ידנית.")
+                }
                 return .ready(MealAnalysis(items: items, needsClarification: raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? ""))
             } catch let error as BackendError {
                 if case .server(409) = error, busyWaits < 40 { busyWaits += 1; try? await Task.sleep(for: .seconds(3)); continue }
@@ -732,7 +786,7 @@ final class AppStore: ObservableObject {
                 case .server(let code) where code == 400 || code >= 500:
                     // The AI provider failed or returned something unusable: usually transient, so try again with a fresh job.
                     if aiRetries < (code == 400 ? 1 : 2) { aiRetries += 1; try? await Task.sleep(for: .seconds(Double(aiRetries) * 3)); id = UUID().uuidString.lowercased(); continue }
-                    return .failed(code == 400 ? "ה־AI לא הצליח לנתח את התמונה הזו. נסה תמונה אחרת או הוסף ידנית." : "שירות ה־AI איטי או לא זמין כרגע. נסה שוב בעוד רגע, או הוסף ידנית.")
+                    return .failed(code == 400 ? (imagePath == nil ? "ה־AI לא הצליח לנתח את התיאור. נסה לנסח אחרת או הוסף ידנית." : "ה־AI לא הצליח לנתח את התמונה הזו. נסה תמונה אחרת או הוסף ידנית.") : "שירות ה־AI איטי או לא זמין כרגע. נסה שוב בעוד רגע, או הוסף ידנית.")
                 default:
                     return .failed("הניתוח לא הושלם. נסה שוב, או הוסף ידנית.")
                 }

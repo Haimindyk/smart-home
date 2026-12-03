@@ -30,6 +30,7 @@ import {
 import { AssigneeMultiSelect } from "@/components/tasks/assignee-multi-select";
 import { MemberAvatar } from "@/components/identity/member-avatar";
 import { ReminderPicker } from "@/components/tasks/reminder-picker";
+import { TaskComments } from "@/components/tasks/task-comments";
 import type { Task, SectionKind } from "@/types/domain";
 
 const PRIORITIES = [
@@ -246,7 +247,9 @@ export function TaskEditorSheet({
                 </div>
               )}
 
-              {!local.is_completed && <ReminderPicker taskId={local.id} />}
+              {!local.is_completed && <ReminderPicker taskId={local.id} dueAt={local.due_at} />}
+
+              <TaskComments taskId={local.id} />
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="grid gap-2">

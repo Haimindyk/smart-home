@@ -49,10 +49,14 @@ struct ActiveWorkoutView: View {
                 }
             }
             .wellnessList().navigationTitle(row.data["name"].stringValue ?? "אימון").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(isActive ? "המשך אחר כך" : "סגור") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(isActive ? "המשך אחר כך" : "סגור") { dismiss() } }
+                // Always reachable, not only at the bottom of a long list of sets.
+                if isActive { ToolbarItem(placement: .confirmationAction) { Button("סיום") { confirmFinish = true }.disabled(saving).accessibilityIdentifier("workout-finish") } }
+            }
             .confirmationDialog("לסיים את האימון?", isPresented: $confirmFinish, titleVisibility: .visible) {
-                Button("סיום ושמירה") { Task { await finish() } }
-            } message: { Text("\(doneSets) מתוך \(totalSets) סטים הושלמו.") }
+                Button("סיום ושמירה ליומן") { Task { await finish() } }
+            } message: { Text("\(doneSets) מתוך \(totalSets) סטים הושלמו. האימון יישמר ביומן האימונים.") }
             .onReceive(tick) { _ in
                 guard let restEnd else { return }
                 let left = Int(restEnd.timeIntervalSinceNow.rounded(.up))

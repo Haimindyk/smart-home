@@ -187,7 +187,146 @@ type ReminderPayload = {
   task_id: string;
   title: string | null;
   emoji: string | null;
+  due_at?: string | null;
+  repeat?: "none" | "daily" | "weekly";
+  before_due_minutes?: number | null;
 };
+
+/** "מחר 09:00" style text for the due date in a reminder, in the household's time zone. */
+function dueText(dueAt: string, english: boolean): string {
+  const date = new Date(dueAt);
+  const fmt = new Intl.DateTimeFormat(english ? "en-GB" : "he-IL", { timeZone: "Asia/Jerusalem", weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+  return english ? `due ${fmt.format(date)}` : `מועד: ${fmt.format(date)}`;
+}
+
+type ProposalPayload = {
+  kind: "reminder_proposal" | "reminder_accepted";
+  reminder_id: string;
+  to_member_id: string;
+  member_id: string;
+  proposed_by: string | null;
+  task_id: string;
+  title: string | null;
+  emoji: string | null;
+  due_at: string | null;
+  remind_at: string;
+  repeat: "none" | "daily" | "weekly";
+  before_due_minutes: number | null;
+};
+
+/** "כל שבוע ביום שני 20:00" / "יום לפני המועד" / "ג׳ 3.12 09:00" for the suggested reminder. */
+function proposalWhen(p: ProposalPayload): string {
+  if (p.before_due_minutes != null) {
+    const m = p.before_due_minutes;
+    return m === 60 ? "שעה לפני המועד" : m === 1440 ? "יום לפני המועד" : m === 2880 ? "יומיים לפני המועד" : m === 10080 ? "שבוע לפני המועד" : "לפני המועד";
+  }
+  const at = new Date(p.remind_at);
+  const time = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" }).format(at);
+  if (p.repeat === "daily") return `כל יום ב־${time}`;
+  if (p.repeat === "weekly") {
+    // "יום שני" in the household's time zone.
+    const day = new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", weekday: "long" }).format(at);
+    return `כל שבוע ב${day} ב־${time}`;
+  }
+  return new Intl.DateTimeFormat("he-IL", { timeZone: "Asia/Jerusalem", weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }).format(at);
+}
+
+// deno-lint-ignore no-explicit-any
+async function sendProposal(supabase: any, p: ProposalPayload): Promise<{ sent: number; skipped: number }> {
+  const otherId = p.kind === "reminder_proposal" ? p.proposed_by : p.member_id;
+  const [{ data: other }, { data: subscriptions }, { data: devices }] = await Promise.all([
+    otherId ? supabase.from("members").select("display_name, avatar_emoji").eq("id", otherId).maybeSingle() : Promise.resolve({ data: null }),
+    supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").eq("member_id", p.to_member_id),
+    supabase.from("apns_devices").select("id, member_id, token, environment").eq("member_id", p.to_member_id),
+  ]);
+  const who = other ? [other.avatar_emoji, other.display_name].filter(Boolean).join(" ") : "בן בית";
+  const what = [p.emoji, p.title].filter(Boolean).join(" ") || "משימה";
+  const note = p.kind === "reminder_proposal"
+    ? { title: `🔔 ${who} מציע/ה תזכורת`, body: truncateForPush(`${what} · ${proposalWhen(p)}. אפשר לאשר או לדחות במשימה.`), tag: `proposal-${p.reminder_id}` }
+    : { title: `✅ ${who} אישר/ה את התזכורת`, body: truncateForPush(`${what} · ${proposalWhen(p)}`), tag: `proposal-${p.reminder_id}` };
+  let sent = 0;
+  let skipped = 0;
+  for (const sub of (subscriptions ?? []) as PushSubscriptionRow[]) {
+    try {
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify({ ...note, url: "/" }));
+      sent++;
+    } catch (err) {
+      const statusCode = (err as { statusCode?: number })?.statusCode;
+      if (statusCode === 410 || statusCode === 404) await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+      skipped++;
+    }
+  }
+  for (const device of (devices ?? []) as ApnsDeviceRow[]) {
+    try {
+      const result = await sendApns(device, note);
+      if (result === "ok") sent++;
+      else {
+        if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);
+        skipped++;
+      }
+    } catch {
+      skipped++;
+    }
+  }
+  return { sent, skipped };
+}
+
+type CommentPayload = {
+  kind: "comment";
+  comment_id: string;
+  task_id: string;
+  author_id: string;
+  task_title: string | null;
+  body: string;
+  recipient_ids: string[];
+};
+
+// deno-lint-ignore no-explicit-any
+async function sendComment(supabase: any, comment: CommentPayload): Promise<{ sent: number; skipped: number }> {
+  const recipients = (comment.recipient_ids ?? []).filter((id) => id && id !== comment.author_id);
+  if (!recipients.length) return { sent: 0, skipped: 0 };
+  const [{ data: author }, { data: prefsRows }, { data: subscriptions }, { data: devices }] = await Promise.all([
+    supabase.from("members").select("display_name, avatar_emoji, avatar_photo_url").eq("id", comment.author_id).maybeSingle(),
+    supabase.from("notification_prefs").select("member_id, muted").in("member_id", recipients),
+    supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").in("member_id", recipients),
+    supabase.from("apns_devices").select("id, member_id, token, environment").in("member_id", recipients),
+  ]);
+  const muted = new Set(((prefsRows ?? []) as { member_id: string; muted: boolean }[]).filter((p) => p.muted).map((p) => p.member_id));
+  const who = author ? [author.avatar_emoji, author.display_name].filter(Boolean).join(" ") : "K&H";
+  const note = {
+    title: `💬 ${who}${comment.task_title ? ` · ${comment.task_title}` : ""}`,
+    body: truncateForPush(comment.body),
+    tag: `comment-${comment.task_id}`,
+    icon: author?.avatar_photo_url ?? undefined,
+  };
+  let sent = 0;
+  let skipped = 0;
+  for (const sub of (subscriptions ?? []) as PushSubscriptionRow[]) {
+    if (!sub.member_id || muted.has(sub.member_id)) { skipped++; continue; }
+    try {
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify({ ...note, url: "/" }));
+      sent++;
+    } catch (err) {
+      const statusCode = (err as { statusCode?: number })?.statusCode;
+      if (statusCode === 410 || statusCode === 404) await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+      skipped++;
+    }
+  }
+  for (const device of (devices ?? []) as ApnsDeviceRow[]) {
+    if (!device.member_id || muted.has(device.member_id)) { skipped++; continue; }
+    try {
+      const result = await sendApns(device, note);
+      if (result === "ok") sent++;
+      else {
+        if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);
+        skipped++;
+      }
+    } catch {
+      skipped++;
+    }
+  }
+  return { sent, skipped };
+}
 
 // deno-lint-ignore no-explicit-any
 async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{ sent: number; skipped: number }> {
@@ -197,9 +336,13 @@ async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{
     supabase.from("apns_devices").select("id, member_id, token, environment").eq("member_id", reminder.member_id),
   ]);
   const english = (member as { locale?: string | null } | null)?.locale === "en";
+  const what = [reminder.emoji, reminder.title].filter(Boolean).join(" ") || (english ? "Your task" : "המשימה שלך");
+  const when = reminder.due_at ? dueText(reminder.due_at, english) : null;
   const note = {
-    title: english ? "⏰ Reminder" : "⏰ תזכורת",
-    body: truncateForPush([reminder.emoji, reminder.title].filter(Boolean).join(" ") || (english ? "Your task" : "המשימה שלך")),
+    title: reminder.repeat && reminder.repeat !== "none"
+      ? (english ? "🔁 Reminder" : "🔁 תזכורת")
+      : (english ? "⏰ Reminder" : "⏰ תזכורת"),
+    body: truncateForPush(when ? `${what} · ${when}` : what),
     tag: `reminder-${reminder.task_id}`,
   };
   let sent = 0;
@@ -272,6 +415,16 @@ Deno.serve(async (req) => {
   const reminder = activity as unknown as ReminderPayload;
   if (reminder.kind === "reminder") {
     return json(await sendReminder(supabase, reminder));
+  }
+  // A reminder someone suggested to a member, or the member's approval going back (notify_reminder_proposal).
+  const proposal = activity as unknown as ProposalPayload;
+  if (proposal.kind === "reminder_proposal" || proposal.kind === "reminder_accepted") {
+    return json(await sendProposal(supabase, proposal));
+  }
+  // A message in a task's chat (notify_task_comment): to the people the database picked, straight away.
+  const comment = activity as unknown as CommentPayload;
+  if (comment.kind === "comment") {
+    return json(await sendComment(supabase, comment));
   }
 
   const { entity_type: entityType, entity_id: entityId, action, actor_id: actorId, summary } = activity;

@@ -45,11 +45,11 @@ export async function setupHousehold(migrations: string[]) {
     create table public.members(id uuid primary key, email text unique, user_id uuid unique references auth.users(id),
       display_name text not null, avatar_emoji text, color text, locale text, avatar_photo_url text, gender text,
       pin text, created_at timestamptz default now(), updated_at timestamptz default now());
-    create table public.boards(id uuid primary key, name text);
+    create table public.boards(id uuid primary key default gen_random_uuid(), name text, emoji text, created_by uuid);
     create table public.board_members(board_id uuid references public.boards(id), member_id uuid references public.members(id), primary key(board_id, member_id));
     create table public.sections(id uuid primary key, name text, board_id uuid references public.boards(id), deleted_at timestamptz);
     create table public.tasks(id uuid primary key default gen_random_uuid(), section_id uuid references public.sections(id), title text,
-      emoji text, notes text, is_note boolean default false, is_completed boolean default false, due_at timestamptz, due_end_at timestamptz, deleted_at timestamptz, updated_at timestamptz default now());
+      emoji text, notes text, is_note boolean default false, is_completed boolean default false, created_by uuid, assignee_member_ids uuid[] default '{}', due_at timestamptz, due_end_at timestamptz, deleted_at timestamptz, updated_at timestamptz default now());
     create table public.family_events(id uuid primary key default gen_random_uuid(), title text, emoji text, event_date date, end_date date,
       recurrence text default 'none', notes text, deleted_at timestamptz, updated_at timestamptz default now());
     create table public.ai_private_messages(id uuid primary key default gen_random_uuid(), member_id uuid references public.members(id), body text);

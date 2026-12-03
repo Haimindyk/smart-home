@@ -63,6 +63,8 @@ export async function applyProposedAction(action: ProposedAction): Promise<Apply
         emoji: action.emoji ?? undefined,
         createdBy: actorId,
       });
+      // Only a personal category can fail before it exists; the assistant never creates one.
+      if (!id) throw new Error("create_section_failed");
       return { createdId: id, undo: () => store.deleteSection(id) };
     }
     case "toggle_task_completed":

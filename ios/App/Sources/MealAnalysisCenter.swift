@@ -11,7 +11,8 @@ import WellnessCore
 @MainActor
 final class MealAnalysisCenter: ObservableObject {
     static let shared = MealAnalysisCenter()
-    enum Phase: Equatable { case analyzing, ready, failed(String) }
+    /// `question`: the AI asked for one more detail; answering re-runs the analysis with it.
+    enum Phase: Equatable { case analyzing, ready, question(String), failed(String) }
     private struct Pending: Codable { var id: String; var imagePath: String?; var note: String; var createdAt: Date; var entryDate: String? = nil; var entryTime: String? = nil }
 
     @Published private(set) var phase: Phase?
@@ -23,6 +24,13 @@ final class MealAnalysisCenter: ObservableObject {
     @Published private(set) var savedMealID: String?
     /// Set when the saved meal should be opened for editing.
     @Published var presentingMealID: String?
+    /// The job analyses a typed/spoken description, not a photo (the screen shows text, not the camera scan).
+    @Published private(set) var isTextOnly = false
+    /// The description (or photo note) the current job was started with.
+    @Published private(set) var describedText = ""
+    /// Set when the question sheet should be on screen (opened from the banner).
+    @Published var answering = false
+    private var lastPending: Pending?
     private var task: Task<Void, Never>?
     private var background: UIBackgroundTaskIdentifier = .invalid
     private let defaultsKey = "pendingMealAnalysis"
@@ -33,14 +41,14 @@ final class MealAnalysisCenter: ObservableObject {
     func start(jpeg: Data, note: String, store: AppStore) {
         guard !isBusy else { return }
         try? jpeg.write(to: imageURL, options: .atomic)
-        preview = UIImage(data: jpeg); analysis = nil; presenting = false; savedMealID = nil
+        preview = UIImage(data: jpeg); analysis = nil; presenting = false; savedMealID = nil; isTextOnly = false; describedText = note
         let pending = Pending(id: UUID().uuidString.lowercased(), imagePath: nil, note: note, createdAt: Date(), entryDate: store.dateKey, entryTime: AppStore.timeKey(Date(), zone: store.timeZone))
         save(pending); run(pending, store: store)
     }
     /// Starts analyzing a spoken/typed description (no photo).
     func startText(description: String, store: AppStore) {
         guard !isBusy else { return }
-        preview = nil; analysis = nil; presenting = false; savedMealID = nil
+        preview = nil; analysis = nil; presenting = false; savedMealID = nil; isTextOnly = true; describedText = description
         try? FileManager.default.removeItem(at: imageURL)
         let pending = Pending(id: UUID().uuidString.lowercased(), imagePath: nil, note: description, createdAt: Date(), entryDate: store.dateKey, entryTime: AppStore.timeKey(Date(), zone: store.timeZone))
         save(pending); run(pending, store: store, textOnly: true)
@@ -51,15 +59,25 @@ final class MealAnalysisCenter: ObservableObject {
         if store.isFixture { clear(); return }   // UI-test jobs never outlive the launch that made them
         if Date().timeIntervalSince(pending.createdAt) > 60 * 60 { clear(); return }
         if let data = try? Data(contentsOf: imageURL) { preview = UIImage(data: data) }
-        run(pending, store: store, textOnly: pending.imagePath == nil && preview == nil)
+        isTextOnly = pending.imagePath == nil && preview == nil; describedText = pending.note
+        run(pending, store: store, textOnly: isTextOnly)
     }
     /// Shows the outcome: the saved meal for editing, or the review when saving did not work.
     func openResult() {
         if let id = savedMealID { presentingMealID = id; clear() } else { presenting = true }
     }
+    /// Answers the AI's question: the same meal is analysed again with the answer added to the description (and the same photo).
+    func answer(_ text: String, store: AppStore) {
+        let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reply.isEmpty, case .question(let question) = phase, var pending = lastPending else { return }
+        let note = [pending.note.trimmingCharacters(in: .whitespacesAndNewlines), "\(question) \(reply)"].filter { !$0.isEmpty }.joined(separator: "\n")
+        pending.id = UUID().uuidString.lowercased(); pending.note = note
+        describedText = note; answering = false
+        save(pending); run(pending, store: store, textOnly: isTextOnly)
+    }
     func clear() {
         task?.cancel(); task = nil
-        phase = nil; analysis = nil; preview = nil; presenting = false; savedMealID = nil
+        phase = nil; analysis = nil; preview = nil; presenting = false; savedMealID = nil; answering = false; lastPending = nil; isTextOnly = false; describedText = ""
         UserDefaults.standard.removeObject(forKey: defaultsKey)
         try? FileManager.default.removeItem(at: imageURL)
     }
@@ -73,6 +91,7 @@ final class MealAnalysisCenter: ObservableObject {
             guard let self else { return }
             defer { Task { @MainActor in self.endBackground(); self.task = nil } }
             var pending = initial
+            defer { self.lastPending = pending }
             if !textOnly, pending.imagePath == nil {
                 if store.isFixture { pending.imagePath = "fixture/\(pending.id).jpg"; self.save(pending) }
                 else {
@@ -100,6 +119,10 @@ final class MealAnalysisCenter: ObservableObject {
             analysis = result; phase = .ready
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             notifyIfInBackground()
+        case .clarify(let question):
+            phase = .question(question)
+            UserDefaults.standard.removeObject(forKey: defaultsKey)   // nothing to resume: it waits for the answer
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
         case .failed(let message):
             if message.isEmpty { return }   // cancelled or the account changed
             phase = .failed(message)
@@ -203,7 +226,7 @@ struct MealReviewSheet: View {
                     }
                 } else { ProgressView() }
             }
-            .wellnessScreen().navigationTitle("ארוחה מתמונה").navigationBarTitleDisplayMode(.inline)
+            .wellnessScreen().navigationTitle(center.isTextOnly ? "ארוחה מתיאור" : "ארוחה מתמונה").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
         }.interactiveDismissDisabled(false)
     }
@@ -218,18 +241,20 @@ struct MealAnalysisBanner: View {
         if let phase = center.phase {
             HStack(spacing: 12) {
                 ZStack {
-                    if let preview = center.preview { Image(uiImage: preview).resizable().scaledToFill() } else { Color.wellnessChip }
+                    if let preview = center.preview { Image(uiImage: preview).resizable().scaledToFill() } else { ZStack { Color.wellnessChip; Image(systemName: center.isTextOnly ? "text.bubble" : "fork.knife").foregroundStyle(Color.wellnessSecondary) } }
                 }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     switch phase {
                     case .analyzing: Text("מנתח את הארוחה…").font(.hb(.subheadline, .semibold)); Text("אפשר להמשיך להשתמש באפליקציה").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
                     case .ready: Text(center.savedMealID != nil ? "הארוחה נשמרה ביומן" : "הניתוח מוכן").font(.hb(.subheadline, .semibold)); Text(center.savedMealID != nil ? "אפשר לערוך את הפרטים והשעה" : "בדוק ושמור את הארוחה").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                    case .question(let question): Text("צריך עוד פרט אחד").font(.hb(.subheadline, .semibold)); Text(question).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).lineLimit(2)
                     case .failed(let message): Text("הניתוח נכשל").font(.hb(.subheadline, .semibold)); Text(message).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).lineLimit(2)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 switch phase {
                 case .analyzing: ProgressView()
                 case .ready: Button(center.savedMealID != nil ? "עריכה" : "בדיקה") { center.openResult() }.font(.hb(.subheadline, .bold)).padding(.horizontal, 16).frame(minHeight: 38).background(Color.wellnessPrimary, in: Capsule()).foregroundStyle(Color.wellnessOnPrimary).accessibilityIdentifier("analysis-review")
+                case .question: Button("לענות") { center.answering = true }.font(.hb(.subheadline, .bold)).padding(.horizontal, 16).frame(minHeight: 38).background(Color.wellnessPrimary, in: Capsule()).foregroundStyle(Color.wellnessOnPrimary).accessibilityIdentifier("analysis-answer")
                 case .failed: Button { center.clear() } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(width: 34, height: 34).background(Color.wellnessChip, in: Circle()) }.accessibilityLabel("סגירה")
                 }
             }
@@ -239,5 +264,31 @@ struct MealAnalysisBanner: View {
             .padding(.horizontal, 16)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+}
+
+// MARK: - The AI's question
+
+/// Shows the AI's question with the original description and sends the answer back for a new estimate.
+struct MealQuestionSheet: View {
+    @EnvironmentObject private var store: AppStore
+    @ObservedObject var center: MealAnalysisCenter
+    @Environment(\.dismiss) private var dismiss
+    @State private var reply = ""
+    @FocusState private var focused: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if case .question(let question) = center.phase {
+                Label("צריך עוד פרט אחד", systemImage: "questionmark.bubble").font(.hb(.title3, .bold)).padding(.top, 22)
+                if !center.describedText.isEmpty { Text("״\(center.describedText)״").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary) }
+                Text(question).font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk)
+                TextField("התשובה שלך (למשל: בקר, כ־200 גרם)", text: $reply, axis: .vertical).lineLimit(2...5).focused($focused).padding(14)
+                    .background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).accessibilityIdentifier("question-reply")
+                Spacer(minLength: 0)
+                Button { center.answer(reply, store: store); dismiss() } label: { Label("המשך ניתוח", systemImage: "sparkles") }
+                    .buttonStyle(PrimaryButton()).disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("question-submit")
+                Button("ביטול הניתוח", role: .destructive) { center.clear(); dismiss() }.frame(maxWidth: .infinity)
+            } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        }.padding(.horizontal, 20).padding(.bottom, 12).background(Color.wellnessCard).onAppear { focused = true }
     }
 }

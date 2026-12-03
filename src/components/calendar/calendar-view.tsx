@@ -20,13 +20,14 @@ type CalendarItem = {
   date: Date;
   title: string;
   emoji: string | null;
-  kind: "event" | "task";
+  kind: "event" | "task" | "chore";
   event?: FamilyEvent;
 };
 
 export function CalendarView() {
   const familyEvents = useAppStore((s) => s.familyEvents);
   const tasks = useAppStore((s) => s.tasks);
+  const chores = useAppStore((s) => s.chores);
   const locale = useLocaleStore((s) => s.locale);
   const t = useT();
   const h = useHealthText();
@@ -74,8 +75,15 @@ export function CalendarView() {
       }
     }
 
+    // A chore is a repeating rule; its next due day is the dated thing to show.
+    for (const chore of Object.values(chores)) {
+      if (chore.deleted_at || !chore.next_due_at) continue;
+      const due = new Date(chore.next_due_at);
+      if (isInMonth(due)) add({ id: chore.id, date: due, title: chore.title, emoji: chore.emoji, kind: "chore" });
+    }
+
     return map;
-  }, [familyEvents, tasks, month]);
+  }, [familyEvents, tasks, chores, month]);
 
   // Scoped to the currently displayed month, same as the grid's dots — keeps
   // this list and the calendar above it in sync as the user navigates months.
@@ -148,14 +156,14 @@ export function CalendarView() {
             <p className="py-2 text-center text-sm text-muted-foreground">{t("noEventsYet")}</p>
           ) : (
             selectedItems.map((item) =>
-              item.kind === "task" ? (
+              item.kind !== "event" ? (
                 <div
                   key={`${item.kind}-${item.id}`}
                   className="flex items-center gap-2 rounded-xl bg-muted/50 px-3 py-2 text-sm"
                 >
-                  <span>{item.emoji ?? "✅"}</span>
+                  <span>{item.emoji ?? (item.kind === "chore" ? "🧹" : "✅")}</span>
                   <span dir="auto" className="flex-1">{item.title}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{t("fromTasks")}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{t(item.kind === "chore" ? "fromChores" : "fromTasks")}</span>
                 </div>
               ) : (
                 <button
@@ -205,7 +213,7 @@ export function CalendarView() {
               <div key={`${item.kind}-${item.id}`} className="flex items-center gap-1 rounded-xl hover:bg-accent/40">
                 <button
                   type="button"
-                  disabled={item.kind === "task"}
+                  disabled={item.kind !== "event"}
                   onClick={() => {
                     if (item.kind === "event" && item.event) {
                       setEditingEvent(item.event);
@@ -214,7 +222,7 @@ export function CalendarView() {
                   }}
                   className="flex flex-1 items-center gap-2.5 px-2.5 py-2 text-start text-sm disabled:cursor-default"
                 >
-                  <span>{item.emoji ?? (item.kind === "task" ? "✅" : "📌")}</span>
+                  <span>{item.emoji ?? (item.kind === "task" ? "✅" : item.kind === "chore" ? "🧹" : "📌")}</span>
                   <span dir="auto" className="flex-1">{item.title}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {dateKey(start) === dateKey(end) ? fmt(start) : `${fmt(start)} – ${fmt(end)}`}

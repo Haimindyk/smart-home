@@ -11,6 +11,7 @@ import {
   parseChatAnswer,
   symptomReply,
   historyForModel,
+  activitySummary,
   diarySummary,
   CHAT_SYSTEM,
   type ChatTurn,
@@ -130,7 +131,7 @@ export async function handleChat(req: Request, env: Environment) {
     job = { admin, owner: user.id, id };
     let context: unknown = null;
     if (input.includeDiary) {
-      const [meals, goals, sessions] = await Promise.all([
+      const [meals, goals, sessions, activity] = await Promise.all([
         admin
           .from("meals")
           .select("data")
@@ -156,13 +157,24 @@ export async function handleChat(req: Request, env: Environment) {
           .is("deleted_at", null)
           .order("data->>date", { ascending: false })
           .limit(3),
+        admin
+          .from("health_daily_metrics")
+          .select("date, data")
+          .eq("owner_user_id", user.id)
+          .gte("date", new Date(new Date(today).getTime() - 13 * 86400000).toISOString().slice(0, 10))
+          .lte("date", today)
+          .order("date", { ascending: false })
+          .limit(14),
       ]);
-      context = diarySummary(
+      const summary = diarySummary(
         today,
         checked(meals) ?? [],
         checked(goals)?.[0]?.data ?? null,
         checked(sessions) ?? [],
       );
+      // Apple Health summaries are optional context: an error reading them must not block the answer.
+      const activityContext = activity.error ? null : activitySummary((activity.data ?? []) as { date: string; data: Record<string, unknown> }[], today);
+      context = activityContext ? { ...summary, activity: activityContext } : summary;
     }
     const history = historyForModel(
       (checked(await turns()) ?? []) as ChatTurn[],

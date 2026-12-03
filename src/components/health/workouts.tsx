@@ -14,7 +14,7 @@ import {
 import { useHealthText } from "@/lib/health/i18n";
 import { PlanEditor } from "./plan-editor";
 import { SessionEditor } from "./session-editor";
-import { Panel, Empty, ErrorText, round } from "./shared";
+import { Panel, Empty, ErrorText, Disclosure, round } from "./shared";
 const daysHe = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"],
   daysEn = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function planDayNumber(name:string) {
@@ -93,6 +93,11 @@ export function Workouts({
   if(session) return <SessionEditor key={session.id} row={session} onClose={()=>setSession(null)}/>;
   if(planEditor) return <HealthSheet title={editing ? h("עריכת תוכנית", "Edit plan") : h("תוכנית חדשה", "New plan")} onClose={()=>setPlanEditor(false)}><PlanEditor key={editing?.id||editing?.data.name||"new"} existing={editing} initialExerciseId={editingExerciseId} onClose={()=>setPlanEditor(false)}/></HealthSheet>;
   if(selectedPlan) return <PlanDayView plan={selectedPlan} dayNumber={planDayNumber(selectedPlan.data.name)} onClose={()=>setSelectedPlanId(null)} onStart={()=>void start(selectedPlan)} onEdit={exerciseId=>{setEditing(selectedPlan);setEditingExerciseId(exerciseId??null);setPlanEditor(true)}}/>;
+  // Finished workouts, newest first: the log a finished workout lands in.
+  const history = data.workout_sessions
+    .filter((w) => !w.deleted_at && (w.data.status === "completed" || w.data.status === "partial"))
+    .toSorted((a, b) => b.data.startedAt.localeCompare(a.data.startedAt))
+    .slice(0, 30);
   return (
     <div className="grid gap-5">
       <ErrorText error={error} />
@@ -254,6 +259,31 @@ export function Workouts({
           ))
         )}
       </Panel>
+      {history.length > 0 && (
+        <Disclosure title={h("היסטוריית אימונים", "Workout history")} value={String(history.length)}>
+          <ul className="grid gap-2">
+            {history.map((s) => (
+              <li key={s.id} className="flex items-center justify-between gap-2 rounded-xl border p-3">
+                <div>
+                  <p className="font-semibold">{s.data.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {new Intl.DateTimeFormat(h("he-IL", "en-GB"), { day: "numeric", month: "short", year: "numeric" }).format(new Date(`${s.data.date}T12:00:00`))}
+                    {" · "}
+                    {s.data.status === "partial" ? h("חלקי", "Partial") : h("הושלם", "Completed")}
+                    {" · "}
+                    {s.data.appleHealth
+                      ? `Apple Health · ${round(s.data.appleHealth.durationSeconds / 60)} ${h("דק׳", "min")}`
+                      : `${round(workoutVolume(s.data.exercises))} kg`}
+                  </p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => setSession(s)}>
+                  {h("פתיחה", "Open")}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
     </div>
   );
 }

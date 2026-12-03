@@ -109,3 +109,57 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261130140000','db_maintenance',array['Applied from reviewed Git merge; see repository migration 20261130140000_db_maintenance.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202090000') as personal_sections_applied \gset
+\if :personal_sections_applied
+\echo 'Personal sections already applied.'
+\else
+\ir ../supabase/migrations/20261202090000_personal_sections.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202090000','personal_sections',array['Applied from reviewed Git merge; see repository migration 20261202090000_personal_sections.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202100000') as daily_metrics_applied \gset
+\if :daily_metrics_applied
+\echo 'Health daily metrics already applied.'
+\else
+\ir ../supabase/migrations/20261202100000_health_daily_metrics.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202100000','health_daily_metrics',array['Applied from reviewed Git merge; see repository migration 20261202100000_health_daily_metrics.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202110000') as section_tools_applied \gset
+\if :section_tools_applied
+\echo 'Section tools already applied.'
+\else
+\ir ../supabase/migrations/20261202110000_section_tools.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202110000','section_tools',array['Applied from reviewed Git merge; see repository migration 20261202110000_section_tools.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202120000') as flexible_reminders_applied \gset
+\if :flexible_reminders_applied
+\echo 'Flexible reminders already applied.'
+\else
+\ir ../supabase/migrations/20261202120000_flexible_reminders.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202120000','flexible_reminders',array['Applied from reviewed Git merge; see repository migration 20261202120000_flexible_reminders.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202130000') as task_comments_applied \gset
+\if :task_comments_applied
+\echo 'Task comments already applied.'
+\else
+\ir ../supabase/migrations/20261202130000_task_comments.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202130000','task_comments',array['Applied from reviewed Git merge; see repository migration 20261202130000_task_comments.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261202140000') as reminder_proposals_applied \gset
+\if :reminder_proposals_applied
+\echo 'Reminder proposals already applied.'
+\else
+\ir ../supabase/migrations/20261202140000_reminder_proposals.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261202140000','reminder_proposals',array['Applied from reviewed Git merge; see repository migration 20261202140000_reminder_proposals.sql']);
+\endif

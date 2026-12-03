@@ -608,6 +608,7 @@ export type Database = {
       }
       sections: {
         Row: {
+          board_id: string | null
           color: string | null
           created_at: string
           created_by: string | null
@@ -618,10 +619,12 @@ export type Database = {
           kind: string
           name: string
           position: string
+          tools: string[] | null
           updated_at: string
           updated_by: string | null
         }
         Insert: {
+          board_id?: string | null
           color?: string | null
           created_at?: string
           created_by?: string | null
@@ -636,6 +639,7 @@ export type Database = {
           updated_by?: string | null
         }
         Update: {
+          board_id?: string | null
           color?: string | null
           created_at?: string
           created_by?: string | null
@@ -646,6 +650,7 @@ export type Database = {
           kind?: string
           name?: string
           position?: string
+          tools?: string[] | null
           updated_at?: string
           updated_by?: string | null
         }

@@ -5,7 +5,7 @@
  */
 export const IOS_APP = {
   bundleId: "com.haimindyk.smarthome.wellness",
-  title: "Wellness",
+  title: "K&H",
   version: "0.1.0",
   build: "123",
   ipaPath: "/ios/SmartHomeWellness.ipa",
