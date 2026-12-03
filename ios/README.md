@@ -126,7 +126,7 @@ Every merge to `main` that touches `ios/` uploads a new TestFlight build. If Tes
 
 - Texts: `ios/fastlane/metadata/<language>/` (subtitle, description, keywords, promotional text, what's new, privacy and support links),
   plus category and copyright. The privacy and support pages are the site's public `/privacy` and `/support`.
-- Screenshots: `testAppStoreScreenshots` runs on a 6.9-inch iPhone simulator with sample data; every pull request that touches the app
+- Screenshots: `testAppStoreScreenshotsHousehold` and `testAppStoreScreenshotsHealth` run on a 6.9-inch iPhone simulator with sample data; every pull request that touches the app
   keeps them as the `appstore-screenshots` artifact of the Native iOS checks run, to look at before merging.
 - Review sign-in: the sign-in screen takes only a code. The 8-digit demo code `31415926` opens the sample household and health data on
   the phone, with no server connection (real codes are 4 digits). The lane gives Apple this code and the review notes.

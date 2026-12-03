@@ -46,7 +46,8 @@ jobs:
           -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}"
           -derivedDataPath "$RUNNER_TEMP/WellnessDerivedData"
           -resultBundlePath "$RUNNER_TEMP/Screens.xcresult"
-          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshots
+          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHousehold
+          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHealth
           -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
       - name: Collect the screenshots
         run: |
