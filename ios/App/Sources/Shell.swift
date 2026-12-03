@@ -14,6 +14,7 @@ struct RootShell: View {
     @EnvironmentObject private var home: HomeStore
     @State private var tab: RootTab = .home
     @State private var started = false
+    @State private var onboarding = false
     @State private var addingMeal = false
     @State private var addingTask = false
     @State private var addingEvent = false
@@ -33,6 +34,9 @@ struct RootShell: View {
         }
         .transition(.opacity)
         .sensoryFeedback(.selection, trigger: tab)
+        // First launch: notifications and Apple Health, explained, once.
+        .onAppear { if PermissionsOnboarding.shouldShow { onboarding = true } }
+        .sheet(isPresented: $onboarding) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
         // Widgets and the workout Live Activity open the matching tab.
         .onOpenURL { url in
             guard url.scheme == "khome" else { return }
