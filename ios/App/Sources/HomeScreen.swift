@@ -480,13 +480,15 @@ struct TaskPanelBody: View {
                 onAddSubtask: { withAnimation(.snappy) { addingSubFor = addingSubFor == task.id ? nil : task.id; subDraft = "" } },
                 quiet: section.kind == "shopping") { editing = task }
             .swipeToDelete { Task { await home.delete(task) } }
-            .modifier(ReorderDrag(task: task, enabled: depth == 0 && !notesStyle && !task.isCompleted))
+            .modifier(ReorderDrag(task: task, enabled: depth == 0 && !task.isCompleted))
             .contextMenu {
                 if !notesStyle { Button { Task { await home.toggle(task) } } label: { Label(task.isCompleted ? "בטל סימון" : "סמן כבוצע", systemImage: "checkmark.circle") } }
                 Button { editing = task } label: { Label("עריכה", systemImage: "pencil") }
-                if depth == 0 && !notesStyle {
+                if depth == 0 && !task.isCompleted {
                     Button { Task { await home.move(task, in: section, by: -1) } } label: { Label("הזז למעלה", systemImage: "arrow.up") }
                     Button { Task { await home.move(task, in: section, by: 1) } } label: { Label("הזז למטה", systemImage: "arrow.down") }
+                }
+                if depth == 0 && !notesStyle {
                     let targets = home.sections.filter { ($0.kind == "tasks" || $0.kind == "shopping") && $0.id != section.id }
                     if !targets.isEmpty {
                         Menu {
@@ -541,6 +543,7 @@ struct TaskRow: View {
                     .buttonStyle(.plain).accessibilityLabel(task.isCompleted ? "בטל סימון \(task.title)" : "סמן \(task.title) כבוצע").accessibilityIdentifier("task-toggle-\(task.id)")
                     .sensoryFeedback(.success, trigger: task.isCompleted) { _, done in done }
             }
+            VStack(alignment: .leading, spacing: 4) {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
@@ -548,10 +551,12 @@ struct TaskRow: View {
                         if let e = task.emoji { Text(e).font(.hb(.subheadline)) }
                         Text(task.title).font(.hb(.callout, notesStyle ? .semibold : .regular)).strikethrough(task.isCompleted).foregroundStyle(task.isCompleted ? Color.wellnessSecondary : Color.wellnessInk).multilineTextAlignment(.leading)
                     }
-                    if notesStyle, let n = task.notes, !n.isEmpty { Text(n).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).lineLimit(4).multilineTextAlignment(.leading) }
+                    if notesStyle, let n = task.notes, !n.isEmpty { Text(Links.attributed(n)).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).lineLimit(4).multilineTextAlignment(.leading) }
                     badges
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, notesStyle ? 8 : 4).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("task-open-\(task.id)")
+            TaskExtrasStrip(task: task)
+            }.frame(maxWidth: .infinity, alignment: .leading)
             if !task.assigneeIDs.isEmpty || (!notesStyle && !quiet) {
                 AssigneeButton(currentID: task.assigneeIDs.first, size: 30, ids: task.assigneeIDs, badge: true) { id in Task { await home.setAssignee(task, to: id) } }.accessibilityIdentifier("task-assignee-\(task.id)")
             }
@@ -621,7 +626,12 @@ struct TaskEditorSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section { TextField("כותרת", text: $title).font(.hb(.headline, .semibold)); TextField("הערות", text: $notes, axis: .vertical).lineLimit(1...6) }
+                Section {
+                    TextField("כותרת", text: $title).font(.hb(.headline, .semibold)); TextField("הערות", text: $notes, axis: .vertical).lineLimit(1...6)
+                    let links = Links.urls(in: notes)
+                    if !links.isEmpty { NoteLinkChips(urls: links).accessibilityIdentifier("task-note-links") }
+                }
+                AttachmentsSection(taskID: task.id)
                 if section.kind != "info" {
                     Section("עדיפות") { Picker("עדיפות", selection: $priority) { Text("ללא").tag(0); Text("רגיל").tag(1); Text("חשוב").tag(2); Text("דחוף").tag(3) }.pickerStyle(.segmented) }
                     Section("מועד") {
@@ -657,7 +667,6 @@ struct TaskEditorSheet: View {
                 if section.kind == "shopping" {
                     Section("כמות") { HStack { TextField("כמות", text: $quantity).keyboardType(.decimalPad); TextField("יחידה (ק״ג, יח׳…)", text: $unit) } }
                 }
-                AttachmentsSection(taskID: task.id)
                 if task.parentID == nil, !task.isNote {
                     let targets = home.sections.filter { ($0.kind == "tasks" || $0.kind == "shopping") && $0.id != section.id }
                     if !targets.isEmpty {
@@ -822,7 +831,7 @@ struct TaskChatSection: View {
                     MemberAvatar(member: home.member(c.authorID), size: 26)
                     VStack(alignment: .leading, spacing: 2) {
                         Text((home.member(c.authorID)?.name ?? "?") + " · " + c.createdAt.formatted(.relative(presentation: .named))).font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary)
-                        Text(c.body).font(.hb(.body)).foregroundStyle(Color.wellnessInk)
+                        Text(Links.attributed(c.body)).font(.hb(.body)).foregroundStyle(Color.wellnessInk).tint(Color.wellnessPrimary)
                     }
                 }
                 .swipeActions { if mine { Button(role: .destructive) { Task { if await home.deleteComment(c) { comments.removeAll { $0.id == c.id } } } } label: { Label("מחיקה", systemImage: "trash") } } }
@@ -911,5 +920,35 @@ struct AssistantCards: View {
     private func dismissButton(_ action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.wellnessSecondary).frame(width: 40, height: 40).contentShape(Rectangle()) }
             .buttonStyle(.plain).accessibilityLabel("סגירה")
+    }
+}
+
+/// Under a task's title: chips for the links in its notes and previews of its attachments, each opening directly.
+struct TaskExtrasStrip: View {
+    @EnvironmentObject private var home: HomeStore
+    let task: HTask
+    @State private var viewer = AttachmentViewerState()
+    var body: some View {
+        let links = Links.urls(in: task.notes ?? "")
+        let files = home.attachments(task: task.id)
+        if !links.isEmpty || !files.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(files.prefix(6)) { item in
+                        Button { viewer.open(item) } label: {
+                            if item.kind == "image" { AttachmentThumbnail(item: item, size: 34) }
+                            else {
+                                Label(item.fileName, systemImage: AttachmentThumbnail.icon(item.kind)).font(.hb(.caption, .semibold)).lineLimit(1).frame(maxWidth: 140)
+                                    .padding(.horizontal, 10).frame(height: 28).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule())
+                            }
+                        }.buttonStyle(.plain).accessibilityLabel("פתיחת \(item.fileName)").accessibilityIdentifier("task-attachment-\(item.id)")
+                    }
+                    if files.count > 6 { Text("+\(files.count - 6)").font(.hb(.caption, .semibold)).foregroundStyle(Color.wellnessSecondary) }
+                    if viewer.loadingID != nil { ProgressView().controlSize(.small) }
+                    ForEach(links.prefix(3), id: \.self) { NoteLinkChip(url: $0) }
+                }
+            }
+            .attachmentViewer($viewer)
+        }
     }
 }

@@ -38,7 +38,8 @@ function check<T>(result: { data: T; error: unknown }) {
   return result.data;
 }
 import {
-  nutritionPrompt,
+  textMealPrompt,
+  settleTextEstimate,
   nutritionSchema,
   observationPrompt,
   recipeAwareMealPrompt,
@@ -399,7 +400,7 @@ export async function handleWellness(req: Request, env: Environment) {
             ? recipeAwareMealPrompt +
               "\nSchema: " +
               JSON.stringify(compactMealSchema())
-            : nutritionPrompt,
+            : textMealPrompt,
           { mode, description, ...(imagePath ? { visualObservations } : {}) },
           imagePath ? 1800 : 2500,
           "nutrition_text",
@@ -411,7 +412,7 @@ export async function handleWellness(req: Request, env: Environment) {
             visualObservations,
             description,
           })
-          : normalizeFoodEstimate(raw);
+          : settleTextEstimate(normalizeFoodEstimate(raw));
         return { raw, estimate };
       };
       const { raw, estimate } = photoPerformance
