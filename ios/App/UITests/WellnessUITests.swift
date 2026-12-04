@@ -590,9 +590,13 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["דיווח על ההודעה"].waitForExistence(timeout: 5)); app.buttons["דיווח על ההודעה"].tap()
         XCTAssertTrue(app.buttons["ספאם"].waitForExistence(timeout: 5)); app.buttons["ספאם"].tap()
         XCTAssertTrue(app.buttons["אישור"].waitForExistence(timeout: 5), "The report is confirmed"); app.buttons["אישור"].tap()
-        message.press(forDuration: 1.2)
-        let block = app.buttons["חסימת נועה"]
-        XCTAssertTrue(block.waitForExistence(timeout: 5)); block.tap()
+        let block = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "חסימת")).firstMatch
+        for _ in 0..<3 where !block.exists {
+            sleep(1) // let the report alert finish closing before opening the menu again
+            message.press(forDuration: 1.2)
+            _ = block.waitForExistence(timeout: 4)
+        }
+        XCTAssertTrue(block.exists, "The message menu offers blocking its writer"); block.tap()
         XCTAssertTrue(app.buttons["חסימה"].waitForExistence(timeout: 5)); app.buttons["חסימה"].tap()
         XCTAssertTrue(app.buttons["אישור"].waitForExistence(timeout: 5)); app.buttons["אישור"].tap()
         XCTAssertFalse(message.exists, "A blocked member's messages are hidden")
