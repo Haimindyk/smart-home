@@ -783,13 +783,13 @@ final class AppStore: ObservableObject {
                     if let assumption = item["assumption"].stringValue { fields["assumption"] = .string(assumption) }
                     return .object(fields)
                 }
-                if items.isEmpty, raw["needsClarification"].boolValue == true, let question = raw["question"].stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty {
+                if imagePath != nil, items.isEmpty, raw["needsClarification"].boolValue == true, let question = raw["question"].stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty {
                     return .clarify(question)
                 }
                 guard let analysisId = raw["analysisId"].stringValue, !items.isEmpty else {
                     return .failed(imagePath == nil ? "לא הצלחנו לזהות מה אכלת מהתיאור. אפשר לפרט יותר (מה, כמה ואיך הוכן) או להוסיף ידנית." : "לא הצלחנו לזהות את הארוחה. אפשר לנסות תמונה אחרת או להוסיף ידנית.")
                 }
-                return .ready(MealAnalysis(items: items, needsClarification: raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? ""))
+                return .ready(MealAnalysis(items: items, needsClarification: imagePath != nil && raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? ""))
             } catch let error as BackendError {
                 if case .server(409) = error, busyWaits < 40 { busyWaits += 1; try? await Task.sleep(for: .seconds(3)); continue }
                 switch error {
