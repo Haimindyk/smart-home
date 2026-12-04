@@ -102,7 +102,9 @@ public actor Backend {
         guard let stored = try vault.load() else { return nil }
         current = stored
         let (data, status) = try await authorized("/auth/v1/user", expectedOwner: stored.owner)
-        guard status == 200, try json(data)["id"].stringValue == stored.owner, let session = current else { throw BackendError.sessionChanged }
+        // Only a verified different user means the sign-in changed; a busy or failing server is not a reason to sign out.
+        guard status == 200 else { throw Self.isAuthRejection(status) ? BackendError.sessionRequired : BackendError.server(status) }
+        guard try json(data)["id"].stringValue == stored.owner, let session = current else { throw BackendError.sessionChanged }
         return session
     }
     private func refreshed(_ old: Session) async throws -> Session {
@@ -121,16 +123,36 @@ public actor Backend {
         let result = try json(data)
         guard status == 200, let token = result["access_token"].stringValue, let refresh = result["refresh_token"].stringValue else { throw BackendError.sessionRequired }
         let (user, userStatus) = try await raw("/auth/v1/user", token: token)
-        guard userStatus == 200, try json(user)["id"].stringValue == old.owner else { throw BackendError.sessionChanged }
+        guard userStatus == 200 else { throw Self.isAuthRejection(userStatus) ? BackendError.sessionRequired : BackendError.server(userStatus) }
+        guard try json(user)["id"].stringValue == old.owner else { throw BackendError.sessionChanged }
         try Task.checkCancellation()
         guard current?.refreshToken == old.refreshToken else { throw BackendError.sessionChanged }
         let session = Session(accessToken: token, refreshToken: refresh, owner: old.owner, member: old.member)
-        try vault.save(session); current = session; return session
+        // The server has already rotated the refresh token: keep the new one in memory even if the Keychain
+        // refuses the write right now, otherwise the next request would reuse the revoked token and sign out.
+        current = session
+        try? vault.save(session)
+        return session
+    }
+    /// 401 from the data API, 403 ("bad_jwt", e.g. an expired token) from the auth API.
+    static func isAuthRejection(_ status: Int) -> Bool { status == 401 || status == 403 }
+    /// Seconds until the access token expires, from its `exp` claim; nil if it cannot be read.
+    static func secondsToExpiry(_ token: String, now: Date = Date()) -> TimeInterval? {
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { return nil }
+        var encoded = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
+        guard let data = Data(base64Encoded: encoded), let claims = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let exp = claims["exp"].doubleValue else { return nil }
+        return Date(timeIntervalSince1970: exp).timeIntervalSince(now)
     }
     private func authorized(_ path: String, method: String = "GET", expectedOwner: String, body: JSONValue? = nil, query: [URLQueryItem] = [], binary: (Data, String)? = nil) async throws -> (Data, Int) {
         guard var session = current, session.owner == expectedOwner else { throw BackendError.sessionRequired }
+        // After hours in the background the access token has long expired: renew it first instead of
+        // sending a request that is bound to be rejected.
+        if let left = Self.secondsToExpiry(session.accessToken), left < 60 { session = try await refreshed(session) }
         var result = try await raw(path, method: method, token: session.accessToken, body: body, query: query, binary: binary)
-        if result.1 == 401 {
+        if result.1 == 401 || (result.1 == 403 && path.hasPrefix("/auth/v1/")) {
             session = try await refreshed(session)
             result = try await raw(path, method: method, token: session.accessToken, body: body, query: query, binary: binary)
         }
@@ -220,27 +242,52 @@ public actor Backend {
         return board
     }
 
-    // MARK: Task conversation (task_comments)
+    // MARK: Conversations (task_comments): about a task, or about a whole category
     public struct TaskComment: Equatable, Sendable, Identifiable {
-        public let id: String, taskID: String, authorID: String, body: String, createdAt: Date
+        public let id: String, taskID: String?, sectionID: String?, authorID: String, body: String, createdAt: Date
     }
-    public func taskComments(taskID: String, owner: String) async throws -> [TaskComment] {
-        guard UUID(uuidString: taskID) != nil else { throw BackendError.invalidResponse }
+    /// A conversation's subject: exactly one of a task or a category.
+    public enum ChatSubject: Equatable, Sendable {
+        case task(String), section(String)
+        var column: String { if case .task = self { return "task_id" }; return "section_id" }
+        var id: String { switch self { case .task(let id), .section(let id): return id } }
+    }
+    public func taskComments(taskID: String, owner: String) async throws -> [TaskComment] { try await comments(about: .task(taskID), owner: owner) }
+    public func comments(about subject: ChatSubject, owner: String) async throws -> [TaskComment] {
+        guard UUID(uuidString: subject.id) != nil else { throw BackendError.invalidResponse }
         let (data, status) = try await authorized("/rest/v1/task_comments", expectedOwner: owner,
-                                                  query: [.init(name: "select", value: "id,task_id,author_id,body,created_at"), .init(name: "task_id", value: "eq.\(taskID)"), .init(name: "order", value: "created_at.asc"), .init(name: "limit", value: "200")])
+                                                  query: [.init(name: "select", value: "id,task_id,section_id,author_id,body,created_at"), .init(name: subject.column, value: "eq.\(subject.id)"), .init(name: "order", value: "created_at.asc"), .init(name: "limit", value: "200")])
         guard status == 200 else { throw BackendError.server(status) }
         return try json(data).arrayValue.compactMap { row in
-            guard let id = row["id"].stringValue, let task = row["task_id"].stringValue, let author = row["author_id"].stringValue,
+            guard let id = row["id"].stringValue, let author = row["author_id"].stringValue,
                   let body = row["body"].stringValue, let at = Self.parseTimestamp(row["created_at"].stringValue) else { return nil }
-            return TaskComment(id: id, taskID: task, authorID: author, body: body, createdAt: at)
+            return TaskComment(id: id, taskID: row["task_id"].stringValue, sectionID: row["section_id"].stringValue, authorID: author, body: body, createdAt: at)
+        }
+    }
+    /// The latest messages across every conversation the member can see (for counts, previews and unread marks).
+    public func recentComments(owner: String, limit: Int = 300) async throws -> [TaskComment] {
+        let (data, status) = try await authorized("/rest/v1/task_comments", expectedOwner: owner,
+                                                  query: [.init(name: "select", value: "id,task_id,section_id,author_id,body,created_at"), .init(name: "order", value: "created_at.desc"), .init(name: "limit", value: String(limit))])
+        guard status == 200 else { throw BackendError.server(status) }
+        return try json(data).arrayValue.compactMap { row in
+            guard let id = row["id"].stringValue, let author = row["author_id"].stringValue,
+                  let body = row["body"].stringValue, let at = Self.parseTimestamp(row["created_at"].stringValue) else { return nil }
+            return TaskComment(id: id, taskID: row["task_id"].stringValue, sectionID: row["section_id"].stringValue, authorID: author, body: body, createdAt: at)
         }
     }
     /// Posts a message on a task as the signed-in member; the server pushes it to the people on the task.
     public func addTaskComment(taskID: String, authorID: String, body: String, owner: String) async throws {
+        try await addComment(about: .task(taskID), authorID: authorID, body: body, mentions: [], owner: owner)
+    }
+    /// Posts a message about a task or a category. `mentions` are the members the writer picked: they get the push
+    /// too (with the task's people and the thread's earlier writers).
+    public func addComment(about subject: ChatSubject, authorID: String, body: String, mentions: [String], owner: String) async throws {
         let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard UUID(uuidString: taskID) != nil, UUID(uuidString: authorID) != nil, !text.isEmpty, text.count <= 2000 else { throw BackendError.invalidResponse }
-        let (_, status) = try await authorized("/rest/v1/task_comments", method: "POST", expectedOwner: owner,
-                                               body: .object(["task_id": .string(taskID), "author_id": .string(authorID), "body": .string(text)]))
+        guard UUID(uuidString: subject.id) != nil, UUID(uuidString: authorID) != nil, !text.isEmpty, text.count <= 2000,
+              mentions.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw BackendError.invalidResponse }
+        var fields: [String: JSONValue] = [subject.column: .string(subject.id), "author_id": .string(authorID), "body": .string(text)]
+        if !mentions.isEmpty { fields["mentions"] = .array(mentions.map { .string($0) }) }
+        let (_, status) = try await authorized("/rest/v1/task_comments", method: "POST", expectedOwner: owner, body: .object(fields))
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
     public func deleteTaskComment(id: String, owner: String) async throws {

@@ -63,6 +63,10 @@ struct ActiveWorkoutView: View {
                 if left <= 0 { self.restEnd = nil; rest = nil; UINotificationFeedbackGenerator().notificationOccurred(.success) } else { rest = left }
             }
             .sensoryFeedback(.success, trigger: doneSets) { old, new in new > old }
+            // The workout stays on the Lock Screen and in the Dynamic Island, with the rest timer.
+            .onAppear { publishLiveActivity() }
+            .onChange(of: doneSets) { _, _ in publishLiveActivity() }
+            .onChange(of: restEnd) { _, _ in publishLiveActivity() }
             .sheet(item: $demoItem) { ExerciseDemoSheet(name: $0.name, demo: $0.demo) }
         }
         .interactiveDismissDisabled(saving)
@@ -95,7 +99,12 @@ struct ActiveWorkoutView: View {
         guard case .object(var payload) = row.data else { return }
         payload["status"] = .string(doneSets == totalSets ? "completed" : "partial"); payload["endedAt"] = .string(store.finishedTimestamp())
         saving = true; defer { saving = false }
-        if await store.saveWorkout(row, payload: .object(payload)) != nil { dismiss() }
+        if await store.saveWorkout(row, payload: .object(payload)) != nil { WorkoutLiveActivityController.end(); dismiss() }
+    }
+    private func publishLiveActivity() {
+        guard isActive else { return }
+        let started = row.data["startedAt"].stringValue.flatMap { DateParsing.timestamp($0) } ?? Date()
+        WorkoutLiveActivityController.update(workoutID: row.id, name: row.data["name"].stringValue ?? "אימון", startedAt: started, exercises: exercises, restEnd: restEnd)
     }
 }
 

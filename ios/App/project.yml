@@ -27,6 +27,7 @@ targets:
     sources:
       - Sources
       - Shared
+      - WidgetShared
       - path: Resources/Exercises
         type: folder
         buildPhase: resources
@@ -47,10 +48,17 @@ targets:
         UILaunchScreen:
           UIColorName: LaunchBackground
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Workout on the Lock Screen and in the Dynamic Island.
+        NSSupportsLiveActivities: true
+        # khome://home and khome://health, opened by the widgets and the Live Activity.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.haimindyk.smarthome.wellness
+            CFBundleURLSchemes: [khome]
         UIAppFonts: [Fonts/Heebo-Regular.ttf, Fonts/Heebo-Medium.ttf, Fonts/Heebo-SemiBold.ttf, Fonts/Heebo-Bold.ttf, Fonts/Heebo-ExtraBold.ttf]
         NSCameraUsageDescription: המצלמה משמשת לסריקת ברקוד של מוצר ולצילום ארוחה לניתוח תזונתי בבינה מלאכותית. תמונת ארוחה נשלחת לניתוח רק כשתבחר לנתח אותה.
         NSHealthUpdateUsageDescription: האפליקציה לא כותבת נתונים ל־Apple Health; ההרשאה נדרשת על ידי Apple עבור גישת HealthKit לקריאה בלבד.
         NSHealthShareUsageDescription: הצגת פעילות, שינה ודופק, וייבוא אימונים שתבחר מ־Apple Health לחשבון שלך, כדי שהמאמן יוכל לתת תובנות. לא נכתוב נתונים ל־Apple Health.
+        KHSharedKeychainGroup: $(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.shared
         SUPABASE_HOST: $(SUPABASE_HOST)
         SUPABASE_PUBLIC_KEY: $(SUPABASE_PUBLIC_KEY)
     entitlements:
@@ -58,6 +66,9 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         aps-environment: production
+        # The app's own group first (where the sign-in stays), then the group shared with the widgets: what they show
+        # and the ticks made on them. Team-prefixed groups are covered by every provisioning profile.
+        keychain-access-groups: ['$(AppIdentifierPrefix)com.haimindyk.smarthome.wellness', '$(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.shared']
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness
@@ -71,8 +82,39 @@ targets:
     dependencies:
       - package: WellnessCore
       - target: SmartHomeWellnessWatch
+      - target: SmartHomeWellnessWidgets
     scheme:
       testTargets: [SmartHomeWellnessUITests]
+  SmartHomeWellnessWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - WidgetShared
+    info:
+      path: Config/WidgetsInfo.plist
+      properties:
+        CFBundleDisplayName: K&H
+        CFBundleDevelopmentRegion: he
+        CFBundleLocalizations: [he]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        KHSharedKeychainGroup: $(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Config/Widgets.entitlements
+      properties:
+        keychain-access-groups: ['$(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.shared']
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness.widgets
+        MARKETING_VERSION: '1.0'
+        CURRENT_PROJECT_VERSION: '1'
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: '1'
+        APPLICATION_EXTENSION_API_ONLY: YES
   SmartHomeWellnessUITests:
     type: bundle.ui-testing
     platform: iOS

@@ -14,6 +14,17 @@ struct RootShell: View {
     @EnvironmentObject private var home: HomeStore
     @State private var tab: RootTab = .home
     @State private var started = false
+    @State private var onboarding = false
+    @State private var addMenu = false
+    @State private var addChoice: HomeAddChoice?
+    @State private var shellSheet: ShellSheet?
+    @State private var nextChat: ChatTarget?
+    @ObservedObject private var router = ChatRouter.shared
+    /// Sheets opened from the home "+" menu or a message notification.
+    private enum ShellSheet: Identifiable {
+        case section, newChat, assistant, chat(ChatTarget)
+        var id: String { switch self { case .section: "section"; case .newChat: "newChat"; case .assistant: "assistant"; case .chat(let t): "chat-" + t.id } }
+    }
     @State private var addingMeal = false
     @State private var addingTask = false
     @State private var addingEvent = false
@@ -33,6 +44,14 @@ struct RootShell: View {
         }
         .transition(.opacity)
         .sensoryFeedback(.selection, trigger: tab)
+        // First launch: notifications and Apple Health, explained, once.
+        .onAppear { if PermissionsOnboarding.shouldShow { onboarding = true } }
+        .sheet(isPresented: $onboarding) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
+        // Widgets and the workout Live Activity open the matching tab.
+        .onOpenURL { url in
+            guard url.scheme == "khome" else { return }
+            switch url.host { case "health": tab = .health; case "home": tab = .home; default: break }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, started { home.startRealtime(); Task { await home.refreshIfLive() }; analysis.resumeIfNeeded(store: store) }
             if phase == .background { home.stopRealtime() }
@@ -60,8 +79,45 @@ struct RootShell: View {
         // The AI asked a question while the camera screen was closed: answer from the banner.
         .sheet(isPresented: Binding(get: { analysis.answering && !addingMeal }, set: { analysis.answering = $0 })) { MealQuestionSheet(center: analysis).environmentObject(store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
         .overlay(alignment: .bottom) { MealAnalysisBanner(center: analysis).padding(.bottom, 104).animation(.snappy, value: analysis.phase) }
+        // The home "+": four tiles; the chosen one opens once the menu has closed.
+        .sheet(isPresented: $addMenu, onDismiss: openChoice) {
+            HomeAddMenu { addChoice = $0 }.presentationDetents([.height(430)]).presentationDragIndicator(.visible)
+        }
+        .sheet(item: $shellSheet, onDismiss: { if let target = nextChat { nextChat = nil; shellSheet = .chat(target) } }) { which in
+            switch which {
+            case .section: SectionEditorSheet(section: nil).environmentObject(home)
+            case .newChat: NewChatSheet { nextChat = $0 }.environmentObject(home).presentationDragIndicator(.visible)
+            case .assistant: AssistantSheet().environmentObject(store).environmentObject(home)
+            case .chat(let target): ChatSheet(target: target).environmentObject(home).presentationDragIndicator(.visible)
+            }
+        }
+        // A message notification was tapped: open its conversation once the household data has it.
+        .onChange(of: router.route) { _, _ in openRoutedChat() }
+        .onChange(of: home.tasks.count) { _, _ in openRoutedChat() }
         .sheet(isPresented: $addingTask) { QuickAddSheet().environmentObject(home).presentationDetents([.medium]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $addingEvent) { EventEditorSheet(event: nil).environmentObject(home).presentationDragIndicator(.visible) }
+    }
+    private func openChoice() {
+        guard let choice = addChoice else { return }
+        addChoice = nil
+        switch choice {
+        case .task: addingTask = true
+        case .section: shellSheet = .section
+        case .chat: shellSheet = .newChat
+        case .assistant: shellSheet = .assistant
+        }
+    }
+    private func openRoutedChat() {
+        guard let route = router.route else { return }
+        let target: ChatTarget?
+        switch route {
+        case .task(let id): target = home.tasks.first { $0.id == id }.map { .task($0) }
+        case .section(let id): target = home.sections.first { $0.id == id }.map { .section($0) }
+        }
+        guard let target else { return }      // not loaded yet: tried again when the tasks arrive
+        router.route = nil
+        tab = .home
+        shellSheet = .chat(target)
     }
     private var bar: some View {
         HStack(spacing: 12) {
@@ -85,12 +141,12 @@ struct RootShell: View {
             .overlay(Capsule().strokeBorder(Color.wellnessHairline))
             .shadow(color: .black.opacity(0.08), radius: 18, y: 6)
             Button {
-                switch tab { case .home: addingTask = true; case .calendar: addingEvent = true; case .health: addingMeal = true }
+                switch tab { case .home: addMenu = true; case .calendar: addingEvent = true; case .health: addingMeal = true }
             } label: {
                 Image(systemName: "plus").font(.hb(.title2, .bold)).foregroundStyle(Color.wellnessOnPrimary)
                     .frame(width: 66, height: 66).background(Color.wellnessPrimary, in: Circle()).shadow(color: .black.opacity(0.18), radius: 12, y: 5)
             }.buttonStyle(PressableStyle())
-                .accessibilityLabel(tab == .home ? "הוספת משימה" : tab == .calendar ? "הוספת אירוע" : "הוספת ארוחה").accessibilityIdentifier("add-meal")
+                .accessibilityLabel(tab == .home ? "הוספה" : tab == .calendar ? "הוספת אירוע" : "הוספת ארוחה").accessibilityIdentifier("add-meal")
         }
         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 5)
         .background(alignment: .bottom) {

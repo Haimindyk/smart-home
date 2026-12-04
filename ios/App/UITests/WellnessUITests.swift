@@ -206,6 +206,10 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["קוד ל-WiFi של האורחים"].waitForExistence(timeout: 5))
         capture(app, name: "native-home-notes")
         app.buttons["add-meal"].tap()
+        // The home "+" opens four tiles; "משימה חדשה" opens quick add.
+        XCTAssertTrue(app.buttons["add-menu-task"].waitForExistence(timeout: 5))
+        capture(app, name: "native-home-add-menu")
+        app.buttons["add-menu-task"].tap()
         XCTAssertTrue(app.textFields["quick-add-title"].waitForExistence(timeout: 5))
         capture(app, name: "native-home-quick-add")
         app.buttons["ביטול"].tap()

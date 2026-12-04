@@ -142,8 +142,16 @@ async function apnsJwt(): Promise<string | null> {
   return token;
 }
 
+/** `category` adds the buttons the iPhone app defines (reminders); `data` carries ids the app opens on tap. */
+type ApnsNote = { title: string; body: string; tag: string; category?: string; data?: Record<string, string> };
+function apnsBody(payload: ApnsNote) {
+  const aps: Record<string, unknown> = { alert: { title: payload.title, body: payload.body }, sound: "default", "thread-id": payload.tag };
+  if (payload.category) aps.category = payload.category;
+  return { ...(payload.data ?? {}), aps };
+}
+
 /** Returns "ok", "dead" (the token should be removed) or "failed". */
-async function sendApns(device: ApnsDeviceRow, payload: { title: string; body: string; tag: string }): Promise<"ok" | "dead" | "failed"> {
+async function sendApns(device: ApnsDeviceRow, payload: ApnsNote): Promise<"ok" | "dead" | "failed"> {
   const jwt = await apnsJwt();
   const topic = Deno.env.get("APNS_TOPIC") ?? "com.haimindyk.smarthome.wellness";
   if (!jwt) return "failed";
@@ -157,7 +165,7 @@ async function sendApns(device: ApnsDeviceRow, payload: { title: string; body: s
       "apns-priority": "10",
       "content-type": "application/json",
     },
-    body: JSON.stringify({ aps: { alert: { title: payload.title, body: payload.body }, sound: "default", "thread-id": payload.tag } }),
+    body: JSON.stringify(apnsBody(payload)),
   });
   if (response.ok) return "ok";
   const reason = (await response.json().catch(() => ({})) as { reason?: string }).reason;
@@ -274,7 +282,9 @@ async function sendProposal(supabase: any, p: ProposalPayload): Promise<{ sent: 
 type CommentPayload = {
   kind: "comment";
   comment_id: string;
-  task_id: string;
+  /** Exactly one of task_id / section_id: a message about a task, or about a whole category. */
+  task_id: string | null;
+  section_id?: string | null;
   author_id: string;
   task_title: string | null;
   body: string;
@@ -296,7 +306,7 @@ async function sendComment(supabase: any, comment: CommentPayload): Promise<{ se
   const note = {
     title: `💬 ${who}${comment.task_title ? ` · ${comment.task_title}` : ""}`,
     body: truncateForPush(comment.body),
-    tag: `comment-${comment.task_id}`,
+    tag: `comment-${comment.task_id ?? comment.section_id}`,
     icon: author?.avatar_photo_url ?? undefined,
   };
   let sent = 0;
@@ -315,7 +325,9 @@ async function sendComment(supabase: any, comment: CommentPayload): Promise<{ se
   for (const device of (devices ?? []) as ApnsDeviceRow[]) {
     if (!device.member_id || muted.has(device.member_id)) { skipped++; continue; }
     try {
-      const result = await sendApns(device, note);
+      // The app opens this conversation when the notification is tapped.
+      const data: Record<string, string> = comment.task_id ? { chat_task_id: comment.task_id } : { chat_section_id: comment.section_id ?? "" };
+      const result = await sendApns(device, { ...note, data });
       if (result === "ok") sent++;
       else {
         if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);
@@ -363,7 +375,7 @@ async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{
   }
   for (const device of (devices ?? []) as ApnsDeviceRow[]) {
     try {
-      const result = await sendApns(device, note);
+      const result = await sendApns(device, { ...note, category: "TASK_REMINDER", data: { task_id: reminder.task_id } });
       if (result === "ok") sent++;
       else {
         if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);

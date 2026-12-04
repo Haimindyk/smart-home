@@ -162,6 +162,8 @@ struct CalendarScreen: View {
     private enum Item { case event(HEvent), task(HTask), chore(HChore) }
     private struct Occurrence: Identifiable {
         let item: Item; let key: String; let date: Date
+        /// The whole span (several-day events and tasks with a date range); equal for a one-day item.
+        var start: Date; var end: Date
         var id: String { key + "\(date.timeIntervalSince1970)" }
     }
     private var monthStart: Date { cal.date(from: cal.dateComponents([.year, .month], from: month)) ?? month }
@@ -187,19 +189,33 @@ struct CalendarScreen: View {
             // Look back by the span so an event that started last month still shows its days in this one.
             let from = cal.date(byAdding: .day, value: -span, to: monthStart) ?? monthStart
             guard let start = e.nextOccurrence(from: from, zone: home.timeZone), let last = cal.date(byAdding: .day, value: span, to: start) else { continue }
-            list += days(from: start, to: last, monthEnd: end).map { Occurrence(item: .event(e), key: "e-" + e.id, date: $0) }
+            list += days(from: start, to: last, monthEnd: end).map { Occurrence(item: .event(e), key: "e-" + e.id, date: $0, start: start, end: last) }
         }
         for t in home.tasks where !t.isNote {
             guard let due = t.dueAt else { continue }
-            list += days(from: due, to: t.dueEndAt ?? due, monthEnd: end).map { Occurrence(item: .task(t), key: "t-" + t.id, date: $0) }
+            let last = max(due, t.dueEndAt ?? due)
+            list += days(from: due, to: last, monthEnd: end).map { Occurrence(item: .task(t), key: "t-" + t.id, date: $0, start: due, end: last) }
         }
         for c in home.chores {
             guard let due = c.nextDue else { continue }
-            list += days(from: due, to: due, monthEnd: end).map { Occurrence(item: .chore(c), key: "c-" + c.id, date: $0) }
+            list += days(from: due, to: due, monthEnd: end).map { Occurrence(item: .chore(c), key: "c-" + c.id, date: $0, start: due, end: due) }
         }
         return list.sorted { $0.date < $1.date }
     }
-    private var shown: [Occurrence] { selected.map { day in occurrences.filter { cal.isDate($0.date, inSameDayAs: day) } } ?? occurrences }
+    /// A chosen day lists what falls on it. The month list shows each item once (on its first day this month),
+    /// with its date range, instead of repeating a several-day item on every day.
+    private var shown: [Occurrence] {
+        if let day = selected { return occurrences.filter { cal.isDate($0.date, inSameDayAs: day) } }
+        var seen = Set<String>()
+        return occurrences.filter { seen.insert($0.key).inserted }
+    }
+    private func isRange(_ occ: Occurrence) -> Bool { !cal.isDate(occ.start, inSameDayAs: occ.end) }
+    /// "3 בדצמ׳ – 9 בדצמ׳" (the year only when it is not this year).
+    private func rangeText(_ occ: Occurrence) -> String {
+        let sameYear = cal.component(.year, from: occ.start) == cal.component(.year, from: occ.end) && cal.component(.year, from: occ.end) == cal.component(.year, from: Date())
+        let style: Date.FormatStyle = sameYear ? .dateTime.day().month(.abbreviated) : .dateTime.day().month(.abbreviated).year()
+        return occ.start.formatted(style) + " – " + occ.end.formatted(style)
+    }
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -270,11 +286,11 @@ struct CalendarScreen: View {
         case .event(let e):
             tint = e.kind == "birthday" ? .fatCoral : e.kind == "medical" ? .proteinBlue : .carbsGold
             emoji = e.emoji ?? (e.kind == "birthday" ? "🎂" : e.kind == "medical" ? "🩺" : "📌"); title = e.title; done = false
-            subtitle = (e.kind == "birthday" ? "יום הולדת" : e.kind == "medical" ? "רפואי" : "אירוע") + (e.recurrence == "yearly" ? " · כל שנה" : "") + (e.endDate != nil ? " · כמה ימים" : "")
+            subtitle = (e.kind == "birthday" ? "יום הולדת" : e.kind == "medical" ? "רפואי" : "אירוע") + (e.recurrence == "yearly" ? " · כל שנה" : "") + (isRange(occ) ? " · " + rangeText(occ) : "")
         case .task(let t):
             tint = .proteinBlue; emoji = t.emoji ?? "✅"; title = t.title; done = t.isCompleted
             let section = home.sections.first { $0.id == t.sectionID }?.name
-            subtitle = ["משימה", section, t.dueEndAt != nil ? "כמה ימים" : nil, t.isCompleted ? "בוצעה" : nil].compactMap { $0 }.joined(separator: " · ")
+            subtitle = ["משימה", section, isRange(occ) ? rangeText(occ) : nil, t.isCompleted ? "בוצעה" : nil].compactMap { $0 }.joined(separator: " · ")
         case .chore(let c):
             tint = .carbsGold; emoji = c.emoji ?? "🧹"; title = c.title; done = false; subtitle = "מטלה · המועד הבא"
         }

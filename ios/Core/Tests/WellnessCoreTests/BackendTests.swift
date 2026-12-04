@@ -91,6 +91,41 @@ final class BackendTests: XCTestCase {
         XCTAssertTrue(rows.isEmpty)
         XCTAssertEqual(try vault.load()?.refreshToken, "rotated")
     }
+    /// The auth API answers an expired token with 403 (bad_jwt), not 401: reopening the app after hours must renew, not sign out.
+    func testExpiredTokenRejectedWith403ByAuthIsRenewedOnRestore() async throws {
+        let owner = owner, vault = MemoryVault()
+        try vault.save(Session(accessToken: "opaque-expired", refreshToken: "old", owner: owner, member: member))
+        let api = try backend(vault: vault) { request in
+            if request.url!.path == "/auth/v1/token" { return (200, "{\"access_token\":\"fresh\",\"refresh_token\":\"rotated\"}") }
+            if request.value(forHTTPHeaderField: "Authorization") == "Bearer opaque-expired" { return (403, "{\"error_code\":\"bad_jwt\"}") }
+            return (200, "{\"id\":\"\(owner)\"}")
+        }
+        let restored = try await api.restore()
+        XCTAssertEqual(restored?.accessToken, "fresh")
+        XCTAssertEqual(try vault.load()?.refreshToken, "rotated")
+    }
+    func testAccessTokenPastItsExpiryIsRenewedBeforeTheRequest() async throws {
+        let owner = owner, vault = MemoryVault()
+        let payload = Data("{\"exp\":\(Int(Date().timeIntervalSince1970) - 3600)}".utf8).base64EncodedString()
+            .replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+        let expired = "eyJhbGciOiJIUzI1NiJ9.\(payload).sig"
+        try vault.save(Session(accessToken: expired, refreshToken: "old", owner: owner, member: member))
+        let api = try backend(vault: vault) { request in
+            if request.url!.path == "/auth/v1/token" { return (200, "{\"access_token\":\"fresh\",\"refresh_token\":\"rotated\"}") }
+            XCTAssertNotEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer \(expired)", "sent a request with a token known to be expired")
+            return (200, "{\"id\":\"\(owner)\"}")
+        }
+        let restored = try await api.restore()
+        XCTAssertEqual(restored?.accessToken, "fresh")
+    }
+    func testABusyAuthServerOnRestoreIsNotALostSignIn() async throws {
+        let owner = owner, vault = MemoryVault()
+        try vault.save(Session(accessToken: "token", refreshToken: "refresh", owner: owner, member: member))
+        let api = try backend(vault: vault) { _ in (503, "<html>busy</html>") }
+        do { _ = try await api.restore(); XCTFail("accepted") }
+        catch { XCTAssertEqual(error as? BackendError, .server(503)) }
+        XCTAssertNotNil(try vault.load())
+    }
     func testRefreshFailureDistinguishesAServerHiccupFromALostSignIn() async throws {
         let owner = owner
         for (status, expected) in [(503, BackendError.server(503)), (429, BackendError.server(429)), (400, BackendError.sessionRequired)] {

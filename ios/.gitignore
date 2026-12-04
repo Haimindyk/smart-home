@@ -7,4 +7,6 @@ asc_api_key.p8
 App/Config/Info.plist
 App/Config/Wellness.entitlements
 App/Config/WatchInfo.plist
+App/Config/WidgetsInfo.plist
+App/Config/Widgets.entitlements
 fastlane/screenshots/
