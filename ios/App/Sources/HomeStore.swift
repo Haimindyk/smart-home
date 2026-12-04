@@ -112,7 +112,11 @@ final class HomeStore: ObservableObject {
     }
     private var retryingQuietly = false
     func reset() {
+<<<<<<< HEAD
         revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
+=======
+        revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; selectedSectionID = nil; error = nil
+>>>>>>> 60f9dac1702979bcb635bdbacc0d13cbc8f7277a
         stopRealtime(); realtime = nil; reminders = [:]
         snapshotFile.remove()   // household data does not stay on the phone after signing out
     }
@@ -200,7 +204,11 @@ final class HomeStore: ObservableObject {
     // MARK: Task conversation
     // MARK: Conversations overview: counts on task rows, the inbox, unread marks
     /// Newest first, across every conversation.
+<<<<<<< HEAD
     @Published var recentComments: [Backend.TaskComment] = []
+=======
+    @Published private(set) var recentComments: [Backend.TaskComment] = []
+>>>>>>> 60f9dac1702979bcb635bdbacc0d13cbc8f7277a
     /// When this phone last opened each conversation ("t-<id>" / "s-<id>").
     @Published private var chatSeen: [String: Date] = (UserDefaults.standard.dictionary(forKey: "chat.seen.v1") as? [String: Date]) ?? [:]
     /// Messages from before the first time this ran are not "new".
@@ -229,6 +237,7 @@ final class HomeStore: ObservableObject {
         chatSeen[target.id] = Date()
         UserDefaults.standard.set(chatSeen, forKey: "chat.seen.v1")
     }
+<<<<<<< HEAD
     /// The App Review demo and UI tests: messages kept on the phone, no server.
     var isDemo: Bool { app?.backend == nil && app?.session?.accessToken == "ui-test" }
     var demoComments: [Backend.TaskComment] = []
@@ -257,10 +266,16 @@ final class HomeStore: ObservableObject {
             catch { self.error = "לא הצלחנו לעדכן את החסימה. נסה שוב."; return }
         }
         if isBlocked { blocked.insert(memberID); recentComments.removeAll { $0.authorID == memberID } } else { blocked.remove(memberID); await loadRecentComments() }
+=======
+    func loadRecentComments() async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        if let list = try? await backend.recentComments(owner: owner), app.session?.owner == owner { recentComments = list }
+>>>>>>> 60f9dac1702979bcb635bdbacc0d13cbc8f7277a
     }
 
     func comments(for task: HTask) async -> [Backend.TaskComment]? { await comments(about: .task(task)) }
     func comments(about target: ChatTarget) async -> [Backend.TaskComment]? {
+<<<<<<< HEAD
         if isDemo {
             let id = target.subject.id
             return demoComments.filter { ($0.taskID ?? $0.sectionID) == id && !blocked.contains($0.authorID) }.sorted { $0.createdAt < $1.createdAt }
@@ -277,6 +292,13 @@ final class HomeStore: ObservableObject {
             demoComments.append(.init(id: UUID().uuidString.lowercased(), taskID: task, sectionID: section, authorID: me.id, body: text, createdAt: Date()))
             markSeen(target); await loadRecentComments(); return true
         }
+=======
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
+        return try? await backend.comments(about: target.subject, owner: owner)
+    }
+    func postComment(_ body: String, on task: HTask) async -> Bool { await postComment(body, about: .task(task)) }
+    func postComment(_ body: String, about target: ChatTarget, mentions: [String] = []) async -> Bool {
+>>>>>>> 60f9dac1702979bcb635bdbacc0d13cbc8f7277a
         guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
         do {
             try await backend.addComment(about: target.subject, authorID: me.id, body: body, mentions: mentions.filter { $0 != me.id }, owner: owner)
