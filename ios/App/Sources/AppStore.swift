@@ -259,6 +259,19 @@ final class AppStore: ObservableObject {
         if saved.count == chosen.count { importMessage = "נוספו \(saved.count) אימונים" }
         await refresh()
     }
+    /// Deletes the account and personal data on the server (App Store guideline 5.1.1(v)), then signs out.
+    /// In the App Review demo nothing is stored on a server, so the demo session simply ends.
+    func deleteAccount() async -> Bool {
+        guard let owner = session?.owner else { return false }
+        if let backend {
+            busy = true
+            do { try await backend.deleteAccount(owner: owner) }
+            catch { busy = false; self.error = "מחיקת החשבון לא הושלמה. בדוק את החיבור ונסה שוב."; return false }
+            busy = false
+        }
+        await logout()
+        return true
+    }
     func logout() async {
         if let token = PushManager.shared.deviceToken, let owner = session?.owner { try? await backend?.unregisterPushDevice(token: token, owner: owner) }
         revision += 1; healthRevision += 1
@@ -770,13 +783,13 @@ final class AppStore: ObservableObject {
                     if let assumption = item["assumption"].stringValue { fields["assumption"] = .string(assumption) }
                     return .object(fields)
                 }
-                if items.isEmpty, raw["needsClarification"].boolValue == true, let question = raw["question"].stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty {
+                if imagePath != nil, items.isEmpty, raw["needsClarification"].boolValue == true, let question = raw["question"].stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty {
                     return .clarify(question)
                 }
                 guard let analysisId = raw["analysisId"].stringValue, !items.isEmpty else {
                     return .failed(imagePath == nil ? "לא הצלחנו לזהות מה אכלת מהתיאור. אפשר לפרט יותר (מה, כמה ואיך הוכן) או להוסיף ידנית." : "לא הצלחנו לזהות את הארוחה. אפשר לנסות תמונה אחרת או להוסיף ידנית.")
                 }
-                return .ready(MealAnalysis(items: items, needsClarification: raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? ""))
+                return .ready(MealAnalysis(items: items, needsClarification: imagePath != nil && raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? ""))
             } catch let error as BackendError {
                 if case .server(409) = error, busyWaits < 40 { busyWaits += 1; try? await Task.sleep(for: .seconds(3)); continue }
                 switch error {

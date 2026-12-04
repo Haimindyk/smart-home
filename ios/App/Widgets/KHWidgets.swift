@@ -15,7 +15,7 @@ struct KHWidgetBundle: WidgetBundle {
 // MARK: - Shared look
 
 private extension Color {
-    static let khAccent = Color(red: 0.93, green: 0.36, blue: 0.27)
+    static let khAccent = Color(red: 0.482, green: 0.380, blue: 0.910)
     static let khBlue = Color(red: 0.25, green: 0.47, blue: 0.95)
     static let khAmber = Color(red: 0.96, green: 0.62, blue: 0.13)
 }

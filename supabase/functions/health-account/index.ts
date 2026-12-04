@@ -10,7 +10,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   try {
-    const { admin, user } = await requireUser(req);
+    const { admin, user, member } = await requireUser(req);
     const input = await body(req);
     if (input.action === "register") {
       if (
@@ -55,6 +55,26 @@ Deno.serve(async (req) => {
         )
         .map((f) => `${user.id}/${f.name}`);
       if (stale.length) await admin.storage.from("health-images").remove(stale);
+      return json({ ok: true });
+    }
+    if (input.action === "delete_account") {
+      // Everything personal goes: health data and images, the member (messages, reminders,
+      // devices, sign-in code) and the sign-in user. Shared household items stay, unattributed.
+      if (input.confirm !== "DELETE") throw new Error("invalid_input");
+      const { error: healthError } = await admin.rpc("health_delete_module", { p_owner: user.id, p_module: "all" });
+      if (healthError) throw new Error("failed");
+      for (;;) {
+        const { data: files, error } = await admin.storage.from("health-images").list(user.id, { limit: 100 });
+        if (error) throw new Error("failed");
+        if (!files?.length) break;
+        const { error: removeError } = await admin.storage.from("health-images").remove(files.map((f) => `${user.id}/${f.name}`));
+        if (removeError) throw new Error("failed");
+        if (files.length < 100) break;
+      }
+      const { error: memberError } = await admin.rpc("delete_member_account", { p_member: member.id });
+      if (memberError) throw new Error("failed");
+      const { error: userError } = await admin.auth.admin.deleteUser(user.id);
+      if (userError) throw new Error("failed");
       return json({ ok: true });
     }
     if (

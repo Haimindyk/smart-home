@@ -21,7 +21,7 @@ struct PermissionsOnboarding: View {
     var body: some View {
         VStack(spacing: 22) {
             Spacer(minLength: 12)
-            Image(systemName: "sparkles").font(.system(size: 44, weight: .semibold)).foregroundStyle(.flame)
+            Image(systemName: "sparkles").font(.system(size: 44, weight: .semibold)).foregroundStyle(.brand)
                 .frame(width: 96, height: 96).background(Color.wellnessCard, in: Circle()).shadow(color: .black.opacity(0.06), radius: 16, y: 6)
             VStack(spacing: 8) {
                 Text("עוד שני דברים קטנים").font(.hb(.title, .bold))

@@ -177,7 +177,7 @@ struct MealReviewView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item["food"]["name"].stringValue ?? "רכיב").font(.hb(.headline, .semibold))
                             Text("\(Int((item["quantity"].doubleValue ?? 0).rounded())) \(item["food"]["basis"].stringValue == "ml" ? "מ״ל" : "גרם") · \(Int(kcal(item).rounded())) קק״ל").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
-                            if let assumption = item["assumption"].stringValue, !assumption.isEmpty { Text(assumption).font(.hb(.caption)).foregroundStyle(Color.amberInk) }
+                            if let assumption = item["assumption"].stringValue, !assumption.isEmpty { Text(assumption).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).lineLimit(1) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         Stepper("", onIncrement: { change(index, 10) }, onDecrement: { change(index, -10) }).labelsHidden()
                     }.swipeActions { if items.count > 1 { Button(role: .destructive) { withAnimation { _ = items.remove(at: index) } } label: { Label("הסרה", systemImage: "trash") } } }

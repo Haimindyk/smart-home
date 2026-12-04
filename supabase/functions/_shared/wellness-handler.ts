@@ -40,6 +40,7 @@ function check<T>(result: { data: T; error: unknown }) {
 import {
   textMealPrompt,
   settleTextEstimate,
+  textMealRetryInstruction,
   nutritionSchema,
   observationPrompt,
   recipeAwareMealPrompt,
@@ -395,7 +396,7 @@ export async function handleWellness(req: Request, env: Environment) {
         );
       }
       const normalize = async () => {
-        const raw = await provider.structured(
+        let raw = await provider.structured(
           imagePath
             ? recipeAwareMealPrompt +
               "\nSchema: " +
@@ -407,12 +408,31 @@ export async function handleWellness(req: Request, env: Environment) {
           imagePath ? compactMealSchema() : nutritionSchema(),
           !!imagePath,
         );
-        const estimate = imagePath
-          ? normalizeCompactMeal(raw, input.automatic === true, {
+        if (imagePath) {
+          const estimate = normalizeCompactMeal(raw, input.automatic === true, {
             visualObservations,
             description,
-          })
-          : settleTextEstimate(normalizeFoodEstimate(raw));
+          });
+          return { raw, estimate };
+        }
+        // A typed meal is logged, not discussed: when the first pass found nothing to estimate, try once more with
+        // an explicit instruction to estimate, and never hand a question back to the person.
+        let estimate = settleTextEstimate(normalizeFoodEstimate(raw));
+        if (!estimate.items.length && description.trim()) {
+          raw = await provider.structured(
+            `${textMealPrompt}\n${textMealRetryInstruction}`,
+            { mode, description },
+            2500,
+            "nutrition_text",
+            nutritionSchema(),
+            false,
+          );
+          estimate = settleTextEstimate(normalizeFoodEstimate(raw));
+        }
+        if (!estimate.items.length) {
+          estimate = { ...estimate, needsClarification: false, question: "" };
+          if (raw && typeof raw === "object") Object.assign(raw as Record<string, unknown>, { needsClarification: false, question: "" });
+        }
         return { raw, estimate };
       };
       const { raw, estimate } = photoPerformance

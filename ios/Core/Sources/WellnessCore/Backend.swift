@@ -245,12 +245,15 @@ public actor Backend {
     // MARK: Conversations (task_comments): about a task, or about a whole category
     public struct TaskComment: Equatable, Sendable, Identifiable {
         public let id: String, taskID: String?, sectionID: String?, authorID: String, body: String, createdAt: Date
+        public init(id: String, taskID: String?, sectionID: String?, authorID: String, body: String, createdAt: Date) {
+            self.id = id; self.taskID = taskID; self.sectionID = sectionID; self.authorID = authorID; self.body = body; self.createdAt = createdAt
+        }
     }
     /// A conversation's subject: exactly one of a task or a category.
     public enum ChatSubject: Equatable, Sendable {
         case task(String), section(String)
         var column: String { if case .task = self { return "task_id" }; return "section_id" }
-        var id: String { switch self { case .task(let id), .section(let id): return id } }
+        public var id: String { switch self { case .task(let id), .section(let id): return id } }
     }
     public func taskComments(taskID: String, owner: String) async throws -> [TaskComment] { try await comments(about: .task(taskID), owner: owner) }
     public func comments(about subject: ChatSubject, owner: String) async throws -> [TaskComment] {
@@ -289,6 +292,41 @@ public actor Backend {
         if !mentions.isEmpty { fields["mentions"] = .array(mentions.map { .string($0) }) }
         let (_, status) = try await authorized("/rest/v1/task_comments", method: "POST", expectedOwner: owner, body: .object(fields))
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    /// Reports a message to the app's operator. A copy of the text is kept with the report, so it can be reviewed even if deleted.
+    public func reportComment(_ comment: TaskComment, reporterID: String, reason: String, owner: String) async throws {
+        guard UUID(uuidString: comment.id) != nil, UUID(uuidString: reporterID) != nil else { throw BackendError.invalidResponse }
+        let body: JSONValue = .object(["reporter_id": .string(reporterID), "comment_id": .string(comment.id), "reported_member_id": .string(comment.authorID),
+                                       "body_snapshot": .string(String(comment.body.prefix(2000))), "reason": .string(String(reason.prefix(500)))])
+        let (_, status) = try await authorized("/rest/v1/content_reports", method: "POST", expectedOwner: owner, body: body)
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    /// The members the signed-in member blocked.
+    public func blockedMembers(owner: String) async throws -> [String] {
+        let (data, status) = try await authorized("/rest/v1/member_blocks", expectedOwner: owner, query: [.init(name: "select", value: "blocked_id")])
+        guard status == 200 else { throw BackendError.server(status) }
+        return try json(data).arrayValue.compactMap { $0["blocked_id"].stringValue }
+    }
+    /// Blocks (or unblocks) a member: their messages are hidden and send no notifications to the blocker.
+    public func setBlocked(_ memberID: String, blocked: Bool, blockerID: String, owner: String) async throws {
+        guard UUID(uuidString: memberID) != nil, UUID(uuidString: blockerID) != nil else { throw BackendError.invalidResponse }
+        let status: Int
+        if blocked {
+            (_, status) = try await authorized("/rest/v1/member_blocks", method: "POST", expectedOwner: owner,
+                                               body: .object(["blocker_id": .string(blockerID), "blocked_id": .string(memberID)]))
+            if status == 409 { return }   // already blocked
+        } else {
+            (_, status) = try await authorized("/rest/v1/member_blocks", method: "DELETE", expectedOwner: owner,
+                                               query: [.init(name: "blocker_id", value: "eq.\(blockerID)"), .init(name: "blocked_id", value: "eq.\(memberID)")])
+        }
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    /// Deletes the signed-in member's account and personal data on the server, then forgets the sign-in on this device.
+    public func deleteAccount(owner: String) async throws {
+        let (_, status) = try await authorized("/functions/v1/health-account", method: "POST", expectedOwner: owner,
+                                               body: .object(["action": .string("delete_account"), "confirm": .string("DELETE")]))
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+        await signOut()
     }
     public func deleteTaskComment(id: String, owner: String) async throws {
         guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }
