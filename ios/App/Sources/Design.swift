@@ -22,14 +22,19 @@ extension Color {
     /// Secondary text with at least 4.5:1 contrast on cards and canvas in both appearances.
     static let wellnessSecondary = adaptive((0.40, 0.41, 0.45), (0.70, 0.70, 0.74))
     static let wellnessHairline = adaptive((0.914, 0.918, 0.929), (1, 1, 1), lightAlpha: 1, darkAlpha: 0.10)
-    /// Filled primary controls: near-black in light mode, warm amber in dark mode (as on the web).
-    static let wellnessPrimary = adaptive((0.09, 0.09, 0.09), (0.96, 0.73, 0.22))
+    /// Filled primary controls: near-black in light mode, soft lavender in dark mode (as on the web).
+    static let wellnessPrimary = adaptive((0.09, 0.09, 0.09), (0.725, 0.655, 1.0))
     static let wellnessOnPrimary = adaptive((1, 1, 1), (0.09, 0.09, 0.09))
     // Section kind colors (web: indigo, emerald, rose, sky).
     static let kindTasks = Color(red: 0.388, green: 0.400, blue: 0.945)
     static let kindShopping = Color(red: 0.063, green: 0.725, blue: 0.506)
     static let kindChores = Color(red: 0.957, green: 0.247, blue: 0.369)
     static let kindInfo = Color(red: 0.055, green: 0.647, blue: 0.914)
+    /// The brand accent (lavender): the home icon, the greeting name and highlights.
+    static let brandTint = adaptive((0.945, 0.933, 1.0), (0.20, 0.17, 0.34))
+    static let brandInk = adaptive((0.357, 0.267, 0.788), (0.725, 0.655, 1.0))
+    static let brandViolet = Color(red: 0.482, green: 0.380, blue: 0.910)
+    /// Amber stays for "due today" and notes that need attention.
     static let amberTint = adaptive((1, 0.957, 0.843), (0.30, 0.22, 0.08))
     static let amberInk = adaptive((0.47, 0.333, 0), (0.96, 0.73, 0.22))
     // Macro palette shared with the web app.
@@ -44,7 +49,8 @@ extension Color {
 }
 
 extension ShapeStyle where Self == LinearGradient {
-    static var flame: LinearGradient { LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.2), Color(red: 1, green: 0.32, blue: 0.4)], startPoint: .topLeading, endPoint: .bottomTrailing) }
+    /// The brand gradient (lavender to violet) for hero icons.
+    static var brand: LinearGradient { LinearGradient(colors: [Color(red: 0.663, green: 0.608, blue: 1.0), Color(red: 0.482, green: 0.380, blue: 0.910)], startPoint: .topLeading, endPoint: .bottomTrailing) }
 }
 
 extension View {

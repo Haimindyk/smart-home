@@ -168,7 +168,7 @@ struct HomeScreen: View {
                     Image(systemName: "dumbbell.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.wellnessOnPrimary).frame(width: 20, height: 20).background(Color.wellnessPrimary, in: Circle()).offset(x: 3, y: 3)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("KH WELLNESS").font(.hb(.caption2, .semibold)).tracking(2).foregroundStyle(Color.amberInk)
+                    Text("KH WELLNESS").font(.hb(.caption2, .semibold)).tracking(2).foregroundStyle(Color.brandInk)
                     Text("זמן לעצמך").font(.hb(.headline, .bold)).foregroundStyle(Color.wellnessInk)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.backward").font(.footnote.weight(.bold)).foregroundStyle(Color.wellnessSecondary)
@@ -181,7 +181,7 @@ struct HomeScreen: View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("הבית").font(.hb(.caption2, .semibold)).tracking(2.2).foregroundStyle(Color.wellnessPrimary)
-                (Text("\(greeting)").foregroundStyle(Color.wellnessInk) + Text(home.me.map { ", " + $0.name } ?? "").foregroundStyle(Color.amberInk))
+                (Text("\(greeting)").foregroundStyle(Color.wellnessInk) + Text(home.me.map { ", " + $0.name } ?? "").foregroundStyle(Color.brandInk))
                     .font(.hb(.title2, .bold)).tracking(-0.4).lineLimit(1).minimumScaleFactor(0.8)
                 Text(Date(), format: .dateTime.weekday(.wide).day().month(.wide)).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -203,8 +203,8 @@ struct HomeScreen: View {
     private func chrome(_ proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 10) {
             HStack(spacing: 4) {
-                Image(systemName: "house.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.amberInk).frame(width: 36, height: 36)
-                    .background(Color.amberTint, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).accessibilityHidden(true)
+                Image(systemName: "house.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.brandInk).frame(width: 36, height: 36)
+                    .background(Color.brandTint, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).accessibilityHidden(true)
                 Text("הבית").font(.hb(.title3, .bold)).padding(.leading, 6)
                 Spacer()
                 Menu {
@@ -248,7 +248,7 @@ struct HomeScreen: View {
         .shadow(color: .black.opacity(0.06), radius: 14, y: 6)
     }
     private func iconButton(_ icon: String, label: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(icon == "sparkles" ? AnyShapeStyle(.flame) : AnyShapeStyle(Color.wellnessInk)).frame(width: 44, height: 44).contentShape(Rectangle()) }
+        Button(action: action) { Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(icon == "sparkles" ? AnyShapeStyle(.brand) : AnyShapeStyle(Color.wellnessInk)).frame(width: 44, height: 44).contentShape(Rectangle()) }
             .buttonStyle(PressableStyle()).accessibilityLabel(label).accessibilityIdentifier(id)
     }
     private func tabsPill(_ proxy: ScrollViewProxy) -> some View {

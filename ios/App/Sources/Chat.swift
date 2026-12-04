@@ -350,9 +350,9 @@ struct HomeAddMenu: View {
     let choose: (HomeAddChoice) -> Void
     private let tiles: [(HomeAddChoice, String, String, String, Color)] = [
         (.task, "משימה חדשה", "להוסיף משהו לעשות או לקנות", "checklist", .proteinBlue),
-        (.section, "קטגוריה חדשה", "רשימה חדשה לבית או לך", "square.grid.2x2.fill", .carbsGold),
-        (.chat, "שיחה", "לשאול מישהו על משימה או קטגוריה", "bubble.left.and.bubble.right.fill", .fatCoral),
-        (.assistant, "ג׳סיקה", "העוזרת האישית שלך", "sparkles", .kcalAmber),
+        (.section, "קטגוריה חדשה", "רשימה חדשה לבית או לך", "square.grid.2x2.fill", .kindShopping),
+        (.chat, "שיחה", "לשאול מישהו על משימה או קטגוריה", "bubble.left.and.bubble.right.fill", .kindInfo),
+        (.assistant, "ג׳סיקה", "העוזרת האישית שלך", "sparkles", .brandViolet),
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

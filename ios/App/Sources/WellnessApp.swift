@@ -69,7 +69,7 @@ private struct LoginScreen: View {
     var body: some View {
         VStack(spacing: 26) {
             Spacer()
-            Image(systemName: "heart.fill").font(.hb(.largeTitle, .semibold)).imageScale(.large).foregroundStyle(.flame).padding(30).background(Color.wellnessCard, in: Circle()).shadow(color: .black.opacity(0.06), radius: 18, y: 8)
+            Image(systemName: "heart.fill").font(.hb(.largeTitle, .semibold)).imageScale(.large).foregroundStyle(.brand).padding(30).background(Color.wellnessCard, in: Circle()).shadow(color: .black.opacity(0.06), radius: 18, y: 8)
             VStack(spacing: 8) {
                 Text("טוב שחזרת").font(.hb(.largeTitle, .bold))
                 Text("אותו קוד, אותם נתונים").foregroundStyle(Color.wellnessSecondary)

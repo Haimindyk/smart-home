@@ -30,7 +30,7 @@ struct WorkoutsScreen: View {
                     HStack {
                         Text("התוכניות שלי").sectionTitle()
                         Spacer()
-                        Button { trainer = true } label: { Image(systemName: "sparkles").font(.hb(.subheadline, .bold)).foregroundStyle(.flame).frame(width: 40, height: 40).background(Color.wellnessCard, in: Circle()).overlay(Circle().strokeBorder(Color.wellnessHairline)) }
+                        Button { trainer = true } label: { Image(systemName: "sparkles").font(.hb(.subheadline, .bold)).foregroundStyle(.brand).frame(width: 40, height: 40).background(Color.wellnessCard, in: Circle()).overlay(Circle().strokeBorder(Color.wellnessHairline)) }
                             .buttonStyle(PressableStyle()).accessibilityLabel("מאמן AI").accessibilityIdentifier("trainer-button")
                         Button { creating = true } label: { Label("תוכנית חדשה", systemImage: "plus").font(.hb(.subheadline, .semibold)).padding(.horizontal, 14).frame(height: 40).background(Color.wellnessPrimary, in: Capsule()).foregroundStyle(Color.wellnessOnPrimary) }
                             .buttonStyle(PressableStyle()).accessibilityIdentifier("new-plan")

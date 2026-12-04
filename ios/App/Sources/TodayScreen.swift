@@ -27,7 +27,7 @@ struct TodayScreen: View {
                     }
                         Spacer()
                         Button { showCoach = true } label: {
-                            Image(systemName: "sparkles").font(.hb(.headline)).foregroundStyle(.flame).frame(width: 44, height: 44)
+                            Image(systemName: "sparkles").font(.hb(.headline)).foregroundStyle(.brand).frame(width: 44, height: 44)
                                 .background(Color.wellnessCard, in: Circle()).overlay(Circle().strokeBorder(Color.wellnessHairline))
                         }.buttonStyle(PressableStyle()).accessibilityLabel("המאמן שלי").accessibilityIdentifier("coach-button")
                         Button { showSettings = true } label: {
