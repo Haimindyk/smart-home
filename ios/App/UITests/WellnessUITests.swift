@@ -578,6 +578,38 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000001"].waitForExistence(timeout: 15), "The demo opens the sample household")
         XCTAssertTrue(app.buttons["wellness-entry"].exists)
     }
+    /// What App Review checks: a message can be reported, its writer blocked, and the account deleted from Settings.
+    func testDemoReportBlockAndDeleteAccount() {
+        let app = launch("home")
+        let bubble = app.buttons["task-chat-b0000000-0000-4000-8000-000000000001"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 15), "A task with messages shows its conversation bubble")
+        bubble.tap()
+        let message = app.staticTexts["סגרתי איתו ל־9:30 👍"]
+        XCTAssertTrue(message.waitForExistence(timeout: 8))
+        message.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["דיווח על ההודעה"].waitForExistence(timeout: 5)); app.buttons["דיווח על ההודעה"].tap()
+        XCTAssertTrue(app.buttons["ספאם"].waitForExistence(timeout: 5)); app.buttons["ספאם"].tap()
+        XCTAssertTrue(app.buttons["אישור"].waitForExistence(timeout: 5), "The report is confirmed"); app.buttons["אישור"].tap()
+        message.press(forDuration: 1.2)
+        let block = app.buttons["חסימת נועה"]
+        XCTAssertTrue(block.waitForExistence(timeout: 5)); block.tap()
+        XCTAssertTrue(app.buttons["חסימה"].waitForExistence(timeout: 5)); app.buttons["חסימה"].tap()
+        XCTAssertTrue(app.buttons["אישור"].waitForExistence(timeout: 5)); app.buttons["אישור"].tap()
+        XCTAssertFalse(message.exists, "A blocked member's messages are hidden")
+        capture(app, name: "native-chat-after-block")
+        app.buttons["סגירה"].tap()
+        let account = app.buttons["home-account"]
+        XCTAssertTrue(account.waitForExistence(timeout: 8)); account.tap()
+        XCTAssertTrue(app.buttons["הגדרות"].waitForExistence(timeout: 5)); app.buttons["הגדרות"].tap()
+        let delete = app.buttons["delete-account"]
+        var tries = 0
+        while !delete.isHittable && tries < 6 { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(delete.waitForExistence(timeout: 5)); delete.tap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("מחיקה")
+        app.alerts.buttons["מחיקה לצמיתות"].tap()
+        XCTAssertTrue(app.secureTextFields.firstMatch.waitForExistence(timeout: 10), "Deleting the account returns to the sign-in screen")
+    }
     private func appStoreShot(_ app: XCUIApplication, _ name: String) { sleep(1); capture(app, name: name) }
     /// App Store screenshots (names are the upload order), one app launch per test: relaunching inside a test can time out on CI.
     func testAppStoreScreenshotsHousehold() {

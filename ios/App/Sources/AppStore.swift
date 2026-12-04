@@ -259,6 +259,19 @@ final class AppStore: ObservableObject {
         if saved.count == chosen.count { importMessage = "נוספו \(saved.count) אימונים" }
         await refresh()
     }
+    /// Deletes the account and personal data on the server (App Store guideline 5.1.1(v)), then signs out.
+    /// In the App Review demo nothing is stored on a server, so the demo session simply ends.
+    func deleteAccount() async -> Bool {
+        guard let owner = session?.owner else { return false }
+        if let backend {
+            busy = true
+            do { try await backend.deleteAccount(owner: owner) }
+            catch { busy = false; self.error = "מחיקת החשבון לא הושלמה. בדוק את החיבור ונסה שוב."; return false }
+            busy = false
+        }
+        await logout()
+        return true
+    }
     func logout() async {
         if let token = PushManager.shared.deviceToken, let owner = session?.owner { try? await backend?.unregisterPushDevice(token: token, owner: owner) }
         revision += 1; healthRevision += 1

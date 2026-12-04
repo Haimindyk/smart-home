@@ -172,3 +172,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261204100000','chat_recipients',array['Applied from reviewed Git merge; see repository migration 20261204100000_chat_recipients.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261204120000') as reports_blocks_applied \gset
+\if :reports_blocks_applied
+\echo 'Reports, blocks and account deletion already applied.'
+\else
+\ir ../supabase/migrations/20261204120000_reports_blocks_account_deletion.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261204120000','reports_blocks_account_deletion',array['Applied from reviewed Git merge; see repository migration 20261204120000_reports_blocks_account_deletion.sql']);
+\endif

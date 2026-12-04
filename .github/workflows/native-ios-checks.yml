@@ -61,6 +61,7 @@ jobs:
           -derivedDataPath "$RUNNER_TEMP/WellnessDerivedData"
           -resultBundlePath "$RUNNER_TEMP/Smoke.xcresult"
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testDemoCodeOpensSampleHousehold
+          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testDemoReportBlockAndDeleteAccount
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHousehold
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHealth
           -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test

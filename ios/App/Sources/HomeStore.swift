@@ -112,7 +112,7 @@ final class HomeStore: ObservableObject {
     }
     private var retryingQuietly = false
     func reset() {
-        revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; selectedSectionID = nil; error = nil
+        revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
         stopRealtime(); realtime = nil; reminders = [:]
         snapshotFile.remove()   // household data does not stay on the phone after signing out
     }
@@ -200,7 +200,7 @@ final class HomeStore: ObservableObject {
     // MARK: Task conversation
     // MARK: Conversations overview: counts on task rows, the inbox, unread marks
     /// Newest first, across every conversation.
-    @Published private(set) var recentComments: [Backend.TaskComment] = []
+    @Published var recentComments: [Backend.TaskComment] = []
     /// When this phone last opened each conversation ("t-<id>" / "s-<id>").
     @Published private var chatSeen: [String: Date] = (UserDefaults.standard.dictionary(forKey: "chat.seen.v1") as? [String: Date]) ?? [:]
     /// Messages from before the first time this ran are not "new".
@@ -229,18 +229,54 @@ final class HomeStore: ObservableObject {
         chatSeen[target.id] = Date()
         UserDefaults.standard.set(chatSeen, forKey: "chat.seen.v1")
     }
+    /// The App Review demo and UI tests: messages kept on the phone, no server.
+    var isDemo: Bool { app?.backend == nil && app?.session?.accessToken == "ui-test" }
+    var demoComments: [Backend.TaskComment] = []
     func loadRecentComments() async {
+        if isDemo { recentComments = demoComments.filter { !blocked.contains($0.authorID) }.sorted { $0.createdAt > $1.createdAt }; return }
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
-        if let list = try? await backend.recentComments(owner: owner), app.session?.owner == owner { recentComments = list }
+        if let list = try? await backend.recentComments(owner: owner), app.session?.owner == owner { recentComments = list.filter { !blocked.contains($0.authorID) } }
+        if let list = try? await backend.blockedMembers(owner: owner), app.session?.owner == owner { blocked = Set(list); recentComments.removeAll { blocked.contains($0.authorID) } }
+    }
+
+    // MARK: Safety: report and block
+
+    /// Members the signed-in member blocked: their messages are hidden here and send them no notifications.
+    @Published var blocked: Set<String> = []
+    /// Reports a message to the app's operator. In the App Review demo (no server) it is accepted on the phone.
+    func report(_ comment: Backend.TaskComment, reason: String) async -> Bool {
+        guard let app, app.session != nil, let me else { return false }
+        guard let owner = app.session?.owner, let backend = app.backend else { return true }
+        do { try await backend.reportComment(comment, reporterID: me.id, reason: reason, owner: owner); return true }
+        catch { self.error = "הדיווח לא נשלח. נסה שוב בעוד רגע."; return false }
+    }
+    func setBlocked(_ memberID: String, _ isBlocked: Bool) async {
+        guard let app, app.session != nil, let me, memberID != me.id else { return }
+        if let owner = app.session?.owner, let backend = app.backend {
+            do { try await backend.setBlocked(memberID, blocked: isBlocked, blockerID: me.id, owner: owner) }
+            catch { self.error = "לא הצלחנו לעדכן את החסימה. נסה שוב."; return }
+        }
+        if isBlocked { blocked.insert(memberID); recentComments.removeAll { $0.authorID == memberID } } else { blocked.remove(memberID); await loadRecentComments() }
     }
 
     func comments(for task: HTask) async -> [Backend.TaskComment]? { await comments(about: .task(task)) }
     func comments(about target: ChatTarget) async -> [Backend.TaskComment]? {
+        if isDemo {
+            let id = target.subject.id
+            return demoComments.filter { ($0.taskID ?? $0.sectionID) == id && !blocked.contains($0.authorID) }.sorted { $0.createdAt < $1.createdAt }
+        }
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
-        return try? await backend.comments(about: target.subject, owner: owner)
+        return try? await backend.comments(about: target.subject, owner: owner).filter { !blocked.contains($0.authorID) }
     }
     func postComment(_ body: String, on task: HTask) async -> Bool { await postComment(body, about: .task(task)) }
     func postComment(_ body: String, about target: ChatTarget, mentions: [String] = []) async -> Bool {
+        if isDemo, let me {
+            let text = body.trimmingCharacters(in: .whitespacesAndNewlines); guard !text.isEmpty else { return false }
+            var task: String?, section: String?
+            if case .task(let id) = target.subject { task = id } else { section = target.subject.id }
+            demoComments.append(.init(id: UUID().uuidString.lowercased(), taskID: task, sectionID: section, authorID: me.id, body: text, createdAt: Date()))
+            markSeen(target); await loadRecentComments(); return true
+        }
         guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
         do {
             try await backend.addComment(about: target.subject, authorID: me.id, body: body, mentions: mentions.filter { $0 != me.id }, owner: owner)
@@ -249,6 +285,7 @@ final class HomeStore: ObservableObject {
         catch { self.error = "לא הצלחנו לשלוח את ההודעה. בדקו חיבור ונסו שוב."; return false }
     }
     func deleteComment(_ comment: Backend.TaskComment) async -> Bool {
+        if isDemo { demoComments.removeAll { $0.id == comment.id }; await loadRecentComments(); return true }
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return false }
         return (try? await backend.deleteTaskComment(id: comment.id, owner: owner)) != nil
     }

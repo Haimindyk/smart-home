@@ -89,6 +89,12 @@ extension HomeStore {
                  j("{\"id\":\"b0000000-0000-4000-8000-000000000004\",\"section_id\":\"a0000000-0000-4000-8000-000000000002\",\"title\":\"חלב\",\"position\":\"a0\",\"quantity\":2,\"unit\":\"ליטר\",\"is_completed\":false}"),
                  j("{\"id\":\"b0000000-0000-4000-8000-000000000005\",\"section_id\":\"a0000000-0000-4000-8000-000000000002\",\"title\":\"לחם\",\"position\":\"a1\",\"is_completed\":false}"),
                  j("{\"id\":\"b0000000-0000-4000-8000-000000000006\",\"section_id\":\"a0000000-0000-4000-8000-000000000004\",\"title\":\"קוד ל-WiFi של האורחים\",\"notes\":\"הרשת: SmartHome-Guest\\nהסיסמה בארון הכניסה\",\"position\":\"a0\",\"is_note\":true}")].compactMap(HTask.init)
+        let noa = "22222222-2222-4222-8222-222222222221", ac = "b0000000-0000-4000-8000-000000000001"
+        demoComments = [
+            .init(id: "e1000000-0000-4000-8000-000000000001", taskID: ac, sectionID: nil, authorID: noa, body: "דיברתי עם הטכנאי, הוא יכול מחר בבוקר. מתאים?", createdAt: day.addingTimeInterval(-5_400)),
+            .init(id: "e1000000-0000-4000-8000-000000000002", taskID: ac, sectionID: nil, authorID: mid, body: "מעולה, אני בבית עד 12", createdAt: day.addingTimeInterval(-4_800)),
+            .init(id: "e1000000-0000-4000-8000-000000000003", taskID: ac, sectionID: nil, authorID: noa, body: "סגרתי איתו ל־9:30 👍", createdAt: day.addingTimeInterval(-1_200))]
+        recentComments = demoComments.sorted { $0.createdAt > $1.createdAt }
         chores = [j("{\"id\":\"c0000000-0000-4000-8000-000000000001\",\"section_id\":\"a0000000-0000-4000-8000-000000000003\",\"title\":\"להוציא את הזבל\",\"emoji\":\"🗑️\",\"freq\":\"daily\",\"interval_n\":1,\"next_due_at\":\"\(f.string(from: day))\",\"position\":\"a0\"}"),
                   j("{\"id\":\"c0000000-0000-4000-8000-000000000002\",\"section_id\":\"a0000000-0000-4000-8000-000000000003\",\"title\":\"לשטוף את הרצפה\",\"emoji\":\"🧽\",\"freq\":\"weekly\",\"interval_n\":1,\"next_due_at\":\"\(yesterday)\",\"position\":\"a1\"}")].compactMap(HChore.init)
         let ymd = DateFormatter(); ymd.dateFormat = "yyyy-MM-dd"; ymd.locale = Locale(identifier: "en_US_POSIX")

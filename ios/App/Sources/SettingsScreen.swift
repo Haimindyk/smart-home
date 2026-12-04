@@ -6,6 +6,8 @@ struct SettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
     var isSheet = false
     @State private var confirmLogout = false
+    @State private var confirmDelete = false
+    @State private var deleteText = ""
     @State private var showGoals = false
     @State private var weightText = ""
     /// The real version and build number from the app bundle, not a hard-coded string.
@@ -44,6 +46,9 @@ struct SettingsScreen: View {
                         divider
                         NavigationLink { FoodLibraryScreen() } label: { row("הספרייה שלי", "books.vertical.fill", Color.proteinBlue, detail: "מועדפים ומתכונים") }
                             .buttonStyle(PressableStyle()).accessibilityIdentifier("food-library")
+                        divider
+                        NavigationLink { BlockedMembersScreen() } label: { row("משתמשים חסומים", "hand.raised.fill", Color.wellnessSecondary, detail: home.blocked.isEmpty ? "אין" : "\(home.blocked.count)") }
+                            .buttonStyle(PressableStyle()).accessibilityIdentifier("blocked-members")
                     }.wellnessCard(padding: 6)
 
                     // Weight
@@ -87,6 +92,8 @@ struct SettingsScreen: View {
                             .disabled(store.loading)
                         Button(role: .destructive) { confirmLogout = true } label: { Label("יציאה מהחשבון", systemImage: "rectangle.portrait.and.arrow.right").frame(maxWidth: .infinity, minHeight: 48) }
                             .buttonStyle(PressableStyle()).foregroundStyle(Color.red).background(Color.red.opacity(0.10), in: Capsule())
+                        Button(role: .destructive) { deleteText = ""; confirmDelete = true } label: { Text("מחיקת החשבון").font(.hb(.subheadline, .semibold)).frame(maxWidth: .infinity, minHeight: 40) }
+                            .buttonStyle(PressableStyle()).foregroundStyle(Color.red).accessibilityIdentifier("delete-account")
                     }
                     Color.clear.frame(height: 24)
                 }.padding(.horizontal, 16).padding(.top, 8)
@@ -95,6 +102,13 @@ struct SettingsScreen: View {
                 .sheet(isPresented: $showGoals) { ProfileGoalsSheet().environmentObject(store) }
                 .confirmationDialog("לצאת מהחשבון?", isPresented: $confirmLogout, titleVisibility: .visible) {
                     Button("יציאה", role: .destructive) { Task { await store.logout() } }
+                }
+                .alert("למחוק את החשבון?", isPresented: $confirmDelete) {
+                    TextField("כתבו: מחיקה", text: $deleteText)
+                    Button("מחיקה לצמיתות", role: .destructive) { Task { _ = await store.deleteAccount() } }.disabled(deleteText.trimmingCharacters(in: .whitespaces) != "מחיקה")
+                    Button("ביטול", role: .cancel) {}
+                } message: {
+                    Text("החשבון שלך יימחק לצמיתות: הפרופיל, קוד הכניסה, נתוני הבריאות והתזונה, האימונים, השיחות עם המאמן וההודעות שכתבת. משימות משותפות של הבית יישארו לשאר בני הבית. אי אפשר לבטל. כדי לאשר, כתבו \"מחיקה\".")
                 }
         }
     }
