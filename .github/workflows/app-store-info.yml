@@ -1,8 +1,9 @@
 name: App Store information
 
 # Fills the App Store and TestFlight pages from the repository: texts (ios/fastlane/metadata), screenshots taken from the
-# app with sample data, the review contact (CI secrets) and the demo sign-in. No binary is uploaded and nothing is submitted.
-# Runs only as a consequence of a merge into main (or a manual dispatch from main).
+# app with sample data, the review contact (CI secrets) and the demo sign-in. No binary is uploaded.
+# When a merge changes ios/fastlane/review-submission.txt (or a manual dispatch asks for it), the newest processed build
+# is then submitted for App Review. Runs only as a consequence of a merge into main (or a manual dispatch from main).
 on:
   push:
     branches: [main]
@@ -14,8 +15,14 @@ on:
       - 'scripts/collect-appstore-screenshots.py'
       - 'scripts/watch-appstore-screenshot.sh'
       - 'ios/App/WatchSources/**'
+      - 'ios/fastlane/review-submission.txt'
       - '.github/workflows/app-store-info.yml'
   workflow_dispatch:
+    inputs:
+      submit:
+        description: Submit the newest processed build for App Review
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,8 +76,25 @@ jobs:
     runs-on: macos-15
     environment: beta
     timeout-minutes: 30
+    outputs:
+      submit: ${{ steps.ask.outputs.submit }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Was a review submission asked for?
+        id: ask
+        env:
+          DISPATCH_SUBMIT: ${{ inputs.submit }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$DISPATCH_SUBMIT" = "true" ]; then echo "submit=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then base="$BEFORE"; else base="HEAD^"; fi
+          if git diff --name-only "$base" HEAD | grep -qx 'ios/fastlane/review-submission.txt'; then
+            echo "submit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "submit=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: appstore-screenshots
@@ -96,4 +120,31 @@ jobs:
           LANG: en_US.UTF-8
           LC_ALL: en_US.UTF-8
         run: bundle exec fastlane app_store_info
+        working-directory: ios/fastlane
+
+  submit:
+    name: Submit for App Review
+    needs: upload
+    if: needs.upload.outputs.submit == 'true'
+    runs-on: macos-15
+    environment: beta
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - name: Install Fastlane
+        run: |
+          rm -f Gemfile.lock
+          bundle install
+        working-directory: ios/fastlane
+      - name: Submit the newest processed build
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.ASC_API_KEY }}
+          LANG: en_US.UTF-8
+          LC_ALL: en_US.UTF-8
+        run: bundle exec fastlane submit_review
         working-directory: ios/fastlane
