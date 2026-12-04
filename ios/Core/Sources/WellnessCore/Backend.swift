@@ -245,12 +245,9 @@ public actor Backend {
     // MARK: Conversations (task_comments): about a task, or about a whole category
     public struct TaskComment: Equatable, Sendable, Identifiable {
         public let id: String, taskID: String?, sectionID: String?, authorID: String, body: String, createdAt: Date
-<<<<<<< HEAD
         public init(id: String, taskID: String?, sectionID: String?, authorID: String, body: String, createdAt: Date) {
             self.id = id; self.taskID = taskID; self.sectionID = sectionID; self.authorID = authorID; self.body = body; self.createdAt = createdAt
         }
-=======
->>>>>>> 60f9dac1702979bcb635bdbacc0d13cbc8f7277a
     }
     /// A conversation's subject: exactly one of a task or a category.
     public enum ChatSubject: Equatable, Sendable {

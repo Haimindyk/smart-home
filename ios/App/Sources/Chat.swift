@@ -37,12 +37,9 @@ struct ChatSheet: View {
     @State private var draft = ""
     @State private var sending = false
     @State private var loaded = false
-<<<<<<< HEAD
     @State private var reporting: Backend.TaskComment?
     @State private var blocking: String?
     @State private var notice: String?
-=======
->>>>>>> 60f9dac1702979bcb635bdbacc0d13cbc8f7277a
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
@@ -71,7 +68,6 @@ struct ChatSheet: View {
             }
             .task(id: home.liveChanges) { if let list = await home.comments(about: target) { comments = list }; loaded = true; home.markSeen(target) }
             .onDisappear { home.markSeen(target) }
-<<<<<<< HEAD
             .confirmationDialog("למה לדווח על ההודעה?", isPresented: Binding(get: { reporting != nil }, set: { if !$0 { reporting = nil } }), titleVisibility: .visible, presenting: reporting) { c in
                 ForEach(["תוכן פוגעני או מטריד", "ספאם", "תוכן לא הולם", "אחר"], id: \.self) { reason in
                     Button(reason) { Task { if await home.report(c, reason: reason) { notice = "תודה. הדיווח התקבל ויטופל תוך 24 שעות." } } }
@@ -81,8 +77,6 @@ struct ChatSheet: View {
                 Button("חסימה", role: .destructive) { Task { await home.setBlocked(id, true); comments.removeAll { $0.authorID == id }; notice = "נחסם. ההודעות שלו לא יוצגו לך ולא תקבל/י ממנו התראות. אפשר לבטל בהגדרות." } }
             } message: { _ in Text("ההודעות שלו יוסתרו ולא תקבל/י ממנו התראות. אפשר לבטל בכל רגע בהגדרות > משתמשים חסומים.") }
             .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) { Button("אישור", role: .cancel) {} }
-=======
->>>>>>> 60f9dac1702979bcb635bdbacc0d13cbc8f7277a
         }
     }
     private var composer: some View {
@@ -112,13 +106,10 @@ struct ChatSheet: View {
         }
         .contextMenu {
             if mine { Button(role: .destructive) { Task { if await home.deleteComment(c) { comments.removeAll { $0.id == c.id } } } } label: { Label("מחיקה", systemImage: "trash") } }
-<<<<<<< HEAD
             else {
                 Button { reporting = c } label: { Label("דיווח על ההודעה", systemImage: "exclamationmark.bubble") }
                 Button(role: .destructive) { blocking = c.authorID } label: { Label("חסימת \(home.member(c.authorID)?.name ?? "המשתמש")", systemImage: "hand.raised") }
             }
-=======
->>>>>>> 60f9dac1702979bcb635bdbacc0d13cbc8f7277a
         }
     }
     private func send() {
