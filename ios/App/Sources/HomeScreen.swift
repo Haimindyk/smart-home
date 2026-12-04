@@ -100,6 +100,7 @@ struct HomeScreen: View {
     @State private var showSettings = false
     @State private var showAssistant = false
     @State private var sectionChat: HSection?
+    @State private var inbox = false
     @State private var showProfile = false
     @State private var broadcasting = false
     @State private var broadcastText = ""
@@ -141,6 +142,7 @@ struct HomeScreen: View {
             } message: { Text("ההודעה תופיע בהיסטוריה ותישלח כהתראה לבני הבית.") }
             .sheet(isPresented: $showProfile) { ProfileEditorSheet().environmentObject(home) }
             .sheet(isPresented: $showAssistant) { AssistantSheet().environmentObject(store).environmentObject(home) }
+            .sheet(isPresented: $inbox) { ChatInboxSheet().environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(item: $sectionChat) { ChatSheet(target: .section($0)).environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(item: $sheet) { which in
                 switch which {
@@ -215,6 +217,16 @@ struct HomeScreen: View {
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.accessibilityLabel("החשבון שלי").accessibilityIdentifier("home-account")
                 iconButton("magnifyingglass", label: "חיפוש", id: "home-search") { sheet = .search }
+                Button { inbox = true } label: {
+                    Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.wellnessInk).frame(width: 44, height: 44)
+                        .overlay(alignment: .topTrailing) {
+                            if home.unreadChats > 0 {
+                                Text("\(home.unreadChats)").font(.system(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(.white)
+                                    .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18).background(Color.fatCoral, in: Capsule()).offset(x: 2, y: 4)
+                            }
+                        }.contentShape(Rectangle())
+                }.buttonStyle(PressableStyle())
+                    .accessibilityLabel(home.unreadChats > 0 ? "שיחות, \(home.unreadChats) חדשות" : "שיחות").accessibilityIdentifier("home-chats")
                 iconButton("sparkles", label: "העוזר של הבית", id: "assistant-button") { showAssistant = true }
                 Menu {
                     Button { sheet = .newSection } label: { Label("מדור חדש", systemImage: "plus.rectangle.on.rectangle") }
@@ -429,6 +441,7 @@ struct TaskPanelBody: View {
     let notesStyle: Bool
     @State private var draft = ""
     @State private var editing: HTask?
+    @State private var chatTask: HTask?
     @State private var showDone = false
     @State private var collapsed: Set<String> = []
     @State private var addingSubFor: String?
@@ -468,6 +481,7 @@ struct TaskPanelBody: View {
                 if showDone { ForEach(done) { row($0, depth: 0) } }
             }
         }.sheet(item: $editing) { TaskEditorSheet(task: $0, section: section).environmentObject(home) }
+        .sheet(item: $chatTask) { ChatSheet(target: .task($0)).environmentObject(home).presentationDragIndicator(.visible) }
     }
     private func subtaskField(_ parent: HTask) -> some View {
         HStack(spacing: 8) {
@@ -481,12 +495,13 @@ struct TaskPanelBody: View {
         TaskRow(task: task, depth: depth, notesStyle: notesStyle, childCount: kids, expanded: !collapsed.contains(task.id),
                 onToggleExpand: { withAnimation(.snappy) { if collapsed.contains(task.id) { collapsed.remove(task.id) } else { collapsed.insert(task.id) } } },
                 onAddSubtask: { withAnimation(.snappy) { addingSubFor = addingSubFor == task.id ? nil : task.id; subDraft = "" } },
-                quiet: section.kind == "shopping") { editing = task }
+                quiet: section.kind == "shopping", onChat: notesStyle ? nil : { chatTask = task }) { editing = task }
             .swipeToDelete { Task { await home.delete(task) } }
             .modifier(ReorderDrag(task: task, enabled: depth == 0 && !task.isCompleted))
             .contextMenu {
                 if !notesStyle { Button { Task { await home.toggle(task) } } label: { Label(task.isCompleted ? "בטל סימון" : "סמן כבוצע", systemImage: "checkmark.circle") } }
                 Button { editing = task } label: { Label("עריכה", systemImage: "pencil") }
+                if !notesStyle { Button { chatTask = task } label: { Label("שיחה על המשימה", systemImage: "bubble.left.and.bubble.right") } }
                 if depth == 0 && !task.isCompleted {
                     Button { Task { await home.move(task, in: section, by: -1) } } label: { Label("הזז למעלה", systemImage: "arrow.up") }
                     Button { Task { await home.move(task, in: section, by: 1) } } label: { Label("הזז למטה", systemImage: "arrow.down") }
@@ -531,6 +546,7 @@ struct TaskRow: View {
     var onAddSubtask: (() -> Void)? = nil
     /// Shopping lists stay quiet: no assignee placeholder or subtask button unless they are used.
     var quiet = false
+    var onChat: (() -> Void)? = nil
     let onOpen: () -> Void
     private static let dayMonth: DateFormatter = { let f = DateFormatter(); f.dateFormat = "d/M"; return f }()
     var body: some View {
@@ -560,6 +576,21 @@ struct TaskRow: View {
             }.buttonStyle(.plain).accessibilityIdentifier("task-open-\(task.id)")
             TaskExtrasStrip(task: task)
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if let onChat, let thread = home.chatThread(forTask: task.id) {
+                // A conversation on the task: visible on the row, with its size and a dot when something new arrived.
+                Button(action: onChat) {
+                    HStack(spacing: 3) {
+                        Image(systemName: thread.unread ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right").font(.system(size: 12, weight: .semibold))
+                        Text("\(thread.count)").font(.hb(.caption, .bold)).monospacedDigit()
+                    }
+                    .foregroundStyle(thread.unread ? Color.wellnessOnPrimary : Color.proteinBlue)
+                    .padding(.horizontal, 8).frame(height: 26)
+                    .background(thread.unread ? Color.fatCoral : Color.proteinBlue.opacity(0.12), in: Capsule())
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(thread.unread ? "שיחה, \(thread.count) הודעות, יש חדשות" : "שיחה, \(thread.count) הודעות")
+                    .accessibilityIdentifier("task-chat-\(task.id)")
+            }
             if !task.assigneeIDs.isEmpty || (!notesStyle && !quiet) {
                 AssigneeButton(currentID: task.assigneeIDs.first, size: 30, ids: task.assigneeIDs, badge: true) { id in Task { await home.setAssignee(task, to: id) } }.accessibilityIdentifier("task-assignee-\(task.id)")
             }

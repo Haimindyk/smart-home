@@ -264,6 +264,17 @@ public actor Backend {
             return TaskComment(id: id, taskID: row["task_id"].stringValue, sectionID: row["section_id"].stringValue, authorID: author, body: body, createdAt: at)
         }
     }
+    /// The latest messages across every conversation the member can see (for counts, previews and unread marks).
+    public func recentComments(owner: String, limit: Int = 300) async throws -> [TaskComment] {
+        let (data, status) = try await authorized("/rest/v1/task_comments", expectedOwner: owner,
+                                                  query: [.init(name: "select", value: "id,task_id,section_id,author_id,body,created_at"), .init(name: "order", value: "created_at.desc"), .init(name: "limit", value: String(limit))])
+        guard status == 200 else { throw BackendError.server(status) }
+        return try json(data).arrayValue.compactMap { row in
+            guard let id = row["id"].stringValue, let author = row["author_id"].stringValue,
+                  let body = row["body"].stringValue, let at = Self.parseTimestamp(row["created_at"].stringValue) else { return nil }
+            return TaskComment(id: id, taskID: row["task_id"].stringValue, sectionID: row["section_id"].stringValue, authorID: author, body: body, createdAt: at)
+        }
+    }
     /// Posts a message on a task as the signed-in member; the server pushes it to the people on the task.
     public func addTaskComment(taskID: String, authorID: String, body: String, owner: String) async throws {
         try await addComment(about: .task(taskID), authorID: authorID, body: body, mentions: [], owner: owner)

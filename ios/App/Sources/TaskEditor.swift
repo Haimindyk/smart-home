@@ -25,7 +25,6 @@ struct TaskEditorSheet: View {
     @State private var pickingDate = false
     @State private var editingReminders = false
     @State private var chatting = false
-    @State private var commentCount = 0
 
     private var isInfo: Bool { section.kind == "info" }
 
@@ -38,6 +37,7 @@ struct TaskEditorSheet: View {
                     let links = Links.urls(in: notes)
                     if !links.isEmpty { NoteLinkChips(urls: links).accessibilityIdentifier("task-note-links") }
                 }
+                if !isInfo { chatCard }
                 if !isInfo {
                     Section {
                         DetailRow(icon: "calendar", tint: .proteinBlue, title: "מועד", value: TaskDates.summary(hasDue ? due : nil, hasDue && hasEnd ? dueEnd : nil) ?? "ללא") { pickingDate = true }
@@ -60,29 +60,48 @@ struct TaskEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("שמירה") { Task { await save() } }.bold().disabled(title.trimmingCharacters(in: .whitespaces).isEmpty) }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    if !isInfo {
-                        Button { chatting = true } label: {
-                            Label(commentCount > 0 ? "שיחה · \(commentCount)" : "שיחה", systemImage: commentCount > 0 ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
-                                .labelStyle(.titleAndIcon)
-                        }.accessibilityIdentifier("task-chat-open")
-                    }
-                    Spacer()
-                    moreMenu
-                }
+                ToolbarItemGroup(placement: .bottomBar) { Spacer(); moreMenu }
             }
             .confirmationDialog("למחוק?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { Task { await home.delete(task); dismiss() } } }
             .sheet(isPresented: $pickingDate) {
                 TaskDateSheet(hasDue: $hasDue, due: $due, hasEnd: $hasEnd, dueEnd: $dueEnd).presentationDetents([.large]).presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $editingReminders) { TaskReminderSheet(task: task).environmentObject(home).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
-            .sheet(isPresented: $chatting, onDismiss: { Task { await loadCommentCount() } }) { ChatSheet(target: .task(task)).environmentObject(home).presentationDragIndicator(.visible) }
+            .sheet(isPresented: $chatting) { ChatSheet(target: .task(task)).environmentObject(home).presentationDragIndicator(.visible) }
             .onAppear(perform: load)
-            .task { await home.loadReminders(); await loadCommentCount() }
+            .task { await home.loadReminders() }
         }
     }
 
     // MARK: Rows
+
+    /// The conversation, right under the title: the latest message, or an invitation to ask.
+    private var chatCard: some View {
+        let thread = home.chatThread(forTask: task.id)
+        return Section {
+            Button { chatting = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "bubble.left.and.bubble.right.fill").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .background(LinearGradient(colors: [Color.proteinBlue, Color.proteinBlue.opacity(0.7)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(alignment: .topTrailing) { if thread?.unread == true { Circle().fill(Color.fatCoral).frame(width: 12, height: 12).overlay(Circle().stroke(Color.wellnessCard, lineWidth: 2)).offset(x: 3, y: -3) } }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("שיחה על המשימה").font(.hb(.subheadline, .bold)).foregroundStyle(Color.wellnessInk)
+                            if let thread { Text("\(thread.count)").font(.hb(.caption2, .bold)).foregroundStyle(Color.proteinBlue).padding(.horizontal, 6).padding(.vertical, 1).background(Color.proteinBlue.opacity(0.12), in: Capsule()) }
+                        }
+                        if let last = thread?.last {
+                            Text("\(home.member(last.authorID)?.name ?? ""): \(last.body)").font(.hb(.footnote)).foregroundStyle(thread?.unread == true ? Color.wellnessInk : Color.wellnessSecondary).lineLimit(1)
+                        } else {
+                            Text("שאלה או עדכון? מי שעל המשימה יקבל התראה").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.left").font(.caption.weight(.semibold)).foregroundStyle(Color.wellnessSecondary.opacity(0.6))
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("task-chat-open")
+        }
+    }
 
     private var priorityRow: some View {
         Menu {
@@ -160,9 +179,6 @@ struct TaskEditorSheet: View {
         case 1: return ReminderText.describe(myReminders[0])
         default: return "\(myReminders.count) תזכורות"
         }
-    }
-    private func loadCommentCount() async {
-        if let loaded = await home.comments(for: task) { commentCount = loaded.count }
     }
     private func load() {
         title = task.title; notes = task.notes ?? ""; priority = task.priority ?? 0

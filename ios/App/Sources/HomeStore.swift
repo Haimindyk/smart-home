@@ -78,6 +78,7 @@ final class HomeStore: ObservableObject {
             async let pn = backend.householdRows(table: "ai_private_messages", owner: owner, filters: [.init(name: "member_id", value: "eq.\(app.session?.member ?? "")"), .init(name: "read_at", value: "is.null")], order: "created_at.desc", limit: 20, singlePage: true)
             let result = try await (s, t, c, e, m)
             let assistant = (try? await (sg, pn)) ?? ([], [])
+            await loadRecentComments()     // counts and unread marks; quiet on failure
             let files = (try? await backend.householdRows(table: "attachments", owner: owner, order: "created_at.asc")) ?? []
             guard request == revision, app.session?.owner == owner else { return }
             snapshotFile.save(HouseholdSnapshot(owner: owner, sections: result.0, tasks: result.1, chores: result.2, events: result.3, members: result.4))
@@ -111,7 +112,7 @@ final class HomeStore: ObservableObject {
     }
     private var retryingQuietly = false
     func reset() {
-        revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; selectedSectionID = nil; error = nil
+        revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; selectedSectionID = nil; error = nil
         stopRealtime(); realtime = nil; reminders = [:]
         snapshotFile.remove()   // household data does not stay on the phone after signing out
     }
@@ -197,6 +198,42 @@ final class HomeStore: ObservableObject {
     @Published private(set) var liveChanges = 0
 
     // MARK: Task conversation
+    // MARK: Conversations overview: counts on task rows, the inbox, unread marks
+    /// Newest first, across every conversation.
+    @Published private(set) var recentComments: [Backend.TaskComment] = []
+    /// When this phone last opened each conversation ("t-<id>" / "s-<id>").
+    @Published private var chatSeen: [String: Date] = (UserDefaults.standard.dictionary(forKey: "chat.seen.v1") as? [String: Date]) ?? [:]
+    /// Messages from before the first time this ran are not "new".
+    private let chatBaseline: Date = {
+        if let saved = UserDefaults.standard.object(forKey: "chat.baseline.v1") as? Date { return saved }
+        let now = Date(); UserDefaults.standard.set(now, forKey: "chat.baseline.v1"); return now
+    }()
+    struct ChatThread: Identifiable {
+        let key: String; let taskID: String?; let sectionID: String?; let count: Int; let last: Backend.TaskComment; let unread: Bool
+        var id: String { key }
+    }
+    private static func threadKey(_ c: Backend.TaskComment) -> String { c.taskID.map { "t-" + $0 } ?? "s-" + (c.sectionID ?? "") }
+    var chatThreads: [ChatThread] {
+        var grouped: [String: [Backend.TaskComment]] = [:]
+        for c in recentComments { grouped[Self.threadKey(c), default: []].append(c) }
+        return grouped.compactMap { key, list -> ChatThread? in
+            guard let last = list.max(by: { $0.createdAt < $1.createdAt }) else { return nil }
+            let seen = max(chatSeen[key] ?? .distantPast, chatBaseline)
+            let unread = list.contains { $0.authorID != me?.id && $0.createdAt > seen }
+            return ChatThread(key: key, taskID: last.taskID, sectionID: last.sectionID, count: list.count, last: last, unread: unread)
+        }.sorted { $0.last.createdAt > $1.last.createdAt }
+    }
+    func chatThread(forTask id: String) -> ChatThread? { chatThreads.first { $0.taskID == id } }
+    var unreadChats: Int { chatThreads.filter(\.unread).count }
+    func markSeen(_ target: ChatTarget) {
+        chatSeen[target.id] = Date()
+        UserDefaults.standard.set(chatSeen, forKey: "chat.seen.v1")
+    }
+    func loadRecentComments() async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        if let list = try? await backend.recentComments(owner: owner), app.session?.owner == owner { recentComments = list }
+    }
+
     func comments(for task: HTask) async -> [Backend.TaskComment]? { await comments(about: .task(task)) }
     func comments(about target: ChatTarget) async -> [Backend.TaskComment]? {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
@@ -205,7 +242,10 @@ final class HomeStore: ObservableObject {
     func postComment(_ body: String, on task: HTask) async -> Bool { await postComment(body, about: .task(task)) }
     func postComment(_ body: String, about target: ChatTarget, mentions: [String] = []) async -> Bool {
         guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
-        do { try await backend.addComment(about: target.subject, authorID: me.id, body: body, mentions: mentions.filter { $0 != me.id }, owner: owner); return true }
+        do {
+            try await backend.addComment(about: target.subject, authorID: me.id, body: body, mentions: mentions.filter { $0 != me.id }, owner: owner)
+            markSeen(target); await loadRecentComments(); return true
+        }
         catch { self.error = "לא הצלחנו לשלוח את ההודעה. בדקו חיבור ונסו שוב."; return false }
     }
     func deleteComment(_ comment: Backend.TaskComment) async -> Bool {

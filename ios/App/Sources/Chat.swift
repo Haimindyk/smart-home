@@ -63,7 +63,8 @@ struct ChatSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("סגירה") { dismiss() } }
             }
-            .task(id: home.liveChanges) { if let list = await home.comments(about: target) { comments = list }; loaded = true }
+            .task(id: home.liveChanges) { if let list = await home.comments(about: target) { comments = list }; loaded = true; home.markSeen(target) }
+            .onDisappear { home.markSeen(target) }
         }
     }
     private var composer: some View {
@@ -105,6 +106,74 @@ struct ChatSheet: View {
             }
             sending = false
         }
+    }
+}
+
+// MARK: - Inbox
+
+/// Every conversation, newest first, with what is new. Opened from the bubble icon at the top of the home screen.
+struct ChatInboxSheet: View {
+    @EnvironmentObject private var home: HomeStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var open: ChatTarget?
+    @State private var starting = false
+    @State private var nextChat: ChatTarget?
+    private func target(_ thread: HomeStore.ChatThread) -> ChatTarget? {
+        if let id = thread.taskID { return home.tasks.first { $0.id == id }.map { .task($0) } }
+        if let id = thread.sectionID { return home.sections.first { $0.id == id }.map { .section($0) } }
+        return nil
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button { starting = true } label: {
+                        Label("שיחה חדשה", systemImage: "square.and.pencil").font(.hb(.body, .semibold)).foregroundStyle(Color.wellnessPrimary)
+                    }.accessibilityIdentifier("inbox-new-chat")
+                }
+                let threads = home.chatThreads.filter { target($0) != nil }
+                if threads.isEmpty {
+                    Section {
+                        ContentUnavailableView("אין עדיין שיחות", systemImage: "bubble.left.and.bubble.right",
+                                               description: Text("שואלים את בני הבית על משימה או קטגוריה, והם עונים כאן. הם מקבלים התראה מיד."))
+                    }
+                } else {
+                    Section {
+                        ForEach(threads) { thread in
+                            if let t = target(thread) {
+                                Button { open = t } label: { row(thread, t) }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .wellnessList().navigationTitle("שיחות").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("סגירה") { dismiss() } } }
+            .refreshable { await home.loadRecentComments() }
+            .task { await home.loadRecentComments() }
+            .sheet(item: $open) { ChatSheet(target: $0).environmentObject(home).presentationDragIndicator(.visible) }
+            .sheet(isPresented: $starting, onDismiss: { if let t = nextChat { nextChat = nil; open = t } }) {
+                NewChatSheet { nextChat = $0 }.environmentObject(home).presentationDragIndicator(.visible)
+            }
+        }
+    }
+    private func row(_ thread: HomeStore.ChatThread, _ target: ChatTarget) -> some View {
+        HStack(spacing: 12) {
+            MemberAvatar(member: home.member(thread.last.authorID), size: 44)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(target.title).font(.hb(.subheadline, thread.unread ? .bold : .semibold)).foregroundStyle(Color.wellnessInk).lineLimit(1)
+                    Spacer()
+                    Text(thread.last.createdAt.formatted(.relative(presentation: .named))).font(.hb(.caption2)).foregroundStyle(thread.unread ? Color.fatCoral : Color.wellnessSecondary)
+                }
+                HStack {
+                    Text("\(home.member(thread.last.authorID)?.name ?? ""): \(thread.last.body)").font(.hb(.footnote)).foregroundStyle(thread.unread ? Color.wellnessInk : Color.wellnessSecondary).lineLimit(2)
+                    Spacer()
+                    if thread.unread { Circle().fill(Color.fatCoral).frame(width: 10, height: 10) }
+                }
+                Text(target.kindLabel).font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary)
+            }
+        }.padding(.vertical, 4).contentShape(Rectangle())
     }
 }
 
