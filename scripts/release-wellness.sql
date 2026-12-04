@@ -163,3 +163,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261202140000','reminder_proposals',array['Applied from reviewed Git merge; see repository migration 20261202140000_reminder_proposals.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261204100000') as chat_recipients_applied \gset
+\if :chat_recipients_applied
+\echo 'Chat recipients already applied.'
+\else
+\ir ../supabase/migrations/20261204100000_chat_recipients.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261204100000','chat_recipients',array['Applied from reviewed Git merge; see repository migration 20261204100000_chat_recipients.sql']);
+\endif

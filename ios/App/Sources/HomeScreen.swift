@@ -99,6 +99,7 @@ struct HomeScreen: View {
     @EnvironmentObject private var home: HomeStore
     @State private var showSettings = false
     @State private var showAssistant = false
+    @State private var sectionChat: HSection?
     @State private var showProfile = false
     @State private var broadcasting = false
     @State private var broadcastText = ""
@@ -140,6 +141,7 @@ struct HomeScreen: View {
             } message: { Text("ההודעה תופיע בהיסטוריה ותישלח כהתראה לבני הבית.") }
             .sheet(isPresented: $showProfile) { ProfileEditorSheet().environmentObject(home) }
             .sheet(isPresented: $showAssistant) { AssistantSheet().environmentObject(store).environmentObject(home) }
+            .sheet(item: $sectionChat) { ChatSheet(target: .section($0)).environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(item: $sheet) { which in
                 switch which {
                 case .search: SearchSheet().environmentObject(home)
@@ -217,6 +219,7 @@ struct HomeScreen: View {
                 Menu {
                     Button { sheet = .newSection } label: { Label("מדור חדש", systemImage: "plus.rectangle.on.rectangle") }
                     if let current = home.currentSection { Button { sheet = .editSection(current) } label: { Label("עריכת המדור", systemImage: "pencil") } }
+                    if let current = home.currentSection { Button { sectionChat = current } label: { Label("שיחה על הקטגוריה", systemImage: "bubble.left.and.bubble.right") } }
                     Button { sheet = .arrange } label: { Label("סידור מדורים", systemImage: "arrow.up.arrow.down") }.disabled(home.sections.count < 2)
                     Button { sheet = .history } label: { Label("היסטוריה", systemImage: "clock.arrow.circlepath") }
                     Button { sheet = .members } label: { Label("בני הבית", systemImage: "person.2") }

@@ -242,27 +242,41 @@ public actor Backend {
         return board
     }
 
-    // MARK: Task conversation (task_comments)
+    // MARK: Conversations (task_comments): about a task, or about a whole category
     public struct TaskComment: Equatable, Sendable, Identifiable {
-        public let id: String, taskID: String, authorID: String, body: String, createdAt: Date
+        public let id: String, taskID: String?, sectionID: String?, authorID: String, body: String, createdAt: Date
     }
-    public func taskComments(taskID: String, owner: String) async throws -> [TaskComment] {
-        guard UUID(uuidString: taskID) != nil else { throw BackendError.invalidResponse }
+    /// A conversation's subject: exactly one of a task or a category.
+    public enum ChatSubject: Equatable, Sendable {
+        case task(String), section(String)
+        var column: String { if case .task = self { return "task_id" }; return "section_id" }
+        var id: String { switch self { case .task(let id), .section(let id): return id } }
+    }
+    public func taskComments(taskID: String, owner: String) async throws -> [TaskComment] { try await comments(about: .task(taskID), owner: owner) }
+    public func comments(about subject: ChatSubject, owner: String) async throws -> [TaskComment] {
+        guard UUID(uuidString: subject.id) != nil else { throw BackendError.invalidResponse }
         let (data, status) = try await authorized("/rest/v1/task_comments", expectedOwner: owner,
-                                                  query: [.init(name: "select", value: "id,task_id,author_id,body,created_at"), .init(name: "task_id", value: "eq.\(taskID)"), .init(name: "order", value: "created_at.asc"), .init(name: "limit", value: "200")])
+                                                  query: [.init(name: "select", value: "id,task_id,section_id,author_id,body,created_at"), .init(name: subject.column, value: "eq.\(subject.id)"), .init(name: "order", value: "created_at.asc"), .init(name: "limit", value: "200")])
         guard status == 200 else { throw BackendError.server(status) }
         return try json(data).arrayValue.compactMap { row in
-            guard let id = row["id"].stringValue, let task = row["task_id"].stringValue, let author = row["author_id"].stringValue,
+            guard let id = row["id"].stringValue, let author = row["author_id"].stringValue,
                   let body = row["body"].stringValue, let at = Self.parseTimestamp(row["created_at"].stringValue) else { return nil }
-            return TaskComment(id: id, taskID: task, authorID: author, body: body, createdAt: at)
+            return TaskComment(id: id, taskID: row["task_id"].stringValue, sectionID: row["section_id"].stringValue, authorID: author, body: body, createdAt: at)
         }
     }
     /// Posts a message on a task as the signed-in member; the server pushes it to the people on the task.
     public func addTaskComment(taskID: String, authorID: String, body: String, owner: String) async throws {
+        try await addComment(about: .task(taskID), authorID: authorID, body: body, mentions: [], owner: owner)
+    }
+    /// Posts a message about a task or a category. `mentions` are the members the writer picked: they get the push
+    /// too (with the task's people and the thread's earlier writers).
+    public func addComment(about subject: ChatSubject, authorID: String, body: String, mentions: [String], owner: String) async throws {
         let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard UUID(uuidString: taskID) != nil, UUID(uuidString: authorID) != nil, !text.isEmpty, text.count <= 2000 else { throw BackendError.invalidResponse }
-        let (_, status) = try await authorized("/rest/v1/task_comments", method: "POST", expectedOwner: owner,
-                                               body: .object(["task_id": .string(taskID), "author_id": .string(authorID), "body": .string(text)]))
+        guard UUID(uuidString: subject.id) != nil, UUID(uuidString: authorID) != nil, !text.isEmpty, text.count <= 2000,
+              mentions.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw BackendError.invalidResponse }
+        var fields: [String: JSONValue] = [subject.column: .string(subject.id), "author_id": .string(authorID), "body": .string(text)]
+        if !mentions.isEmpty { fields["mentions"] = .array(mentions.map { .string($0) }) }
+        let (_, status) = try await authorized("/rest/v1/task_comments", method: "POST", expectedOwner: owner, body: .object(fields))
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
     public func deleteTaskComment(id: String, owner: String) async throws {

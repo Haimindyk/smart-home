@@ -19,7 +19,11 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound, .list] }
     /// "בוצע" / "הזכר לי בעוד שעה" on a reminder.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        _ = await TaskReminderActions.handle(response)
+        if await TaskReminderActions.handle(response) { return }
+        // A message: open its conversation.
+        let info = response.notification.request.content.userInfo
+        if let id = info["chat_task_id"] as? String, !id.isEmpty { await MainActor.run { ChatRouter.shared.route = .task(id) } }
+        else if let id = info["chat_section_id"] as? String, !id.isEmpty { await MainActor.run { ChatRouter.shared.route = .section(id) } }
     }
 }
 

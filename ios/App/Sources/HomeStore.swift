@@ -197,13 +197,15 @@ final class HomeStore: ObservableObject {
     @Published private(set) var liveChanges = 0
 
     // MARK: Task conversation
-    func comments(for task: HTask) async -> [Backend.TaskComment]? {
+    func comments(for task: HTask) async -> [Backend.TaskComment]? { await comments(about: .task(task)) }
+    func comments(about target: ChatTarget) async -> [Backend.TaskComment]? {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
-        return try? await backend.taskComments(taskID: task.id, owner: owner)
+        return try? await backend.comments(about: target.subject, owner: owner)
     }
-    func postComment(_ body: String, on task: HTask) async -> Bool {
+    func postComment(_ body: String, on task: HTask) async -> Bool { await postComment(body, about: .task(task)) }
+    func postComment(_ body: String, about target: ChatTarget, mentions: [String] = []) async -> Bool {
         guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
-        do { try await backend.addTaskComment(taskID: task.id, authorID: me.id, body: body, owner: owner); return true }
+        do { try await backend.addComment(about: target.subject, authorID: me.id, body: body, mentions: mentions.filter { $0 != me.id }, owner: owner); return true }
         catch { self.error = "לא הצלחנו לשלוח את ההודעה. בדקו חיבור ונסו שוב."; return false }
     }
     func deleteComment(_ comment: Backend.TaskComment) async -> Bool {

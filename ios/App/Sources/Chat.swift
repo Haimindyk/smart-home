@@ -1,0 +1,299 @@
+import SwiftUI
+import WellnessCore
+
+/// What a conversation is about: one task, or a whole category.
+enum ChatTarget: Identifiable, Equatable {
+    case task(HTask), section(HSection)
+    var id: String { switch self { case .task(let t): "t-" + t.id; case .section(let s): "s-" + s.id } }
+    var subject: Backend.ChatSubject { switch self { case .task(let t): .task(t.id); case .section(let s): .section(s.id) } }
+    var title: String {
+        switch self {
+        case .task(let t): [t.emoji, t.title].compactMap { $0 }.joined(separator: " ")
+        case .section(let s): [s.emoji, s.name].compactMap { $0 }.joined(separator: " ")
+        }
+    }
+    var kindLabel: String { if case .task = self { return "משימה" }; return "קטגוריה" }
+}
+
+/// A conversation to open from a notification tap (ids only; resolved once the household data is loaded).
+enum ChatRoute: Equatable { case task(String), section(String) }
+
+@MainActor
+final class ChatRouter: ObservableObject {
+    static let shared = ChatRouter()
+    @Published var route: ChatRoute?
+}
+
+// MARK: - A conversation
+
+/// A conversation, like a messages thread. Recipients picked when it started got a push; anyone on it can answer.
+struct ChatSheet: View {
+    @EnvironmentObject private var home: HomeStore
+    @Environment(\.dismiss) private var dismiss
+    let target: ChatTarget
+    /// Members to notify with the next message (only for a conversation just started from the "+" menu).
+    var mentions: [String] = []
+    @State private var comments: [Backend.TaskComment] = []
+    @State private var draft = ""
+    @State private var sending = false
+    @State private var loaded = false
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        if loaded && comments.isEmpty {
+                            ContentUnavailableView("אין עדיין הודעות", systemImage: "bubble.left.and.bubble.right",
+                                                   description: Text("כתבו שאלה או עדכון. מי שקשור ל\(target.kindLabel) יקבל התראה מיד."))
+                                .padding(.top, 40)
+                        }
+                        ForEach(comments) { c in bubble(c).id(c.id) }
+                    }.padding(16)
+                }
+                .onChange(of: comments.count) { _, _ in if let last = comments.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } } }
+            }
+            .safeAreaInset(edge: .bottom) { composer }
+            .wellnessScreen().navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 0) {
+                        Text(target.title).font(.hb(.headline, .semibold)).lineLimit(1)
+                        Text("שיחה על ה\(target.kindLabel)").font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("סגירה") { dismiss() } }
+            }
+            .task(id: home.liveChanges) { if let list = await home.comments(about: target) { comments = list }; loaded = true }
+        }
+    }
+    private var composer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("הודעה…", text: $draft, axis: .vertical).lineLimit(1...4)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.wellnessHairline))
+                .accessibilityIdentifier("task-chat-field")
+            Button { send() } label: {
+                Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(Color.wellnessOnPrimary).frame(width: 40, height: 40).background(Color.wellnessPrimary, in: Circle())
+            }.disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("שליחה").accessibilityIdentifier("task-chat-send")
+        }.padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
+    }
+    private func bubble(_ c: Backend.TaskComment) -> some View {
+        let mine = c.authorID == home.me?.id
+        return HStack(alignment: .bottom, spacing: 8) {
+            if mine { Spacer(minLength: 40) } else { MemberAvatar(member: home.member(c.authorID), size: 28) }
+            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                if !mine { Text(home.member(c.authorID)?.name ?? "?").font(.hb(.caption2, .semibold)).foregroundStyle(Color.wellnessSecondary) }
+                Text(Links.attributed(c.body)).font(.hb(.body)).foregroundStyle(mine ? Color.wellnessOnPrimary : Color.wellnessInk).tint(mine ? Color.wellnessOnPrimary : Color.wellnessPrimary)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(mine ? Color.wellnessPrimary : Color.wellnessCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                Text(c.createdAt.formatted(.relative(presentation: .named))).font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary)
+            }
+            if !mine { Spacer(minLength: 40) }
+        }
+        .contextMenu {
+            if mine { Button(role: .destructive) { Task { if await home.deleteComment(c) { comments.removeAll { $0.id == c.id } } } } label: { Label("מחיקה", systemImage: "trash") } }
+        }
+    }
+    private func send() {
+        let text = draft
+        sending = true
+        Task {
+            if await home.postComment(text, about: target, mentions: mentions) {
+                draft = ""
+                if let list = await home.comments(about: target) { comments = list }
+            }
+            sending = false
+        }
+    }
+}
+
+// MARK: - Starting a conversation
+
+/// "+" → "שיחה": pick who to ask, tag a task or a category, write. The people picked get a push and can answer.
+struct NewChatSheet: View {
+    @EnvironmentObject private var home: HomeStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var recipients: Set<String> = []
+    @State private var target: ChatTarget?
+    @State private var text = ""
+    @State private var sending = false
+    @State private var picking = false
+    /// Called after sending, with the conversation to open.
+    var onSent: (ChatTarget) -> Void = { _ in }
+
+    private var others: [HMember] { home.members.filter { $0.id != home.me?.id } }
+    private var subjectIcon: String {
+        switch target { case .task?: "checklist"; case .section?: "folder"; case nil: "tag" }
+    }
+    private var canSend: Bool { target != nil && !recipients.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !sending }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    step(1, "למי?") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 14) {
+                                ForEach(others) { m in
+                                    let on = recipients.contains(m.id)
+                                    Button { withAnimation(.snappy) { if on { recipients.remove(m.id) } else { recipients.insert(m.id) } } } label: {
+                                        VStack(spacing: 6) {
+                                            MemberAvatar(member: m, size: 52)
+                                                .overlay(alignment: .bottomTrailing) { if on { Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(.white, Color.wellnessPrimary).offset(x: 4, y: 4) } }
+                                                .overlay(Circle().strokeBorder(on ? Color.wellnessPrimary : .clear, lineWidth: 3).padding(-4))
+                                            Text(m.name).font(.hb(.caption, on ? .bold : .regular)).foregroundStyle(Color.wellnessInk).lineLimit(1)
+                                        }.frame(minWidth: 64)
+                                    }.buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : []).sensoryFeedback(.selection, trigger: on)
+                                }
+                                if others.count > 1 {
+                                    Button { withAnimation(.snappy) { recipients = recipients.count == others.count ? [] : Set(others.map(\.id)) } } label: {
+                                        VStack(spacing: 6) {
+                                            Image(systemName: "person.3.fill").font(.title3).foregroundStyle(Color.wellnessInk).frame(width: 52, height: 52).background(Color.wellnessCard, in: Circle())
+                                            Text("כולם").font(.hb(.caption)).foregroundStyle(Color.wellnessInk)
+                                        }.frame(minWidth: 64)
+                                    }.buttonStyle(.plain)
+                                }
+                            }.padding(.vertical, 6).padding(.horizontal, 4)
+                        }
+                    }
+                    step(2, "על מה?") {
+                        Button { picking = true } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: subjectIcon)
+                                    .font(.headline).foregroundStyle(Color.proteinBlue).frame(width: 40, height: 40).background(Color.proteinBlue.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(target?.title ?? "תייגו משימה או קטגוריה").font(.hb(.body, target == nil ? .regular : .semibold)).foregroundStyle(target == nil ? Color.wellnessSecondary : Color.wellnessInk).lineLimit(1)
+                                    if let target { Text(target.kindLabel).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary) }
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.left").font(.caption.weight(.semibold)).foregroundStyle(Color.wellnessSecondary)
+                            }.wellnessCard(padding: 12)
+                        }.buttonStyle(PressableStyle()).accessibilityIdentifier("new-chat-subject")
+                    }
+                    step(3, "מה לכתוב?") {
+                        TextField("למשל: מי לוקח את זה השבוע?", text: $text, axis: .vertical).lineLimit(3...8)
+                            .padding(14).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.wellnessHairline))
+                            .accessibilityIdentifier("new-chat-text")
+                    }
+                }.padding(20)
+            }
+            .wellnessScreen().navigationTitle("שיחה חדשה").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("שליחה") { send() }.bold().disabled(!canSend).accessibilityIdentifier("new-chat-send") }
+            }
+            .sheet(isPresented: $picking) { SubjectPicker(selection: $target).environmentObject(home).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
+        }
+    }
+
+    private func step<Content: View>(_ number: Int, _ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("\(number)").font(.hb(.caption, .bold)).foregroundStyle(Color.wellnessOnPrimary).frame(width: 22, height: 22).background(Color.wellnessPrimary, in: Circle())
+                Text(title).font(.hb(.headline, .bold))
+            }
+            content()
+        }
+    }
+
+    private func send() {
+        guard let target, canSend else { return }
+        sending = true
+        Task {
+            if await home.postComment(text, about: target, mentions: Array(recipients)) { dismiss(); onSent(target) }
+            sending = false
+        }
+    }
+}
+
+/// Search and pick the task or category a conversation is about.
+private struct SubjectPicker: View {
+    @EnvironmentObject private var home: HomeStore
+    @Environment(\.dismiss) private var dismiss
+    @Binding var selection: ChatTarget?
+    @State private var query = ""
+    private var openTasks: [HTask] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return home.tasks.filter { !$0.isCompleted && $0.parentID == nil && (q.isEmpty || $0.title.localizedCaseInsensitiveContains(q)) }
+            .sorted { ($0.dueAt ?? .distantFuture) < ($1.dueAt ?? .distantFuture) }.prefix(40).map { $0 }
+    }
+    private var sections: [HSection] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return home.sections.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                if !sections.isEmpty {
+                    Section("קטגוריות") {
+                        ForEach(sections) { s in
+                            Button { selection = .section(s); dismiss() } label: {
+                                Label { Text(s.name).foregroundStyle(Color.wellnessInk) } icon: { Text(s.emoji ?? "📁") }
+                            }
+                        }
+                    }
+                }
+                if !openTasks.isEmpty {
+                    Section("משימות פתוחות") {
+                        ForEach(openTasks) { t in
+                            Button { selection = .task(t); dismiss() } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text([t.emoji, t.title].compactMap { $0 }.joined(separator: " ")).foregroundStyle(Color.wellnessInk)
+                                    Text(home.sections.first { $0.id == t.sectionID }?.name ?? "").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "חיפוש")
+            .wellnessList().navigationTitle("על מה?").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } } }
+        }
+    }
+}
+
+// MARK: - The home "+" menu
+
+enum HomeAddChoice: Identifiable { case task, section, chat, assistant; var id: Self { self } }
+
+/// The home "+" opens these four tiles.
+struct HomeAddMenu: View {
+    @Environment(\.dismiss) private var dismiss
+    let choose: (HomeAddChoice) -> Void
+    private let tiles: [(HomeAddChoice, String, String, String, Color)] = [
+        (.task, "משימה חדשה", "להוסיף משהו לעשות או לקנות", "checklist", .proteinBlue),
+        (.section, "קטגוריה חדשה", "רשימה חדשה לבית או לך", "square.grid.2x2.fill", .carbsGold),
+        (.chat, "שיחה", "לשאול מישהו על משימה או קטגוריה", "bubble.left.and.bubble.right.fill", .fatCoral),
+        (.assistant, "ג׳סיקה", "העוזרת האישית שלך", "sparkles", .kcalAmber),
+    ]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("מה מוסיפים?").font(.hb(.title2, .bold)).padding(.horizontal, 4)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                ForEach(tiles, id: \.1) { tile in
+                    Button { choose(tile.0); dismiss() } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Image(systemName: tile.3).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
+                                .frame(width: 48, height: 48)
+                                .background(LinearGradient(colors: [tile.4, tile.4.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            Spacer(minLength: 0)
+                            Text(tile.1).font(.hb(.headline, .bold)).foregroundStyle(Color.wellnessInk)
+                            Text(tile.2).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).lineLimit(2).multilineTextAlignment(.leading)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
+                        .padding(14)
+                        .background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(tile.4.opacity(0.25), lineWidth: 1))
+                        .shadow(color: tile.4.opacity(0.12), radius: 10, y: 4)
+                    }.buttonStyle(PressableStyle()).accessibilityIdentifier("add-menu-\(String(describing: tile.0))")
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color.wellnessCanvas.ignoresSafeArea())
+    }
+}

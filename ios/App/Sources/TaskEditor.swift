@@ -76,7 +76,7 @@ struct TaskEditorSheet: View {
                 TaskDateSheet(hasDue: $hasDue, due: $due, hasEnd: $hasEnd, dueEnd: $dueEnd).presentationDetents([.large]).presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $editingReminders) { TaskReminderSheet(task: task).environmentObject(home).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
-            .sheet(isPresented: $chatting, onDismiss: { Task { await loadCommentCount() } }) { TaskChatSheet(task: task).environmentObject(home).presentationDragIndicator(.visible) }
+            .sheet(isPresented: $chatting, onDismiss: { Task { await loadCommentCount() } }) { ChatSheet(target: .task(task)).environmentObject(home).presentationDragIndicator(.visible) }
             .onAppear(perform: load)
             .task { await home.loadReminders(); await loadCommentCount() }
         }
@@ -525,78 +525,6 @@ struct TaskReminderSheet: View {
             if await home.addReminder(task, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDue, forMember: forMember.isEmpty ? nil : forMember) {
                 added += 1; showCustom = false; showRepeat = false
             }
-        }
-    }
-}
-
-// MARK: - Conversation
-
-/// The task's conversation in its own sheet, like a messages thread.
-struct TaskChatSheet: View {
-    @EnvironmentObject private var home: HomeStore
-    @Environment(\.dismiss) private var dismiss
-    let task: HTask
-    @State private var comments: [Backend.TaskComment] = []
-    @State private var draft = ""
-    @State private var sending = false
-    @State private var loaded = false
-    var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        if loaded && comments.isEmpty {
-                            ContentUnavailableView("אין עדיין הודעות", systemImage: "bubble.left.and.bubble.right", description: Text("שאלה על המשימה? (למשל ״איזה מרכך?״). מי שמשויך אליה יקבל התראה מיד."))
-                                .padding(.top, 40)
-                        }
-                        ForEach(comments) { c in bubble(c).id(c.id) }
-                    }.padding(16)
-                }
-                .onChange(of: comments.count) { _, _ in if let last = comments.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } } }
-            }
-            .safeAreaInset(edge: .bottom) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    TextField("הודעה…", text: $draft, axis: .vertical).lineLimit(1...4)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.wellnessHairline))
-                        .accessibilityIdentifier("task-chat-field")
-                    Button { send() } label: {
-                        Image(systemName: "arrow.up").font(.body.weight(.bold)).foregroundStyle(Color.wellnessOnPrimary).frame(width: 40, height: 40).background(Color.wellnessPrimary, in: Circle())
-                    }.disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("שליחה").accessibilityIdentifier("task-chat-send")
-                }.padding(.horizontal, 12).padding(.vertical, 8).background(.bar)
-            }
-            .wellnessScreen().navigationTitle(task.title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("סגירה") { dismiss() } } }
-            .task(id: home.liveChanges) { if let list = await home.comments(for: task) { comments = list }; loaded = true }
-        }
-    }
-    private func bubble(_ c: Backend.TaskComment) -> some View {
-        let mine = c.authorID == home.me?.id
-        return HStack(alignment: .bottom, spacing: 8) {
-            if mine { Spacer(minLength: 40) } else { MemberAvatar(member: home.member(c.authorID), size: 28) }
-            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-                if !mine { Text(home.member(c.authorID)?.name ?? "?").font(.hb(.caption2, .semibold)).foregroundStyle(Color.wellnessSecondary) }
-                Text(Links.attributed(c.body)).font(.hb(.body)).foregroundStyle(mine ? Color.wellnessOnPrimary : Color.wellnessInk).tint(mine ? Color.wellnessOnPrimary : Color.wellnessPrimary)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(mine ? Color.wellnessPrimary : Color.wellnessCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                Text(c.createdAt.formatted(.relative(presentation: .named))).font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary)
-            }
-            if !mine { Spacer(minLength: 40) }
-        }
-        .contextMenu {
-            if mine { Button(role: .destructive) { Task { if await home.deleteComment(c) { comments.removeAll { $0.id == c.id } } } } label: { Label("מחיקה", systemImage: "trash") } }
-        }
-    }
-    private func send() {
-        let text = draft
-        sending = true
-        Task {
-            if await home.postComment(text, on: task) {
-                draft = ""
-                if let list = await home.comments(for: task) { comments = list }
-            }
-            sending = false
         }
     }
 }
