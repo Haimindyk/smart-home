@@ -1,13 +1,15 @@
 import Foundation
+import Security
 import WidgetKit
 
-/// Data the app shares with its widgets through the App Group container. No sign-in token is ever written here:
-/// the widgets only show what the app last published, and a tick from a widget is handed back to the app.
+/// Data the app shares with its widgets, kept in a Keychain access group both targets hold (a team-prefixed group
+/// needs no portal registration, unlike an App Group). No sign-in is ever written here: the widgets only show what
+/// the app last published, and a tick from a widget is handed back to the app.
 enum WidgetShared {
-    static let appGroup = "group.com.haimindyk.smarthome.wellness"
     static let tasksKind = "KHTasksWidget"
     static let nutritionKind = "KHNutritionWidget"
-    static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) }
+    /// "<TEAM>.com.haimindyk.smarthome.wellness.shared", from the KHSharedKeychainGroup Info.plist key.
+    static var keychainGroup: String? { Bundle.main.object(forInfoDictionaryKey: "KHSharedKeychainGroup") as? String }
 }
 
 struct WidgetTask: Codable, Hashable, Identifiable {
@@ -47,12 +49,10 @@ struct WidgetSnapshot: Codable, Equatable {
 }
 
 enum WidgetStore {
-    private static var snapshotURL: URL? { WidgetShared.container?.appendingPathComponent("widget-snapshot.json") }
-    private static var inboxURL: URL? { WidgetShared.container?.appendingPathComponent("widget-inbox.json") }
     private static let lock = NSLock()
 
     static func load() -> WidgetSnapshot? {
-        guard let url = snapshotURL, let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = SharedKeychain.read("widget-snapshot") else { return nil }
         return try? decoder.decode(WidgetSnapshot.self, from: data)
     }
     /// Writes the snapshot and reloads the widgets, only when something they show changed.
@@ -86,17 +86,40 @@ enum WidgetStore {
     }
 
     private static func write(_ snapshot: WidgetSnapshot) {
-        guard let url = snapshotURL, let data = try? encoder.encode(snapshot) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        if let data = try? encoder.encode(snapshot) { SharedKeychain.write("widget-snapshot", data) }
     }
     private static func readInbox() -> [String] {
-        guard let url = inboxURL, let data = try? Data(contentsOf: url) else { return [] }
+        guard let data = SharedKeychain.read("widget-inbox") else { return [] }
         return (try? JSONDecoder().decode([String].self, from: data)) ?? []
     }
     private static func writeInbox(_ ids: [String]) {
-        guard let url = inboxURL, let data = try? JSONEncoder().encode(ids) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        if let data = try? JSONEncoder().encode(ids) { SharedKeychain.write("widget-inbox", data) }
     }
     private static var encoder: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .secondsSince1970; return e }
     private static var decoder: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .secondsSince1970; return d }
+}
+
+/// Small items in the shared Keychain group, readable after the first unlock (widgets refresh while the phone is locked).
+enum SharedKeychain {
+    private static let service = "com.haimindyk.smarthome.wellness.widgets"
+    private static func query(_ account: String) -> [String: Any]? {
+        guard let group = WidgetShared.keychainGroup, !group.isEmpty, !group.hasPrefix("$(") else { return nil }
+        return [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                kSecAttrAccount as String: account, kSecAttrAccessGroup as String: group]
+    }
+    static func read(_ account: String) -> Data? {
+        guard var q = query(account) else { return nil }
+        q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess else { return nil }
+        return result as? Data
+    }
+    static func write(_ account: String, _ data: Data) {
+        guard let q = query(account) else { return }
+        let changes: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        if SecItemUpdate(q as CFDictionary, changes as CFDictionary) == errSecItemNotFound {
+            var add = q; changes.forEach { add[$0.key] = $0.value }
+            SecItemAdd(add as CFDictionary, nil)
+        }
+    }
 }

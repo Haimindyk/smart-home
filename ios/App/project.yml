@@ -58,6 +58,7 @@ targets:
         NSCameraUsageDescription: המצלמה משמשת לסריקת ברקוד של מוצר ולצילום ארוחה לניתוח תזונתי בבינה מלאכותית. תמונת ארוחה נשלחת לניתוח רק כשתבחר לנתח אותה.
         NSHealthUpdateUsageDescription: האפליקציה לא כותבת נתונים ל־Apple Health; ההרשאה נדרשת על ידי Apple עבור גישת HealthKit לקריאה בלבד.
         NSHealthShareUsageDescription: הצגת פעילות, שינה ודופק, וייבוא אימונים שתבחר מ־Apple Health לחשבון שלך, כדי שהמאמן יוכל לתת תובנות. לא נכתוב נתונים ל־Apple Health.
+        KHSharedKeychainGroup: $(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.shared
         SUPABASE_HOST: $(SUPABASE_HOST)
         SUPABASE_PUBLIC_KEY: $(SUPABASE_PUBLIC_KEY)
     entitlements:
@@ -65,8 +66,9 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         aps-environment: production
-        # Shared with the widgets: what they show and the ticks made on them. Never the sign-in.
-        com.apple.security.application-groups: [group.com.haimindyk.smarthome.wellness]
+        # The app's own group first (where the sign-in stays), then the group shared with the widgets: what they show
+        # and the ticks made on them. Team-prefixed groups are covered by every provisioning profile.
+        keychain-access-groups: ['$(AppIdentifierPrefix)com.haimindyk.smarthome.wellness', '$(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.shared']
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness
@@ -97,12 +99,13 @@ targets:
         CFBundleLocalizations: [he]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        KHSharedKeychainGroup: $(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.shared
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:
       path: Config/Widgets.entitlements
       properties:
-        com.apple.security.application-groups: [group.com.haimindyk.smarthome.wellness]
+        keychain-access-groups: ['$(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.shared']
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness.widgets
