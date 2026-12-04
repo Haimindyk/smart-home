@@ -601,7 +601,7 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["אישור"].waitForExistence(timeout: 5)); app.buttons["אישור"].tap()
         XCTAssertFalse(message.exists, "A blocked member's messages are hidden")
         capture(app, name: "native-chat-after-block")
-        app.buttons["סגירה"].tap()
+        app.buttons["סגירה"].firstMatch.tap()
         let account = app.buttons["home-account"]
         XCTAssertTrue(account.waitForExistence(timeout: 8)); account.tap()
         XCTAssertTrue(app.buttons["הגדרות"].waitForExistence(timeout: 5)); app.buttons["הגדרות"].tap()
