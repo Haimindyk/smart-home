@@ -253,7 +253,7 @@ public actor Backend {
     public enum ChatSubject: Equatable, Sendable {
         case task(String), section(String)
         var column: String { if case .task = self { return "task_id" }; return "section_id" }
-        var id: String { switch self { case .task(let id), .section(let id): return id } }
+        public var id: String { switch self { case .task(let id), .section(let id): return id } }
     }
     public func taskComments(taskID: String, owner: String) async throws -> [TaskComment] { try await comments(about: .task(taskID), owner: owner) }
     public func comments(about subject: ChatSubject, owner: String) async throws -> [TaskComment] {
