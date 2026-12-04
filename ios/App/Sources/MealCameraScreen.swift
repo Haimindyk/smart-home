@@ -214,7 +214,7 @@ struct MealCameraScreen: View {
     }
     private func zoomOption(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.hb(.subheadline, .bold)).foregroundStyle(on ? Color.yellow : .white.opacity(0.8)).frame(minWidth: 52, minHeight: 36).background(on ? Color.white.opacity(0.16) : .clear, in: Capsule())
+            Text(title).font(.hb(.subheadline, .bold)).foregroundStyle(on ? Color.wellnessPrimary : .white.opacity(0.8)).frame(minWidth: 52, minHeight: 36).background(on ? Color.white.opacity(0.16) : .clear, in: Capsule())
         }
     }
 
