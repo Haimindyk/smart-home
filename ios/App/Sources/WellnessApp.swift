@@ -75,11 +75,12 @@ private struct LoginScreen: View {
                 Text("אותו קוד, אותם נתונים").foregroundStyle(Color.wellnessSecondary)
             }
             HStack(spacing: 14) {
-                ForEach(0..<4, id: \.self) { index in
+                // 4 dots for a family code; past the 4th digit they grow to 8, so the 8-digit demo code visibly fits.
+                ForEach(0..<(pin.count > 4 ? 8 : 4), id: \.self) { index in
                     Circle().fill(index < pin.count ? Color.wellnessInk : Color.primary.opacity(0.15)).frame(width: 14, height: 14)
                         .scaleEffect(index < pin.count ? 1.15 : 1).animation(.spring(response: 0.25, dampingFraction: 0.6), value: pin.count)
                 }
-            }.environment(\.layoutDirection, .leftToRight).accessibilityHidden(true).sensoryFeedback(.selection, trigger: pin.count)
+            }.environment(\.layoutDirection, .leftToRight).animation(.spring(response: 0.3, dampingFraction: 0.8), value: pin.count > 4).accessibilityHidden(true).sensoryFeedback(.selection, trigger: pin.count)
             SecureField("הקוד האישי שלך", text: $pin)
                 .keyboardType(.numberPad).textContentType(.password)
                 .multilineTextAlignment(.center).font(.hb(.title2)).monospacedDigit()
