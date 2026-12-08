@@ -8,7 +8,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <PublicPage title="מדיניות פרטיות" updated="3 בדצמבר 2026">
+    <PublicPage title="מדיניות פרטיות" updated="8 בדצמבר 2026">
       <section>
         <p>
           K&amp;H היא אפליקציה פרטית לניהול הבית של משפחה אחת: משימות, קניות, מטלות, לוח שנה, ומרחב אישי לבריאות (תזונה, אימונים
@@ -35,13 +35,44 @@ export default function PrivacyPage() {
         </p>
       </section>
       <section>
-        <h2>שירותים חיצוניים</h2>
+        <h2>איך המידע נאסף ולמה הוא משמש</h2>
+        <ul>
+          <li>מידע שאתה מזין או מצלם באפליקציה, כדי להציג אותו לך (ולבני הבית, במידע משותף) ולסנכרן אותו בין המכשירים.</li>
+          <li>נתוני Apple Health נקראים מהמכשיר רק אחרי אישורך, כדי להציג פעילות ולחשב תובנות.</li>
+          <li>אסימון ההתראות נאסף מהמכשיר כדי לשלוח תזכורות והודעות שביקשת.</li>
+          <li>דיווחים על תוכן וחסימות נשמרים כדי לטפל בתוכן פוגעני.</li>
+        </ul>
+      </section>
+      <section>
+        <h2>שיתוף עם שירותי AI חיצוניים</h2>
+        <p>
+          חלק מהתכונות שולחות מידע אישי לשירות AI של חברה חיצונית. לפני השליחה הראשונה האפליקציה מציגה מה נשלח ולמי, ושום דבר לא
+          נשלח בלי שאישרת. אפשר לבטל את האישור בכל עת בהגדרות, ואז לא נשלח דבר.
+        </p>
         <ul>
           <li>
-            ניתוח ארוחות, המאמן האישי והעוזר החכם משתמשים ב־Google Gemini, רק אחרי שאישרת זאת באפליקציה. נשלח רק מה שנדרש לבקשה
-            (למשל תמונת הארוחה או השאלה).
+            <strong>ניתוח ארוחות והמאמן האישי: Cloudflare, Inc. (שירות Cloudflare Workers AI).</strong> נשלחים תמונה או תיאור של
+            ארוחה שבחרת לנתח, ההודעות שלך למאמן, ולשאלות המאמן ובניית תוכנית האימונים גם נתוני היומן הרלוונטיים: ארוחות, יעדים, אימונים,
+            משקל, גיל ונתוני פעילות מ־Apple Health (צעדים, קלוריות, דופק, שינה). המידע משמש רק להפקת התשובה, ו־Cloudflare אינה
+            משתמשת בו לאימון מודלים.
           </li>
-          <li>חיפוש מוצרים לפי ברקוד משתמש במאגרים ציבוריים (Open Food Facts, USDA). לא נשלח מידע אישי.</li>
+          <li>
+            <strong>העוזר של הבית: Google LLC (שירות Gemini API).</strong> נשלחים ההודעה שכתבת לעוזר ותמונה אם צירפת, יחד עם מידע
+            הבית שהעוזר צריך כדי לענות: שמות בני הבית, משימות, רשימות קניות, מטלות, אירועים בלוח השנה והערות משפחתיות. Google מעבדת את
+            המידע לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בו גם לשיפור המוצרים שלה.
+          </li>
+          <li>לא נשלחים לשירותי AI קוד PIN, סיסמאות או פרטי חשבון, והמידע לא משמש לפרסום.</li>
+          <li>
+            שיתוף תמונות ארוחות לשיפור זיהוי המזון הוא אפשרות נפרדת, כבויה כברירת מחדל, ונשמר רק בשרת שלנו.
+          </li>
+        </ul>
+      </section>
+      <section>
+        <h2>שירותים חיצוניים נוספים</h2>
+        <ul>
+          <li>המידע נשמר אצל Supabase (אחסון ושרת), עם הרשאות לפי משתמש.</li>
+          <li>חיפוש מוצרים לפי ברקוד שולח רק את מספר הברקוד או שם המוצר למאגר הציבורי Open Food Facts. לא נשלח מידע אישי.</li>
+          <li>התראות נשלחות דרך שירות ההתראות של Apple.</li>
         </ul>
       </section>
       <section>
@@ -57,8 +88,16 @@ export default function PrivacyPage() {
           K&amp;H is a private app for one family&apos;s household and personal wellness. It has no ads and no cross-app tracking, and
           no data is sold. Household data is shared only with the members of the household; health data, including Apple Health data
           (steps, active energy, heart rate, sleep, workouts) read only with your permission, is private to you and is used only to show it
-          in the app and for the coach&apos;s insights. AI features (meal analysis, coach, assistant) use Google Gemini only after you
-          agree in the app. Data is stored on Supabase with per-user access rules and sent only over encrypted connections. You can
+          in the app and for the coach&apos;s insights. Data is collected when you enter or photograph it in the app, from Apple Health with your
+          permission, and from your device for notifications; it is used to run the app&apos;s features for you and your household.
+          Some features share personal data with third-party AI services, only after the app shows you what is sent and to whom and
+          you agree: meal analysis and the coach send meal photos or descriptions, your coach messages and the relevant diary and
+          activity data (meals, goals, workouts, weight, age, steps, heart rate, sleep) to Cloudflare, Inc. (Cloudflare Workers AI),
+          which does not use it to train models; the household assistant sends your message, any attached photo and the household
+          context it needs (member names, tasks, lists, chores, events, family notes) to Google LLC (Gemini API), which processes it
+          under the Gemini API terms and, on the free tier, may use it to improve its products. PINs, passwords and account details
+          are never sent, and nothing is used for ads. You can withdraw either consent at any time in Settings. Barcode lookups send
+          only the barcode or product name to Open Food Facts. Data is stored on Supabase with per-user access rules and sent only over encrypted connections. You can
           delete entries at any time in the app; to delete all of your data, use the support page.
         </p>
       </section>

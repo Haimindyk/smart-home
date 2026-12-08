@@ -85,6 +85,24 @@ struct SettingsScreen: View {
                         Text("הארוחות, התוכניות והאימונים מסונכרנים עם החשבון הקיים.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).wellnessCard(padding: 16)
 
+                    // Third-party AI services: who gets what, and a switch to stop each one.
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 10) { sectionIcon("sparkles", Color.kcalAmber); Text("שירותי AI חיצוניים").font(.hb(.headline, .semibold)) }
+                        Toggle(isOn: Binding(get: { store.aiConsented }, set: { on in Task { _ = on ? await store.grantAIConsent() : await store.revokeAIConsent() } })) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("ניתוח ארוחות והמאמן האישי").font(.hb(.subheadline, .semibold))
+                                Text("שולח תמונות ותיאורי ארוחות, הודעות למאמן ונתוני יומן ופעילות רלוונטיים ל־Cloudflare Workers AI (Cloudflare, Inc.).").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                            }
+                        }.disabled(store.busy).accessibilityIdentifier("ai-consent-wellness-toggle")
+                        Toggle(isOn: Binding(get: { store.assistantConsented }, set: { store.setAssistantConsent($0) })) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("העוזר של הבית").font(.hb(.subheadline, .semibold))
+                                Text("שולח את ההודעות שלך לעוזר, תמונות שצירפת ומידע הבית הנדרש (משימות, קניות, אירועים, שמות בני הבית) ל־Google Gemini API (Google LLC).").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                            }
+                        }.accessibilityIdentifier("ai-consent-assistant-toggle")
+                        Text("כשהאישור כבוי, שום מידע לא נשלח לשירות.").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                    }.frame(maxWidth: .infinity, alignment: .leading).wellnessCard(padding: 16)
+
                     // Account actions
                     VStack(spacing: 10) {
                         Button { Task { await store.refresh() } } label: { Label("רענון נתונים", systemImage: "arrow.clockwise").frame(maxWidth: .infinity, minHeight: 48) }

@@ -16,6 +16,12 @@ struct AssistantSheet: View {
     @State private var sending = false
     var body: some View {
         NavigationStack {
+            Group { if store.assistantConsented { chat } else { AIConsentView(kind: .assistant) } }
+            .wellnessScreen().navigationTitle("העוזר של הבית").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
+        }
+    }
+    private var chat: some View {
             VStack(spacing: 0) {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -29,9 +35,6 @@ struct AssistantSheet: View {
                 }
                 composer
             }
-            .wellnessScreen().navigationTitle("העוזר של הבית").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
-        }
     }
     private var intro: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -89,7 +92,7 @@ struct AssistantSheet: View {
     }
     @MainActor private func send() async {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend else { return }
+        guard canSend, store.assistantConsented else { return }
         let image = pendingImage
         messages.append(Message(mine: true, text: message, image: image)); text = ""; pendingImage = nil; photo = nil; sending = true; defer { sending = false }
         var body: [String: JSONValue] = ["intent": .string("chat"), "message": .string(message)]

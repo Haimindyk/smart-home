@@ -84,7 +84,7 @@ final class AppStore: ObservableObject {
     private func openDemo() {
         backend = nil
         session = Session(accessToken: "ui-test", refreshToken: "ui-test", owner: UITestFixtures.owner, member: "11111111-1111-4111-8111-111111111111")
-        profile = .object(["timezone": .string(TimeZone.current.identifier), "birthDate": .string("1990-01-01"), "aiProviderConsent": .bool(true)])
+        profile = .object(["timezone": .string(TimeZone.current.identifier), "birthDate": .string("1990-01-01"), "aiProviderConsent": .bool(false)])
         goals = UITestFixtures.goals(date: dateKey)
         meals = UITestFixtures.meals(date: dateKey); workouts = UITestFixtures.workouts(date: dateKey); plans = UITestFixtures.plans()
         weightLogs = UITestFixtures.weights(zone: timeZone); recipes = UITestFixtures.recipes()
@@ -723,12 +723,33 @@ final class AppStore: ObservableObject {
     }
     var aiConsented: Bool { profile["aiProviderConsent"].boolValue == true }
     func grantAIConsent() async -> Bool {
+        if isFixtureSession, case .object(var fields) = profile { fields["aiProviderConsent"] = .bool(true); profile = .object(fields); return true }
         guard let row = profileRow, case .object(var fields) = row.data else { return false }
         fields["aiProviderConsent"] = .bool(true)
         return await write("לא הצלחנו לשמור את האישור.") { backend, owner in
             let saved = try await backend.save(table: "health_profiles", owner: owner, payload: .object(fields), existing: row)
             if session?.owner == owner { profileRow = saved; profile = saved.data }
         }
+    }
+    /// Withdraws the wellness AI consent; nothing is sent to the AI provider until it is given again.
+    func revokeAIConsent() async -> Bool {
+        if isFixtureSession, case .object(var fields) = profile { fields["aiProviderConsent"] = .bool(false); profile = .object(fields); return true }
+        guard let row = profileRow, case .object(var fields) = row.data else { return false }
+        fields["aiProviderConsent"] = .bool(false)
+        return await write("לא הצלחנו לשמור את הביטול.") { backend, owner in
+            let saved = try await backend.save(table: "health_profiles", owner: owner, payload: .object(fields), existing: row)
+            if session?.owner == owner { profileRow = saved; profile = saved.data }
+        }
+    }
+    /// The household assistant's consent to send messages and household context to Google Gemini, kept per member on this device.
+    /// The demo keeps it in memory only, so every demo run asks again.
+    @Published private var demoAssistantConsent = false
+    private var assistantConsentKey: String { "assistantAIConsent.\(session?.member ?? "none")" }
+    var assistantConsented: Bool { isFixtureSession ? demoAssistantConsent : UserDefaults.standard.bool(forKey: assistantConsentKey) }
+    func grantAssistantConsent() -> Bool { setAssistantConsent(true); return true }
+    func setAssistantConsent(_ value: Bool) {
+        objectWillChange.send()
+        if isFixtureSession { demoAssistantConsent = value } else { UserDefaults.standard.set(value, forKey: assistantConsentKey) }
     }
     /// Calls an allow-listed edge function as the signed-in owner. Returns the server's error code on failure.
     func call(_ function: String, _ body: JSONValue) async -> Result<JSONValue, BackendError> {

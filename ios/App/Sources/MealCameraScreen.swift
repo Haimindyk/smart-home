@@ -145,7 +145,7 @@ struct MealCameraScreen: View {
         .sheet(isPresented: $showDescribe) { DescribeMealSheet { text in center.startText(description: text, store: store) }.environmentObject(store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $center.answering) { MealQuestionSheet(center: center).environmentObject(store).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $showHelp) { CameraHelpSheet().presentationDetents([.medium]).presentationDragIndicator(.visible) }
-        .sheet(isPresented: $showConsent) { AIConsentView().environmentObject(store).presentationDetents([.large]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $showConsent) { AIConsentView(presented: true).environmentObject(store).presentationDetents([.large]).presentationDragIndicator(.visible) }
     }
 
     // MARK: Pieces

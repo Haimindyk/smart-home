@@ -79,30 +79,60 @@ struct AIMealSheet: View {
 }
 
 /// Shared consent / eligibility gate (same wording and rules as the web app).
+/// Asks before any personal data goes to a third-party AI service: says exactly what is sent, to whom, and how to stop (App Store 5.1.1/5.1.2).
 struct AIConsentView: View {
+    enum Kind { case wellness, assistant }
+    var kind: Kind = .wellness
+    /// Shown as its own sheet (close it after the answer) rather than in place of a screen's content (which then updates by itself).
+    var presented = false
     @EnvironmentObject private var store: AppStore
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 0)
-            Image(systemName: "sparkles").font(.system(size: 34, weight: .semibold)).foregroundStyle(.white).frame(width: 84, height: 84)
-                .background(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.25), Color(red: 1, green: 0.38, blue: 0.38)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 27, style: .continuous))
-                .shadow(color: Color(red: 1, green: 0.45, blue: 0.3).opacity(0.35), radius: 16, y: 8)
-            Text("אישור שימוש ב־AI").font(.hb(.title2, .bold))
-            VStack(spacing: 10) {
-                point("paperplane.fill", Color.proteinBlue, "אישור שימוש ב־AI שולח את תוכן הבקשה הדרוש ל־Cloudflare. התוצאות דורשות בדיקה ואישור שלך.")
-                point("lock.shield.fill", Color.carbsGold, "שם, PIN ופרופיל גוף מלא אינם נשלחים אוטומטית. אין שימוש בתוכן לאימון המודלים. אפשר לבטל בהגדרות.")
-            }
-            Spacer(minLength: 0)
-            Button { Task { _ = await store.grantAIConsent() } } label: {
-                if store.busy { ProgressView().tint(Color.wellnessOnPrimary) } else { Text("מאשר/ת שימוש ב־AI האישי") }
-            }.buttonStyle(PrimaryButton()).disabled(store.busy)
-        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+        ScrollView {
+            VStack(spacing: 16) {
+                Image(systemName: "sparkles").font(.system(size: 34, weight: .semibold)).foregroundStyle(.white).frame(width: 84, height: 84)
+                    .background(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.25), Color(red: 1, green: 0.38, blue: 0.38)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 27, style: .continuous))
+                    .shadow(color: Color(red: 1, green: 0.45, blue: 0.3).opacity(0.35), radius: 16, y: 8)
+                Text("לשתף מידע עם שירות AI חיצוני?").font(.hb(.title2, .bold)).multilineTextAlignment(.center)
+                Text("התכונה הזאת עובדת רק אם המידע שלך נשלח לחברה חיצונית שמפעילה מודל AI. שום דבר לא נשלח לפני שתאשר.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center)
+                VStack(spacing: 10) {
+                    point("building.2.fill", Color.proteinBlue, "למי נשלח", recipient)
+                    point("doc.text.fill", Color.carbsGold, "מה נשלח", sent)
+                    point("lock.shield.fill", Color.kindShopping, "מה לא נשלח ומה קורה איתו", kept)
+                }
+                Button { Task { if await allow(), presented { dismiss() } } } label: {
+                    if store.busy { ProgressView().tint(Color.wellnessOnPrimary) } else { Text("מאשר/ת שליחה ל־\(provider)") }
+                }.buttonStyle(PrimaryButton()).disabled(store.busy).accessibilityIdentifier("ai-consent-allow")
+                Button("לא עכשיו") { dismiss() }.font(.hb(.body, .semibold)).foregroundStyle(Color.wellnessSecondary).frame(minHeight: 44).accessibilityIdentifier("ai-consent-decline")
+            }.padding(24)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    private func point(_ symbol: String, _ color: Color, _ text: String) -> some View {
+    private var provider: String { kind == .wellness ? "Cloudflare" : "Google" }
+    private var recipient: String {
+        kind == .wellness
+            ? "Cloudflare, Inc. (שירות Cloudflare Workers AI), שמריץ את מודלי ה־AI שמנתחים ארוחות ומפעילים את המאמן האישי."
+            : "Google LLC (שירות Gemini API), שמריץ את מודל ה־AI של העוזר של הבית."
+    }
+    private var sent: String {
+        kind == .wellness
+            ? "רק מה שנדרש לבקשה שאתה שולח: תמונה או תיאור של ארוחה לניתוח, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים: ארוחות, יעדים, אימונים, משקל, גיל, ונתוני פעילות מ־Apple Health (צעדים, קלוריות, דופק, שינה) אם חיברת אותם."
+            : "ההודעה שאתה כותב לעוזר ותמונה אם צירפת, יחד עם מידע הבית שהעוזר צריך כדי לענות: שמות בני הבית, משימות, רשימות קניות, מטלות, אירועים בלוח השנה והערות משפחתיות."
+    }
+    private var kept: String {
+        (kind == .wellness
+            ? "לא נשלחים שם, קוד PIN, סיסמאות או פרטי חשבון. Cloudflare מעבדת את המידע כדי להחזיר תשובה ואינה משתמשת בו לאימון מודלים. "
+            : "לא נשלחים קוד PIN, סיסמאות או פרטי חשבון. Google מעבדת את המידע לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בו גם לשיפור המוצרים שלה. ")
+        + "המידע לא משמש לפרסום. אפשר לבטל את האישור בכל עת בהגדרות, ואז שום דבר לא יישלח."
+    }
+    private func allow() async -> Bool { kind == .wellness ? await store.grantAIConsent() : store.grantAssistantConsent() }
+    private func point(_ symbol: String, _ color: Color, _ title: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(color).frame(width: 36, height: 36)
                 .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text(text).font(.hb(.subheadline)).foregroundStyle(Color.wellnessInk).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessInk)
+                Text(text).font(.hb(.subheadline)).foregroundStyle(Color.wellnessInk).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }.wellnessCard(padding: 14)
     }
 }

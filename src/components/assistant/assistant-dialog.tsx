@@ -57,6 +57,14 @@ function describeAction(action: ProposedAction, t: (key: MessageKey) => string):
   }
 }
 
+function readConsent(key: string): boolean {
+  try {
+    return typeof window !== "undefined" && localStorage.getItem(key) === "true";
+  } catch {
+    return false;
+  }
+}
+
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -79,6 +87,17 @@ export function AssistantDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const [input, setInput] = useState("");
   const [pendingImage, setPendingImage] = useState<{ file: File; previewUrl: string } | null>(null);
   const [sending, setSending] = useState(false);
+  // Nothing goes to Google until this member agrees on this device (App Store 5.1.1/5.1.2).
+  const consentKey = `assistantAIConsent.${actingMemberId ?? "none"}`;
+  const [consentChoices, setConsentChoices] = useState<Record<string, boolean>>({});
+  const consented = consentChoices[consentKey] ?? readConsent(consentKey);
+  function setConsent(value: boolean) {
+    try {
+      if (value) localStorage.setItem(consentKey, "true");
+      else localStorage.removeItem(consentKey);
+    } catch {}
+    setConsentChoices((prev) => ({ ...prev, [consentKey]: value }));
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -104,7 +123,7 @@ export function AssistantDialog({ open, onOpenChange }: { open: boolean; onOpenC
 
   async function submit() {
     const text = input.trim();
-    if (!text && !pendingImage) return;
+    if ((!text && !pendingImage) || !consented) return;
 
     const userMessage: ChatMessage = {
       id: crypto.randomUUID(),
@@ -211,6 +230,21 @@ export function AssistantDialog({ open, onOpenChange }: { open: boolean; onOpenC
           </DialogTitle>
         </DialogHeader>
 
+        {!consented ? (
+          <div className="flex flex-col gap-3 overflow-y-auto py-2 text-sm" data-testid="assistant-consent">
+            <p className="font-semibold">{t("assistantConsentTitle")}</p>
+            <p>{t("assistantConsentRecipient")}</p>
+            <p>{t("assistantConsentData")}</p>
+            <p className="text-muted-foreground">{t("assistantConsentKept")}</p>
+            <div className="flex gap-2 pt-1">
+              <Button onClick={() => setConsent(true)}>{t("assistantConsentAllow")}</Button>
+              <Button variant="outline" onClick={() => onOpenChange(false)}>
+                {t("assistantConsentDecline")}
+              </Button>
+            </div>
+          </div>
+        ) : (
+        <>
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto py-2">
           {messages.length === 0 && (
             <div className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground">
@@ -337,7 +371,16 @@ export function AssistantDialog({ open, onOpenChange }: { open: boolean; onOpenC
               <Send className="size-4 rtl:-scale-x-100" />
             </Button>
           </div>
+          <button
+            type="button"
+            className="self-start text-xs text-muted-foreground underline"
+            onClick={() => setConsent(false)}
+          >
+            {t("assistantConsentRevoke")}
+          </button>
         </div>
+        </>
+        )}
       </DialogContent>
     </Dialog>
   );
