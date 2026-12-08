@@ -28,6 +28,7 @@ struct RootShell: View {
     @State private var addingMeal = false
     @State private var addingTask = false
     @State private var addingEvent = false
+    @State private var aiPrompt = false
     @StateObject private var network = NetworkMonitor()
     @ObservedObject private var analysis = MealAnalysisCenter.shared
     @Namespace private var pill
@@ -45,8 +46,10 @@ struct RootShell: View {
         .transition(.opacity)
         .sensoryFeedback(.selection, trigger: tab)
         // First launch: notifications and Apple Health, explained, once.
-        .onAppear { if PermissionsOnboarding.shouldShow { onboarding = true } }
-        .sheet(isPresented: $onboarding) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
+        // Then, once per install, whether personal data may go to the third-party AI services.
+        .onAppear { if PermissionsOnboarding.shouldShow { onboarding = true } else if AIConsentPrompt.shouldShow { aiPrompt = true } }
+        .sheet(isPresented: $onboarding, onDismiss: { if AIConsentPrompt.shouldShow { aiPrompt = true } }) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
+        .sheet(isPresented: $aiPrompt) { AIConsentPrompt().environmentObject(store).presentationDetents([.large]) }
         // Widgets and the workout Live Activity open the matching tab.
         .onOpenURL { url in
             guard url.scheme == "khome" else { return }

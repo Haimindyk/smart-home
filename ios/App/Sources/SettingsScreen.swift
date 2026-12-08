@@ -91,16 +91,16 @@ struct SettingsScreen: View {
                         Toggle(isOn: Binding(get: { store.aiConsented }, set: { on in Task { _ = on ? await store.grantAIConsent() : await store.revokeAIConsent() } })) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("ניתוח ארוחות והמאמן האישי").font(.hb(.subheadline, .semibold))
-                                Text("שולח תמונות ותיאורי ארוחות, הודעות למאמן ונתוני יומן ופעילות רלוונטיים ל־Cloudflare Workers AI (Cloudflare, Inc.).").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                                Text("נשלח ל־\(AIDisclosure.wellnessRecipient): \(AIDisclosure.wellnessData)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
                             }
                         }.disabled(store.busy).accessibilityIdentifier("ai-consent-wellness-toggle")
                         Toggle(isOn: Binding(get: { store.assistantConsented }, set: { store.setAssistantConsent($0) })) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("העוזר של הבית").font(.hb(.subheadline, .semibold))
-                                Text("שולח את ההודעות שלך לעוזר, תמונות שצירפת ומידע הבית הנדרש (משימות, קניות, אירועים, שמות בני הבית) ל־Google Gemini API (Google LLC).").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                                Text("נשלח ל־\(AIDisclosure.assistantRecipient): \(AIDisclosure.assistantData)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
                             }
                         }.accessibilityIdentifier("ai-consent-assistant-toggle")
-                        Text("כשהאישור כבוי, שום מידע לא נשלח לשירות.").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                        Text(AIDisclosure.never + " כשהאישור כבוי, שום מידע לא נשלח לשירות.").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).wellnessCard(padding: 16)
 
                     // Account actions

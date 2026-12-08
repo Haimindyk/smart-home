@@ -79,61 +79,86 @@ struct AIMealSheet: View {
 }
 
 /// Shared consent / eligibility gate (same wording and rules as the web app).
-/// Asks before any personal data goes to a third-party AI service: says exactly what is sent, to whom, and how to stop (App Store 5.1.1/5.1.2).
-struct AIConsentView: View {
-    enum Kind { case wellness, assistant }
-    var kind: Kind = .wellness
-    /// Shown as its own sheet (close it after the answer) rather than in place of a screen's content (which then updates by itself).
-    var presented = false
+/// What each third-party AI service receives (App Store 5.1.1/5.1.2). One source for the first-launch prompt and Settings.
+enum AIDisclosure {
+    static let wellnessRecipient = "Cloudflare, Inc. (שירות Cloudflare Workers AI)"
+    static let wellnessData = "תמונה או תיאור של ארוחה שבחרת לנתח, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים: ארוחות, יעדים, אימונים, משקל, גיל, ונתוני פעילות מ־Apple Health (צעדים, קלוריות, דופק, שינה) אם חיברת אותם. Cloudflare אינה משתמשת בהם לאימון מודלים."
+    static let assistantRecipient = "Google LLC (שירות Gemini API)"
+    static let assistantData = "ההודעה שאתה כותב לעוזר ותמונה אם צירפת, יחד עם מידע הבית שהעוזר צריך כדי לענות: שמות בני הבית, משימות, רשימות קניות, מטלות, אירועים בלוח השנה והערות משפחתיות. Google מעבדת את המידע לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בו גם לשיפור המוצרים שלה."
+    static let never = "לא נשלחים קוד PIN, סיסמאות או פרטי חשבון, והמידע לא משמש לפרסום."
+}
+
+/// Asked once after each install (a reinstall asks again): may personal data go to the third-party AI services, and which data to whom.
+/// Nothing is sent before an answer; either answer can be changed later in Settings > "שירותי AI חיצוניים".
+struct AIConsentPrompt: View {
+    static let askedKey = "ai.consentAsked.v1"
+    static var shouldShow: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--ui-test-ai-prompt") { return true }
+        return !UserDefaults.standard.bool(forKey: askedKey) && !args.contains { $0.hasPrefix("--ui-test-") }
+    }
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @State private var saving = false
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 Image(systemName: "sparkles").font(.system(size: 34, weight: .semibold)).foregroundStyle(.white).frame(width: 84, height: 84)
                     .background(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.25), Color(red: 1, green: 0.38, blue: 0.38)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 27, style: .continuous))
                     .shadow(color: Color(red: 1, green: 0.45, blue: 0.3).opacity(0.35), radius: 16, y: 8)
-                Text("לשתף מידע עם שירות AI חיצוני?").font(.hb(.title2, .bold)).multilineTextAlignment(.center)
-                Text("התכונה הזאת עובדת רק אם המידע שלך נשלח לחברה חיצונית שמפעילה מודל AI. שום דבר לא נשלח לפני שתאשר.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center)
+                Text("לשתף מידע עם שירותי AI חיצוניים?").font(.hb(.title2, .bold)).multilineTextAlignment(.center)
+                Text("ניתוח ארוחות, המאמן האישי והעוזר של הבית עובדים רק אם המידע שלך נשלח לחברות חיצוניות שמפעילות מודלי AI. שום דבר לא נשלח בלי אישורך.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center)
                 VStack(spacing: 10) {
-                    point("building.2.fill", Color.proteinBlue, "למי נשלח", recipient)
-                    point("doc.text.fill", Color.carbsGold, "מה נשלח", sent)
-                    point("lock.shield.fill", Color.kindShopping, "מה לא נשלח ומה קורה איתו", kept)
+                    point("fork.knife", Color.carbsGold, "ניתוח ארוחות והמאמן: נשלח ל־\(AIDisclosure.wellnessRecipient)", AIDisclosure.wellnessData)
+                    point("house.fill", Color.proteinBlue, "העוזר של הבית: נשלח ל־\(AIDisclosure.assistantRecipient)", AIDisclosure.assistantData)
+                    point("lock.shield.fill", Color.kindShopping, "מה לא נשלח", AIDisclosure.never + " אפשר לשנות את הבחירה בכל עת בהגדרות > שירותי AI חיצוניים.")
                 }
-                Button { Task { if await allow(), presented { dismiss() } } } label: {
-                    if store.busy { ProgressView().tint(Color.wellnessOnPrimary) } else { Text("מאשר/ת שליחה ל־\(provider)") }
-                }.buttonStyle(PrimaryButton()).disabled(store.busy).accessibilityIdentifier("ai-consent-allow")
-                Button("לא עכשיו") { dismiss() }.font(.hb(.body, .semibold)).foregroundStyle(Color.wellnessSecondary).frame(minHeight: 44).accessibilityIdentifier("ai-consent-decline")
+                Button { Task { await answer(true) } } label: {
+                    if saving { ProgressView().tint(Color.wellnessOnPrimary) } else { Text("מאשר/ת שליחה ל־Cloudflare ול־Google") }
+                }.buttonStyle(PrimaryButton()).disabled(saving).accessibilityIdentifier("ai-consent-allow")
+                Button("לא עכשיו") { Task { await answer(false) } }.font(.hb(.body, .semibold)).foregroundStyle(Color.wellnessSecondary).frame(minHeight: 44)
+                    .disabled(saving).accessibilityIdentifier("ai-consent-decline")
             }.padding(24)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .wellnessScreen()
+        .interactiveDismissDisabled()
     }
-    private var provider: String { kind == .wellness ? "Cloudflare" : "Google" }
-    private var recipient: String {
-        kind == .wellness
-            ? "Cloudflare, Inc. (שירות Cloudflare Workers AI), שמריץ את מודלי ה־AI שמנתחים ארוחות ומפעילים את המאמן האישי."
-            : "Google LLC (שירות Gemini API), שמריץ את מודל ה־AI של העוזר של הבית."
+    private func answer(_ allow: Bool) async {
+        saving = true; defer { saving = false }
+        _ = allow ? await store.grantAIConsent() : await store.revokeAIConsent()
+        store.setAssistantConsent(allow)
+        UserDefaults.standard.set(true, forKey: Self.askedKey)
+        dismiss()
     }
-    private var sent: String {
-        kind == .wellness
-            ? "רק מה שנדרש לבקשה שאתה שולח: תמונה או תיאור של ארוחה לניתוח, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים: ארוחות, יעדים, אימונים, משקל, גיל, ונתוני פעילות מ־Apple Health (צעדים, קלוריות, דופק, שינה) אם חיברת אותם."
-            : "ההודעה שאתה כותב לעוזר ותמונה אם צירפת, יחד עם מידע הבית שהעוזר צריך כדי לענות: שמות בני הבית, משימות, רשימות קניות, מטלות, אירועים בלוח השנה והערות משפחתיות."
-    }
-    private var kept: String {
-        (kind == .wellness
-            ? "לא נשלחים שם, קוד PIN, סיסמאות או פרטי חשבון. Cloudflare מעבדת את המידע כדי להחזיר תשובה ואינה משתמשת בו לאימון מודלים. "
-            : "לא נשלחים קוד PIN, סיסמאות או פרטי חשבון. Google מעבדת את המידע לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בו גם לשיפור המוצרים שלה. ")
-        + "המידע לא משמש לפרסום. אפשר לבטל את האישור בכל עת בהגדרות, ואז שום דבר לא יישלח."
-    }
-    private func allow() async -> Bool { kind == .wellness ? await store.grantAIConsent() : store.grantAssistantConsent() }
     private func point(_ symbol: String, _ color: Color, _ title: String, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 14) {
             Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(color).frame(width: 36, height: 36)
                 .background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessInk)
-                Text(text).font(.hb(.subheadline)).foregroundStyle(Color.wellnessInk).fixedSize(horizontal: false, vertical: true)
+                Text(title).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessInk).fixedSize(horizontal: false, vertical: true)
+                Text(text).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.wellnessCard(padding: 14)
+    }
+}
+
+/// Shown in place of an AI feature while its consent is off: nothing is sent, and Settings is where to turn it on.
+struct AIConsentView: View {
+    enum Kind { case wellness, assistant }
+    var kind: Kind = .wellness
+    /// Shown as its own sheet, with a close button.
+    var presented = false
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer(minLength: 0)
+            Image(systemName: "sparkles").font(.system(size: 30, weight: .semibold)).foregroundStyle(Color.wellnessSecondary)
+            Text("השיתוף עם שירות ה־AI כבוי").font(.hb(.title3, .bold)).accessibilityIdentifier("ai-consent-off")
+            Text("התכונה הזאת שולחת מידע ל־\(kind == .wellness ? AIDisclosure.wellnessRecipient : AIDisclosure.assistantRecipient). כרגע לא נשלח דבר. אפשר להפעיל את השיתוף בהגדרות > שירותי AI חיצוניים.")
+                .font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            if presented { Button("סגור") { dismiss() }.buttonStyle(PrimaryButton()) }
+            Spacer(minLength: 0)
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

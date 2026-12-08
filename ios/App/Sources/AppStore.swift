@@ -67,6 +67,7 @@ final class AppStore: ObservableObject {
                 session = Session(accessToken: "ui-test", refreshToken: "ui-test", owner: UITestFixtures.owner, member: "11111111-1111-4111-8111-111111111111")
                 profile = .object(["timezone": .string("UTC"), "birthDate": .string("1990-01-01"), "aiProviderConsent": .bool(scenario == "--ui-test-coach" || scenario == "--ui-test-meal-ai")])
                 goals = UITestFixtures.goals(date: dateKey)
+                demoAssistantConsent = scenario == "--ui-test-home"
                 if scenario == "--ui-test-meal" || scenario == "--ui-test-meal-ai" { steps = 1454; burnedKcal = 320 }
                 if scenario == "--ui-test-meal" || scenario == "--ui-test-meal-ai" || scenario == "--ui-test-coach" { meals = UITestFixtures.meals(date: dateKey, estimated: scenario == "--ui-test-meal-ai"); workouts = UITestFixtures.workouts(date: dateKey); plans = UITestFixtures.plans(); weightLogs = UITestFixtures.weights(zone: timeZone); recipes = UITestFixtures.recipes() }
             }
@@ -553,7 +554,7 @@ final class AppStore: ObservableObject {
               height.map({ (80...250).contains($0) }) ?? true, weight.map({ (20...400).contains($0) }) ?? true else { error = "בדוק את הערכים שהוזנו."; return false }
         var fields: [String: JSONValue]
         if let row = profileRow, case .object(let f) = row.data { fields = f } else {
-            fields = ["nutritionEnabled": .bool(true), "workoutsEnabled": .bool(true), "timezone": .string(TimeZone.current.identifier), "age": .null, "waterTarget": .number(2000), "aiConsent": .bool(false), "aiProviderConsent": .bool(false)]
+            fields = ["nutritionEnabled": .bool(true), "workoutsEnabled": .bool(true), "timezone": .string(TimeZone.current.identifier), "age": .null, "waterTarget": .number(2000), "aiConsent": .bool(false), "aiProviderConsent": .bool(UserDefaults.standard.bool(forKey: Self.pendingWellnessConsentKey))]
         }
         fields["nutritionEnabled"] = .bool(true)
         fields["birthDate"] = birthDate.map { .string($0) } ?? .null
@@ -722,8 +723,11 @@ final class AppStore: ObservableObject {
         return (calendar.dateComponents([.year], from: date, to: Date()).year ?? 0) >= 18
     }
     var aiConsented: Bool { profile["aiProviderConsent"].boolValue == true }
+    /// The wellness answer given before a health profile exists; the profile takes it when it is created.
+    static let pendingWellnessConsentKey = "ai.pendingWellnessConsent"
     func grantAIConsent() async -> Bool {
         if isFixtureSession, case .object(var fields) = profile { fields["aiProviderConsent"] = .bool(true); profile = .object(fields); return true }
+        UserDefaults.standard.set(true, forKey: Self.pendingWellnessConsentKey)
         guard let row = profileRow, case .object(var fields) = row.data else { return false }
         fields["aiProviderConsent"] = .bool(true)
         return await write("לא הצלחנו לשמור את האישור.") { backend, owner in
@@ -734,6 +738,7 @@ final class AppStore: ObservableObject {
     /// Withdraws the wellness AI consent; nothing is sent to the AI provider until it is given again.
     func revokeAIConsent() async -> Bool {
         if isFixtureSession, case .object(var fields) = profile { fields["aiProviderConsent"] = .bool(false); profile = .object(fields); return true }
+        UserDefaults.standard.set(false, forKey: Self.pendingWellnessConsentKey)
         guard let row = profileRow, case .object(var fields) = row.data else { return false }
         fields["aiProviderConsent"] = .bool(false)
         return await write("לא הצלחנו לשמור את הביטול.") { backend, owner in
