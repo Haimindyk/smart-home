@@ -1,3 +1,4 @@
 # Changing this file in a merge into main submits the newest processed TestFlight build for App Review
 # (see .github/workflows/app-store-info.yml). Add a line per submission.
 2026-12-04: resubmission after Guideline 2.1 (report/block, account deletion, demo code)
+2026-12-08: resubmission of build 49 after Guidelines 5.1.1(i)/5.1.2(i) (AI consent at first launch, named recipients, privacy policy)
