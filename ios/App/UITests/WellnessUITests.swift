@@ -110,14 +110,14 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["סריקת ברקוד"].exists)
         capture(app, name: "native-add-meal")
         app.buttons["ai-meal"].tap()
-        XCTAssertTrue(app.staticTexts["אישור שימוש ב־AI"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["מאשר/ת שימוש ב־AI האישי"].exists, "AI must require explicit consent before anything is sent")
-        capture(app, name: "native-ai-consent")
+        XCTAssertTrue(app.staticTexts["ai-consent-off"].waitForExistence(timeout: 5), "Without consent the AI feature sends nothing and points to Settings")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Cloudflare, Inc.")).firstMatch.exists, "It names who would receive the data")
+        capture(app, name: "native-ai-off")
         app.navigationBars["ארוחה מתמונה"].buttons["סגור"].tap()
         app.navigationBars["הוספת ארוחה"].buttons["סגור"].tap()
         XCTAssertTrue(app.buttons["camera-close"].waitForExistence(timeout: 5)); app.buttons["camera-close"].tap()
         app.buttons["coach-button"].tap()
-        XCTAssertTrue(app.buttons["מאשר/ת שימוש ב־AI האישי"].waitForExistence(timeout: 5), "Coach chat must require the same explicit AI consent")
+        XCTAssertTrue(app.staticTexts["ai-consent-off"].waitForExistence(timeout: 5), "Coach chat sends nothing without the same AI consent")
         capture(app, name: "native-coach-consent")
         app.navigationBars["המאמן שלי"].buttons["סגור"].tap()
         app.buttons["settings-button"].tap()
@@ -281,6 +281,17 @@ final class WellnessUITests: XCTestCase {
         field.tap(); field.typeText("לבדוק תת משימה\n")
         let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "לבדוק תת משימה")).firstMatch
         XCTAssertTrue(shown.waitForExistence(timeout: 5), "The new subtask is shown under its task")
+    }
+    func testFirstLaunchAsksOnceForAIConsentNamingEachRecipient() {
+        let app = launch("ai-prompt")
+        let allow = app.buttons["ai-consent-allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 15), "A new install asks before any data goes to an AI service")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Cloudflare, Inc.")).firstMatch.exists, "It names who receives meal and coach data")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Google LLC")).firstMatch.exists, "It names who receives assistant data")
+        XCTAssertTrue(app.buttons["ai-consent-decline"].exists, "The request can be declined")
+        capture(app, name: "native-ai-consent")
+        allow.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: allow); waitForExpectations(timeout: 8)
     }
     func testHomeAssistantProposesActionsAndWaitsForConfirmation() {
         let app = launch("home")

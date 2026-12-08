@@ -147,8 +147,8 @@ export function AiConsent() {
     <div className="rounded-xl border bg-muted/30 p-4 text-sm">
       <p>
         {h(
-          "אישור שימוש ב־AI שולח את תוכן הבקשה הדרוש ל־Cloudflare. התוצאות דורשות בדיקה ואישור שלך.",
-          "Enabling AI sends the necessary request content to Cloudflare. Review and approve the results.",
+          "התכונה הזאת שולחת מידע לשירות AI חיצוני: Cloudflare, Inc. (שירות Cloudflare Workers AI). נשלח רק מה שנדרש לבקשה: תמונה או תיאור של ארוחה, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים (ארוחות, יעדים, אימונים, משקל, גיל ונתוני פעילות כמו צעדים, דופק ושינה). שום דבר לא נשלח לפני שתאשר.",
+          "This feature sends data to an outside AI service: Cloudflare, Inc. (Cloudflare Workers AI). Only what the request needs is sent: a meal photo or description, your messages to the coach, and for coach and plan requests the relevant diary data (meals, goals, workouts, weight, age and activity such as steps, heart rate and sleep). Nothing is sent until you agree.",
         )}
       </p>
       <Disclosure
@@ -157,8 +157,8 @@ export function AiConsent() {
       >
         <p>
           {h(
-            "שם, PIN ופרופיל גוף מלא אינם נשלחים אוטומטית. אין שימוש בתוכן לאימון המודלים. אפשר לבטל בהגדרות.",
-            "Your name, PIN and full body profile are not sent automatically. Content is not used to train models. You can revoke access in Settings.",
+            "לא נשלחים שם, קוד PIN, סיסמאות או פרטי חשבון. המידע משמש רק כדי לענות לך ואינו משמש לפרסום. אפשר לבטל בכל עת בהגדרות, ואז שום דבר לא יישלח.",
+            "Your name, PIN, passwords and account details are never sent. The data is used only to answer you and never for ads. You can withdraw at any time in Settings, and then nothing is sent.",
           )}
         </p>
       </Disclosure>
@@ -183,7 +183,7 @@ export function AiConsent() {
           }
         }}
       >
-        {h("מאשר/ת שימוש ב־AI האישי", "Enable personal AI")}
+        {h("מאשר/ת שליחה ל־Cloudflare", "Allow sending to Cloudflare")}
       </Button>
     </div>
   );

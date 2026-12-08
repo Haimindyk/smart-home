@@ -119,7 +119,7 @@ export function HealthSettings() {
         </div>
       </Panel>
       <Disclosure title={h("המאמן והערכות מזון", "Coach and food estimates")} value={row?.data.aiProviderConsent ? h("מאושר", "Allowed") : h("כבוי", "Off")}>
-        <p className="mb-3">{h("הפעלת AI מאפשרת לשלוח את תוכן הבקשות הדרוש ל־Cloudflare. התוכן לא משמש לאימון המודלים.", "AI sends the necessary request content to Cloudflare. Content is not used to train models.")}</p>
+        <p className="mb-3">{h("הפעלת AI שולחת ל־Cloudflare, Inc. (שירות Cloudflare Workers AI) תמונות ותיאורי ארוחות, הודעות למאמן ונתוני יומן ופעילות רלוונטיים לבקשה. התוכן לא משמש לפרסום.", "AI sends meal photos and descriptions, coach messages and the relevant diary and activity data to Cloudflare, Inc. (Cloudflare Workers AI). Content is never used for ads.")}</p>
         <label className="flex items-start gap-3 text-sm leading-7">
           <input type="checkbox" className="mt-2" checked={profile.aiProviderConsent} onChange={e=>patch("aiProviderConsent",e.target.checked)}/>
           <span>{h("מאשר/ת שימוש ב־AI להערכות ולהצעות", "Allow AI estimates and suggestions")}</span>
