@@ -1,4 +1,5 @@
 import Foundation
+import WellnessCore
 import WatchConnectivity
 
 /// iPhone side of the watch link: pushes the daily summary and applies water requests from the watch.
