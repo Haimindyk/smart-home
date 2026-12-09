@@ -217,6 +217,30 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["event-d0000000-0000-4000-8000-000000000001"].waitForExistence(timeout: 5))
         capture(app, name: "native-calendar")
     }
+    /// An appointments category shared with one member: an appointment with who, where and when shows as a card.
+    func testSharedAppointmentsCategoryShowsANewAppointment() {
+        let app = launch("home")
+        XCTAssertTrue(app.buttons["home-menu"].waitForExistence(timeout: 15))
+        app.buttons["home-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["מדור חדש"].tap()
+        XCTAssertTrue(app.buttons["section-kind-medical"].waitForExistence(timeout: 5)); app.buttons["section-kind-medical"].tap()
+        XCTAssertEqual(app.textFields["section-name"].value as? String, "תורים וטיפולים", "The kind suggests a name")
+        app.segmentedControls["section-audience"].buttons["חלק מהבית"].tap()
+        XCTAssertFalse(app.buttons["section-save"].isEnabled, "Sharing with some of us needs at least one member")
+        let noa = app.buttons["section-share-22222222-2222-4222-8222-222222222221"]
+        XCTAssertTrue(noa.waitForExistence(timeout: 5)); noa.tap()
+        app.buttons["section-save"].tap()
+        let chip = app.buttons["תורים וטיפולים"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5)); chip.tap()
+        let add = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "appointment-add-")).firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 5)); add.tap()
+        let title = app.textFields["appointment-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5)); title.tap(); title.typeText("רופא שיניים")
+        let place = app.textFields["appointment-location"]; place.tap(); place.typeText("מרפאת השן")
+        app.buttons["appointment-save"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "רופא שיניים")).firstMatch.waitForExistence(timeout: 5), "The appointment shows as a card")
+        capture(app, name: "native-appointments")
+    }
     func testHouseholdMenuCreatesSectionSearchesAndListsMembers() {
         let app = launch("home")
         XCTAssertTrue(app.buttons["home-menu"].waitForExistence(timeout: 15))

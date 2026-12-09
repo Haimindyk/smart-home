@@ -10,25 +10,34 @@ struct SectionEditorSheet: View {
     @State private var name = ""
     @State private var emoji = ""
     @State private var kind = "tasks"
-    @State private var personal = false
+    @State private var audience = Audience.household
+    @State private var sharedWith: Set<String> = []
     @State private var tools: Set<String>? = nil
     private let toolNames = [("scan", "סריקת ברקוד", "barcode.viewfinder"), ("share", "שיתוף הרשימה", "square.and.arrow.up"), ("prices", "השוואת מחירים", "chart.line.downtrend.xyaxis")]
     private var shownTools: Set<String> { tools ?? (section?.toolSet ?? (kind == "shopping" ? ["scan", "share", "prices"] : [])) }
     @State private var confirmDelete = false
-    private let kinds = [("tasks", "משימות"), ("shopping", "קניות"), ("chores", "מטלות"), ("info", "מידע")]
+    enum Audience: String, CaseIterable { case household, personal, shared }
+    private static let kinds: [(id: String, name: String, icon: String)] = [
+        ("tasks", "משימות", "checklist"), ("shopping", "קניות", "cart.fill"), ("chores", "מטלות", "arrow.triangle.2.circlepath"),
+        ("info", "מידע", "note.text"), ("medical", "תורים וטיפולים", "cross.case.fill"), ("documents", "מסמכים", "doc.text.fill"),
+    ]
+    private var others: [HMember] { home.members.filter { $0.id != home.me?.id } }
+    private var existingSharing: HSharing? { section.map { home.sharing(of: $0) } }
     var body: some View {
         NavigationStack {
             Form {
                 Section { TextField("שם המדור", text: $name).accessibilityIdentifier("section-name"); TextField("אימוג׳י (לא חובה)", text: $emoji) }
                 if section == nil {
-                    Section("סוג") { Picker("סוג", selection: $kind) { ForEach(kinds, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.segmented) }
+                    Section("סוג") { kindGrid }
                     if kind == "tasks" || kind == "shopping" { toolsSection }
-                    Section {
-                        Toggle(isOn: $personal) { Label("קטגוריה אישית", systemImage: "lock.fill") }.tint(Color.wellnessPrimary).accessibilityIdentifier("section-personal")
-                    } footer: { Text("רק את/ה תראו אותה ואת מה שבתוכה. בלי התראות לאחרים ובלי היסטוריה משותפת.") }
+                    audienceSection
                 } else {
                     if let section, section.kind == "tasks" || section.kind == "shopping" { toolsSection }
-                    if section?.isPersonal == true { Section { Label("קטגוריה אישית — רק את/ה רואים אותה", systemImage: "lock.fill").foregroundStyle(Color.wellnessSecondary) } }
+                    switch existingSharing {
+                    case .personal?: Section { Label("קטגוריה אישית — רק את/ה רואים אותה", systemImage: "lock.fill").foregroundStyle(Color.wellnessSecondary) }
+                    case .shared?: Section { memberPicker } header: { Text("משותפת עם") } footer: { Text("רק מי שבחרת רואה את הקטגוריה ואת מה שבתוכה, כולל קבצים מצורפים.") }
+                    default: EmptyView()
+                    }
                     Section { Button("מחיקת המדור", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity) } footer: { Text("המשימות והמטלות שבמדור יימחקו איתו.") }
                 }
             }
@@ -36,17 +45,78 @@ struct SectionEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("שמירה") { Task {
-                        if let section {
-                            await home.rename(section, name: name, emoji: emoji)
-                            if let tools, tools != section.toolSet { await home.setTools(section, toolNames.map { $0.0 }.filter { tools.contains($0) }) }
-                        } else { await home.addSection(name: name, emoji: emoji, kind: kind, personal: personal, tools: toolNames.map { $0.0 }.filter { shownTools.contains($0) }) }
-                        dismiss() } }
-                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("section-save")
+                    Button("שמירה") { Task { await save(); dismiss() } }
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (section == nil && audience == .shared && sharedWith.isEmpty)).accessibilityIdentifier("section-save")
                 }
             }
             .confirmationDialog("למחוק את המדור?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { if let section { Task { await home.delete(section); dismiss() } } } }
-            .onAppear { if let section { name = section.name; emoji = section.emoji ?? ""; kind = section.kind } }
+            .onAppear {
+                if let section {
+                    name = section.name; emoji = section.emoji ?? ""; kind = section.kind
+                    if case .shared(let ids) = home.sharing(of: section) { sharedWith = Set(ids.filter { $0 != home.me?.id }) }
+                }
+            }
+        }
+    }
+    private func save() async {
+        if let section {
+            await home.rename(section, name: name, emoji: emoji)
+            if let tools, tools != section.toolSet { await home.setTools(section, toolNames.map { $0.0 }.filter { tools.contains($0) }) }
+            if case .shared(let ids) = home.sharing(of: section), Set(ids.filter { $0 != home.me?.id }) != sharedWith {
+                await home.setSharedMembers(section, memberIDs: home.members.map(\.id).filter { sharedWith.contains($0) })
+            }
+        } else {
+            let sharing: HSharing = switch audience {
+            case .household: .household
+            case .personal: .personal
+            case .shared: .shared(home.members.map(\.id).filter { sharedWith.contains($0) })
+            }
+            await home.addSection(name: name, emoji: emoji, kind: kind, sharing: sharing, tools: toolNames.map { $0.0 }.filter { shownTools.contains($0) })
+        }
+    }
+    private var kindGrid: some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            ForEach(Self.kinds, id: \.id) { option in
+                let on = kind == option.id
+                Button { withAnimation(.snappy) { kind = option.id; if name.trimmingCharacters(in: .whitespaces).isEmpty, option.id == "medical" || option.id == "documents" { name = option.name } } } label: {
+                    VStack(spacing: 6) {
+                        Image(systemName: option.icon).font(.system(size: 18, weight: .semibold))
+                        Text(option.name).font(.hb(.caption, .semibold)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 64).padding(.horizontal, 4)
+                    .foregroundStyle(on ? Color.wellnessOnPrimary : Color.wellnessInk)
+                    .background(on ? Color.wellnessPrimary : Color.wellnessChip, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }.buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : []).accessibilityIdentifier("section-kind-\(option.id)")
+            }
+        }.padding(.vertical, 4)
+    }
+    private var audienceSection: some View {
+        Section {
+            Picker("מי רואה", selection: $audience.animation()) {
+                Text("כל הבית").tag(Audience.household)
+                Text("רק אני").tag(Audience.personal)
+                Text("חלק מהבית").tag(Audience.shared)
+            }.pickerStyle(.segmented).accessibilityIdentifier("section-audience")
+            if audience == .shared { memberPicker }
+        } header: { Text("מי רואה את הקטגוריה") } footer: {
+            switch audience {
+            case .household: Text("כל בני הבית רואים ומקבלים עדכונים.")
+            case .personal: Text("רק את/ה תראו אותה ואת מה שבתוכה. בלי התראות לאחרים ובלי היסטוריה משותפת.")
+            case .shared: Text("רק מי שבחרת יראה אותה ואת מה שבתוכה, כולל קבצים מצורפים. אפשר לשנות בכל עת.")
+            }
+        }
+    }
+    private var memberPicker: some View {
+        ForEach(others) { m in
+            let on = sharedWith.contains(m.id)
+            Button { if on { sharedWith.remove(m.id) } else { sharedWith.insert(m.id) } } label: {
+                HStack(spacing: 12) {
+                    MemberAvatar(member: m, size: 32)
+                    Text(m.name).foregroundStyle(Color.wellnessInk)
+                    Spacer()
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(on ? Color.wellnessPrimary : Color.wellnessSecondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityAddTraits(on ? [.isSelected] : []).accessibilityIdentifier("section-share-\(m.id)")
         }
     }
 }

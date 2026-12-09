@@ -208,3 +208,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261209140000','admin_members_storage_limits',array['Applied from reviewed Git merge; see repository migration 20261209140000_admin_members_storage_limits.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261210090000') as shared_boards_applied \gset
+\if :shared_boards_applied
+\echo 'Shared boards, medical and document categories already applied.'
+\else
+\ir ../supabase/migrations/20261210090000_shared_boards_medical_documents.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261210090000','shared_boards_medical_documents',array['Applied from reviewed Git merge; see repository migration 20261210090000_shared_boards_medical_documents.sql']);
+\endif

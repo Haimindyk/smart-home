@@ -25,8 +25,12 @@ struct TaskEditorSheet: View {
     @State private var pickingDate = false
     @State private var editingReminders = false
     @State private var chatting = false
+    @State private var provider = ""
+    @State private var location = ""
 
     private var isInfo: Bool { section.kind == "info" }
+    private var isMedical: Bool { section.kind == "medical" }
+    private var isDocument: Bool { section.kind == "documents" }
 
     var body: some View {
         NavigationStack {
@@ -37,26 +41,32 @@ struct TaskEditorSheet: View {
                     let links = Links.urls(in: notes)
                     if !links.isEmpty { NoteLinkChips(urls: links).accessibilityIdentifier("task-note-links") }
                 }
+                if isMedical {
+                    Section {
+                        Label { TextField("אצל מי (רופא, מטפל, מרפאה)", text: $provider) } icon: { Image(systemName: "stethoscope").foregroundStyle(Color.kindMedical) }
+                        Label { TextField("איפה", text: $location) } icon: { Image(systemName: "mappin.and.ellipse").foregroundStyle(Color.kindMedical) }
+                    }
+                }
                 if !isInfo { chatCard }
                 if !isInfo {
                     Section {
-                        DetailRow(icon: "calendar", tint: .proteinBlue, title: "מועד", value: TaskDates.summary(hasDue ? due : nil, hasDue && hasEnd ? dueEnd : nil) ?? "ללא") { pickingDate = true }
+                        DetailRow(icon: isDocument ? "hourglass" : "calendar", tint: .proteinBlue, title: isDocument ? "בתוקף עד" : "מועד", value: TaskDates.summary(hasDue ? due : nil, hasDue && hasEnd ? dueEnd : nil) ?? "ללא") { pickingDate = true }
                             .accessibilityIdentifier("task-date")
                         if !task.isCompleted {
                             DetailRow(icon: "bell.fill", tint: .kcalAmber, title: "תזכורת", value: reminderSummary, badge: pendingProposals > 0) { editingReminders = true }
                                 .accessibilityIdentifier("task-reminders")
                         }
-                        priorityRow
-                        assigneeRow
+                        if !isMedical && !isDocument { priorityRow }
+                        if !isDocument { assigneeRow }
                     }
                 }
                 if section.kind == "shopping" {
                     Section { HStack { TextField("כמות", text: $quantity).keyboardType(.decimalPad); Divider(); TextField("יחידה (ק״ג, יח׳…)", text: $unit) } }
                 }
                 AttachmentsSection(taskID: task.id)
-                if !isInfo && task.parentID == nil { subtasks }
+                if !isInfo && !isDocument && task.parentID == nil { subtasks }
             }
-            .wellnessList().navigationTitle(isInfo ? "הערה" : "משימה").navigationBarTitleDisplayMode(.inline)
+            .wellnessList().navigationTitle(isInfo ? "הערה" : isMedical ? "תור" : isDocument ? "מסמך" : "משימה").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("שמירה") { Task { await save() } }.bold().disabled(title.trimmingCharacters(in: .whitespaces).isEmpty) }
@@ -115,7 +125,7 @@ struct TaskEditorSheet: View {
 
     private var assigneeRow: some View {
         VStack(alignment: .leading, spacing: 10) {
-            DetailRowLabel(icon: "person.2.fill", tint: .fatCoral, title: "מי אחראי", value: assignees.isEmpty ? "כולם" : "", chevron: false)
+            DetailRowLabel(icon: "person.2.fill", tint: .fatCoral, title: isMedical ? "בשביל מי" : "מי אחראי", value: assignees.isEmpty ? (isMedical ? "" : "כולם") : "", chevron: false)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 14) {
                     ForEach(home.members) { m in
@@ -185,6 +195,7 @@ struct TaskEditorSheet: View {
         if let d = task.dueAt { hasDue = true; due = d }
         if let e = task.dueEndAt { hasEnd = true; dueEnd = e } else { dueEnd = due }
         assignees = Set(task.assigneeIDs); quantity = task.quantity.map { $0.formatted() } ?? ""; unit = task.unit ?? ""
+        provider = task.provider ?? ""; location = task.location ?? ""
     }
     @MainActor private func save() async {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -198,10 +209,16 @@ struct TaskEditorSheet: View {
             "assignee_kind": .string(ids.isEmpty ? "unassigned" : "member"), "assignee_member_ids": .array(ids.map { .string($0) }), "assignee_member_id": ids.first.map { .string($0) } ?? .null,
         ]
         if section.kind == "shopping" { fields["quantity"] = qty.map { .number($0) } ?? .null; fields["unit"] = unit.isEmpty ? .null : .string(String(unit.prefix(40))) }
+        let cleanProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines), cleanPlace = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isMedical {
+            fields["provider"] = cleanProvider.isEmpty ? .null : .string(String(cleanProvider.prefix(120)))
+            fields["location"] = cleanPlace.isEmpty ? .null : .string(String(cleanPlace.prefix(200)))
+        }
         await home.update(task, fields: fields) { t in
             t.title = cleanTitle; t.notes = notes.isEmpty ? nil : notes; t.priority = priority == 0 ? nil : priority; t.dueAt = hasDue ? due : nil; t.dueEndAt = end
             t.assigneeIDs = ids; t.assigneeKind = ids.isEmpty ? "unassigned" : "member"
             if section.kind == "shopping" { t.quantity = qty; t.unit = unit.isEmpty ? nil : unit }
+            if isMedical { t.provider = cleanProvider.isEmpty ? nil : cleanProvider; t.location = cleanPlace.isEmpty ? nil : cleanPlace }
         }
         dismiss()
     }

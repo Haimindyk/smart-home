@@ -14,6 +14,8 @@ final class HomeStore: ObservableObject {
     @Published var chores: [HChore] = []
     @Published var events: [HEvent] = []
     @Published var members: [HMember] = []
+    /// Boards I am on (my personal board and categories shared with some of us), with their members.
+    @Published var boards: [HBoard] = []
     @Published private(set) var loading = false
     @Published var error: String?
     @Published var selectedSectionID: String?
@@ -45,7 +47,7 @@ final class HomeStore: ObservableObject {
         let empty = Set(sections.filter { section in
             switch section.kind {
             case "chores": return !chores.contains { $0.sectionID == section.id }
-            case "info": return !tasks.contains { $0.sectionID == section.id }
+            case "info", "documents": return !tasks.contains { $0.sectionID == section.id }
             default: return !tasks.contains { $0.sectionID == section.id && !$0.isCompleted }
             }
         }.map(\.id))
@@ -82,11 +84,15 @@ final class HomeStore: ObservableObject {
             let assistant = (try? await (sg, pn)) ?? ([], [])
             await loadRecentComments()     // counts and unread marks; quiet on failure
             let files = (try? await backend.householdRows(table: "attachments", owner: owner, order: "created_at.asc")) ?? []
+            async let boardRows = backend.householdRows(table: "boards", owner: owner, columns: "id,personal_member_id")
+            async let boardMemberRows = backend.householdRows(table: "board_members", owner: owner, columns: "board_id,member_id")
+            let boardsLoaded = try? await (boardRows, boardMemberRows)
             guard request == revision, app.session?.owner == owner else { return }
             snapshotFile.save(HouseholdSnapshot(owner: owner, sections: result.0, tasks: result.1, chores: result.2, events: result.3, members: result.4))
             sections = result.0.compactMap(HSection.init).sorted { $0.position < $1.position }
             tasks = result.1.compactMap(HTask.init); chores = result.2.compactMap(HChore.init)
             events = result.3.compactMap(HEvent.init); members = result.4.compactMap(HMember.init)
+            if let boardsLoaded { boards = boardsLoaded.0.compactMap { HBoard($0, members: boardsLoaded.1) } }
             suggestions = assistant.0.compactMap(HSuggestion.init); notes = assistant.1.compactMap(HPrivateNote.init); attachments = files.compactMap(HAttachment.init)
             if selectedSectionID == nil || !sections.contains(where: { $0.id == selectedSectionID }) { selectedSectionID = sections.first?.id }
             // A successful load makes an earlier load error obsolete.
@@ -524,16 +530,53 @@ final class HomeStore: ObservableObject {
     }
 
     // MARK: Sections
-    /// `personal`: a category only I see (on my own board, created on first use; needs a connection once).
-    func addSection(name: String, emoji: String, kind: String, personal: Bool = false, tools: [String]? = nil) async {
+    static let sectionKinds = ["tasks", "shopping", "chores", "info", "medical", "documents"]
+    /// Who sees a category. A board I am on that is not my personal one is shared with its members.
+    func sharing(of section: HSection) -> HSharing {
+        guard let boardID = section.boardID else { return .household }
+        guard let board = boards.first(where: { $0.id == boardID }) else { return .personal }
+        return board.personalMemberID != nil ? .personal : .shared(board.memberIDs)
+    }
+    /// Changes who a shared category is shared with (I always stay on it).
+    func setSharedMembers(_ section: HSection, memberIDs: [String]) async {
+        guard case .shared = sharing(of: section), let boardID = section.boardID, let index = boards.firstIndex(where: { $0.id == boardID }) else { return }
+        let others = memberIDs.filter { $0 != me?.id }
+        let backup = boards
+        boards[index].memberIDs = Array(Set(others + [me?.id].compactMap { $0 }))
+        let ok = await run("לא הצלחנו לעדכן עם מי הקטגוריה משותפת.", rollback: { [weak self] in self?.boards = backup }) { backend, owner in
+            try await backend.setBoardMembers(board: boardID, memberIDs: others, owner: owner)
+        }
+        if ok { await refresh() }
+    }
+    /// `sharing`: everyone (default), only me (on my own board, created on first use) or some of us (a new shared board).
+    /// The last two need a connection once.
+    func addSection(name: String, emoji: String, kind: String, sharing: HSharing = .household, tools: [String]? = nil) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean.count <= 80, ["tasks", "shopping", "chores", "info"].contains(kind), let position = try? FractionalIndex.atEnd(sections.map(\.position).max()) else { return }
+        guard !clean.isEmpty, clean.count <= 80, Self.sectionKinds.contains(kind), let position = try? FractionalIndex.atEnd(sections.map(\.position).max()) else { return }
         let id = UUID().uuidString.lowercased()
         var fields: [String: JSONValue] = ["id": .string(id), "name": .string(clean), "kind": .string(kind), "position": .string(position)]
-        if personal {
+        switch sharing {
+        case .household: break
+        case .personal:
             guard let app, let owner = app.session?.owner, let backend = app.backend,
-                  let board = try? await backend.myPersonalBoard(owner: owner) else { error = "לא הצלחנו ליצור קטגוריה אישית. בדקו חיבור ונסו שוב."; return }
+                  let board = try? await backend.myPersonalBoard(owner: owner) else {
+                if isDemo { fields["board_id"] = .string(UUID().uuidString.lowercased()); break }
+                error = "לא הצלחנו ליצור קטגוריה אישית. בדקו חיבור ונסו שוב."; return
+            }
             fields["board_id"] = .string(board)
+        case .shared(let memberIDs):
+            let others = memberIDs.filter { $0 != me?.id }
+            guard let app, let owner = app.session?.owner, let backend = app.backend,
+                  let board = try? await backend.createSharedBoard(memberIDs: others, owner: owner) else {
+                if isDemo {
+                    let board = UUID().uuidString.lowercased(); fields["board_id"] = .string(board)
+                    boards.append(HBoard(.object(["id": .string(board)]), members: (others + [me?.id].compactMap { $0 }).map { .object(["board_id": .string(board), "member_id": .string($0)]) })!)
+                    break
+                }
+                error = "לא הצלחנו ליצור קטגוריה משותפת. בדקו חיבור ונסו שוב."; return
+            }
+            fields["board_id"] = .string(board)
+            boards.append(HBoard(.object(["id": .string(board)]), members: (others + [me?.id].compactMap { $0 }).map { .object(["board_id": .string(board), "member_id": .string($0)]) })!)
         }
         if let tools, kind == "tasks" || kind == "shopping" { fields["tools"] = .array(tools.map { .string($0) }) }
         let icon = emoji.trimmingCharacters(in: .whitespaces); if !icon.isEmpty { fields["emoji"] = .string(String(icon.prefix(8))) }
@@ -575,11 +618,12 @@ final class HomeStore: ObservableObject {
     }
 
     /// Adds a task. With `parseDates`, phrases like "מחר" or "25/1" set the due date and are removed from the title.
-    func addTask(title: String, section: HSection, parent: HTask? = nil, isNote: Bool = false, quantity: Double? = nil, parseDates: Bool = false) async {
+    @discardableResult
+    func addTask(title: String, section: HSection, parent: HTask? = nil, isNote: Bool = false, quantity: Double? = nil, parseDates: Bool = false, extra: [String: JSONValue] = [:]) async -> String? {
         var due: Date?
         var clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if parseDates, !isNote, section.kind != "info" { let parsed = QuickAdd.parse(clean, calendar: { var c = Calendar(identifier: .gregorian); c.timeZone = timeZone; return c }()); clean = parsed.title; due = parsed.due }
-        guard !clean.isEmpty, clean.count <= 500, let position = try? FractionalIndex.atEnd(tasks.filter { $0.sectionID == section.id && $0.parentID == parent?.id }.map(\.position).max()) else { return }
+        guard !clean.isEmpty, clean.count <= 500, let position = try? FractionalIndex.atEnd(tasks.filter { $0.sectionID == section.id && $0.parentID == parent?.id }.map(\.position).max()) else { return nil }
         let id = UUID().uuidString.lowercased()
         var fields: [String: JSONValue] = ["id": .string(id), "section_id": .string(section.id), "parent_task_id": parent.map { .string($0.id) } ?? .null, "position": .string(position), "title": .string(clean)]
         if let me = me {
@@ -590,9 +634,11 @@ final class HomeStore: ObservableObject {
         if isNote { fields["is_note"] = .bool(true) }
         if let quantity { fields["quantity"] = .number(quantity) }
         if let due { fields["due_at"] = .string(DateParsing.iso(due)) }
+        for (key, value) in extra where ["due_at", "provider", "location", "notes", "assignee_kind", "assignee_member_ids", "assignee_member_id", "emoji"].contains(key) { fields[key] = value }
         let local = HTask(.object(fields).withDefaults)
         if let local { tasks.append(local) }
         _ = await write("לא הצלחנו להוסיף את המשימה.", rollback: { [weak self] in self?.tasks.removeAll { $0.id == id } }, [.insert(table: "tasks", fields: fields)])
+        return id
     }
     func toggle(_ task: HTask) async {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }

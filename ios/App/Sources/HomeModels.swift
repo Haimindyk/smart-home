@@ -52,6 +52,8 @@ struct HTask: Identifiable, Equatable {
     var priority: Int?; var dueAt: Date?; var dueEndAt: Date?; var isCompleted: Bool; var completedAt: Date?
     var assigneeKind: String; var assigneeIDs: [String]; var quantity: Double?; var unit: String?; var price: Double?
     var position: String; var isNote: Bool; var tags: [String]
+    /// Appointments (a "medical" category): with whom and where.
+    var provider: String?; var location: String?
     /// The tag that marks a regular shopping item (shared with the web app).
     static let stapleTag = "קבוע"
     var isStaple: Bool { tags.contains(Self.stapleTag) }
@@ -63,6 +65,22 @@ struct HTask: Identifiable, Equatable {
         var ids = j.strings("assignee_member_ids"); if ids.isEmpty, let single = j.str("assignee_member_id") { ids = [single] }
         assigneeIDs = ids; quantity = j.num("quantity"); unit = j.str("unit"); price = j.num("price")
         position = j.str("position") ?? ""; isNote = j.flag("is_note"); tags = j.strings("tags")
+        provider = j.str("provider"); location = j.str("location")
+    }
+}
+
+/// Who sees a category: the whole household, only me (my personal board), or the members of a shared board.
+enum HSharing: Equatable {
+    case household, personal, shared([String])
+}
+
+/// A board: my personal one, or one shared with some of the household (boards + board_members).
+struct HBoard: Identifiable, Equatable {
+    let id: String; var personalMemberID: String?; var memberIDs: [String]
+    init?(_ j: JSONValue, members: [JSONValue]) {
+        guard let id = j.str("id") else { return nil }
+        self.id = id; personalMemberID = j.str("personal_member_id")
+        memberIDs = members.filter { $0.str("board_id") == id }.compactMap { $0.str("member_id") }
     }
 }
 

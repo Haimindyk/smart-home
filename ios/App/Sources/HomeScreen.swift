@@ -89,8 +89,8 @@ private struct PanelOffsetKey: PreferenceKey {
 }
 
 extension HSection {
-    var kindColor: Color { switch kind { case "shopping": .kindShopping; case "chores": .kindChores; case "info": .kindInfo; default: .kindTasks } }
-    var kindIcon: String { switch kind { case "shopping": "cart.fill"; case "chores": "arrow.triangle.2.circlepath"; case "info": "note.text"; default: "checklist" } }
+    var kindColor: Color { switch kind { case "shopping": .kindShopping; case "chores": .kindChores; case "info": .kindInfo; case "medical": .kindMedical; case "documents": .kindDocuments; default: .kindTasks } }
+    var kindIcon: String { switch kind { case "shopping": "cart.fill"; case "chores": "arrow.triangle.2.circlepath"; case "info": "note.text"; case "medical": "cross.case.fill"; case "documents": "doc.text.fill"; default: "checklist" } }
 }
 
 /// The household dashboard: one scrolling page of section panels (like the web app), with a glass header and a pill of section tabs.
@@ -302,7 +302,7 @@ struct SectionPanel: View {
     private var dueChores: Int { home.chores(in: section.id).filter { ($0.nextDue ?? .distantFuture) <= Date() }.count }
     private var progress: Double {
         switch section.kind {
-        case "info": return 0
+        case "info", "medical", "documents": return 0
         case "chores": let all = home.chores(in: section.id); return all.isEmpty ? 0 : Double(all.count - dueChores) / Double(all.count)
         default: let total = openTop.count + doneTop.count; return total == 0 ? 0 : Double(doneTop.count) / Double(total)
         }
@@ -310,6 +310,8 @@ struct SectionPanel: View {
     private var countText: String {
         switch section.kind {
         case "info": return "\(home.tasks(in: section.id).count) הערות"
+        case "medical": let next = openTop.filter { ($0.dueAt ?? .distantFuture) >= Calendar.current.startOfDay(for: Date()) }.count; return next == 0 ? "אין תורים קרובים" : "\(next) תורים קרובים"
+        case "documents": return "\(home.tasks(in: section.id).filter { $0.parentID == nil }.count) מסמכים"
         case "chores": return dueChores == 0 ? "הכול בוצע" : "\(dueChores) לביצוע"
         default: return "\(doneTop.count)/\(openTop.count + doneTop.count)"
         }
@@ -318,10 +320,12 @@ struct SectionPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             header
             if !section.toolSet.isEmpty { shoppingActions }
-            if section.kind != "info" { ProgressBar(value: progress, tint: section.kindColor) }
+            if !["info", "medical", "documents"].contains(section.kind) { ProgressBar(value: progress, tint: section.kindColor) }
             switch section.kind {
             case "chores": ChorePanelBody(section: section)
             case "info": TaskPanelBody(section: section, notesStyle: true)
+            case "medical": AppointmentsPanelBody(section: section)
+            case "documents": DocumentsPanelBody(section: section)
             default: TaskPanelBody(section: section, notesStyle: false)
             }
         }

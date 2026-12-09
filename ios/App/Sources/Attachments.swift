@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 import QuickLook
 import UniformTypeIdentifiers
+import VisionKit
 
 /// Attachments of a task or chore: photos as thumbnails, files as rows; tapping one opens it inside the app
 /// (Quick Look: zoom, swipe between them, share), and they can be added or deleted here.
@@ -11,6 +12,7 @@ struct AttachmentsSection: View {
     var choreID: String? = nil
     @State private var photo: PhotosPickerItem?
     @State private var importing = false
+    @State private var scanning = false
     @State private var busy = false
     @State private var viewer = AttachmentViewerState()
     var body: some View {
@@ -46,11 +48,21 @@ struct AttachmentsSection: View {
             HStack(spacing: 18) {
                 PhotosPicker(selection: $photo, matching: .images) { Label("תמונה", systemImage: "photo") }.accessibilityIdentifier("attachment-photo")
                 Button { importing = true } label: { Label("קובץ", systemImage: "paperclip") }.buttonStyle(.plain).accessibilityIdentifier("attachment-file")
+                if VNDocumentCameraViewController.isSupported {
+                    Button { scanning = true } label: { Label("סריקה", systemImage: "doc.viewfinder") }.buttonStyle(.plain).accessibilityIdentifier("attachment-scan")
+                }
                 if busy || (viewer.loadingID != nil && images.contains { $0.id == viewer.loadingID }) { ProgressView() }
             }.font(.hb(.subheadline, .semibold)).frame(minHeight: 44)
         }
         .onChange(of: photo) { _, item in Task { await addPhoto(item) } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in Task { await addFile(result) } }
+        .fullScreenCover(isPresented: $scanning) {
+            DocumentScanner { pdf in
+                scanning = false
+                guard let pdf else { return }
+                Task { busy = true; defer { busy = false }; await home.addAttachment(data: pdf, fileName: "scan-\(Int(Date().timeIntervalSince1970)).pdf", mimeType: "application/pdf", taskID: taskID, choreID: choreID) }
+            }.ignoresSafeArea()
+        }
         .attachmentViewer($viewer)
     }
     private func addPhoto(_ item: PhotosPickerItem?) async {
