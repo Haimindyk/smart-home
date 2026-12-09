@@ -1,4 +1,6 @@
--- Alerts for the household member who maintains the app (Haim), and only for him.
+-- The household's admin (Haim), and alerts that only he receives.
+--   * private.app_admin_ids(): the admin's member id. Used for these alerts and, in
+--     20261209140000_admin_members_storage_limits.sql, for adding household members.
 --   * A daily summary of what went wrong in the last 24 hours: errors reported by the web app (private.client_errors),
 --     failed AI meal analyses (wellness_ai_jobs) and wrong sign-in codes. Nothing is sent on a quiet day.
 --   * An immediate alert when sign-in guessing is blocked (see 20261209120000_pin_login_lockout.sql), at most once an
@@ -7,12 +9,12 @@
 -- The maintainer is recognised by a SHA-256 of their lower-cased sign-in email, so the address itself is not in this
 -- public repository and no setting in the app can add other recipients.
 
-create or replace function private.ops_alert_recipients()
+create or replace function private.app_admin_ids()
 returns uuid[] language sql stable security definer set search_path = '' as $$
   select coalesce(array_agg(id), '{}') from public.members
   where encode(sha256(convert_to(lower(email), 'UTF8')), 'hex') = '4073c2b51bf8c75daaf7391b20208e3b4cbba9984ac5de5fd95c459ee21462e5';
 $$;
-revoke all on function private.ops_alert_recipients() from public, anon, authenticated;
+revoke all on function private.app_admin_ids() from public, anon, authenticated;
 
 create table if not exists private.ops_alert_log (
   key text primary key,
@@ -25,7 +27,7 @@ create or replace function private.send_ops_alert(p_key text, p_title text, p_bo
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   v_secret text;
-  v_to uuid[] := private.ops_alert_recipients();
+  v_to uuid[] := private.app_admin_ids();
 begin
   if cardinality(v_to) = 0 then return false; end if;
   if exists (select 1 from private.ops_alert_log where key = p_key and sent_at > now() - p_min_interval) then

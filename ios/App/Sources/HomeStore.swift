@@ -684,7 +684,7 @@ final class HomeStore: ObservableObject {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
         return try? await PriceComparison.compare(items, excluding: excluded, source: BackendPriceSource(backend: backend, owner: owner))
     }
-    enum AddMemberResult { case added(HMember), pinTaken, failed }
+    enum AddMemberResult { case added(HMember), pinTaken, adminOnly, failed }
     /// Registers a new household member with a 4-digit PIN.
     func addMember(name: String, pin: String, emoji: String, color: String) async -> AddMemberResult {
         if app?.backend == nil, app?.session?.accessToken == "ui-test" {
@@ -696,7 +696,7 @@ final class HomeStore: ObservableObject {
             let row = try await backend.registerMember(name: name, pin: pin, emoji: emoji, color: color, owner: owner)
             guard app.session?.owner == owner, let m = HMember(row) else { return .failed }
             members.append(m); members.sort { $0.name < $1.name }; return .added(m)
-        } catch BackendError.conflict { return .pinTaken } catch { return .failed }
+        } catch BackendError.conflict { return .pinTaken } catch BackendError.forbidden { return .adminOnly } catch { return .failed }
     }
     /// Sends a message to the whole household (shows up in history and in the web app's notifications).
     func sendBroadcast(_ text: String) async -> Bool {

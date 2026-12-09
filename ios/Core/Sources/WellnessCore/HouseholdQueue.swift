@@ -46,7 +46,7 @@ public enum HouseholdQueue {
             if status == 409 { return .done }            // duplicate insert: it already went through
             if status >= 500 || status == 408 || status == 429 || status == 401 { return .retry }
             return .refused
-        case .sessionChanged, .configuration, .invalidPIN, .invalidResponse: return .refused
+        case .sessionChanged, .configuration, .invalidPIN, .invalidResponse, .forbidden: return .refused
         }
     }
 

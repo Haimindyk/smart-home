@@ -199,3 +199,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261209130000','ops_alerts',array['Applied from reviewed Git merge; see repository migration 20261209130000_ops_alerts.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261209140000') as admin_members_applied \gset
+\if :admin_members_applied
+\echo 'Admin-only members and storage limits already applied.'
+\else
+\ir ../supabase/migrations/20261209140000_admin_members_storage_limits.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261209140000','admin_members_storage_limits',array['Applied from reviewed Git merge; see repository migration 20261209140000_admin_members_storage_limits.sql']);
+\endif

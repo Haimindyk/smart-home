@@ -241,6 +241,7 @@ struct AddMemberSheet: View {
         switch await home.addMember(name: name, pin: pin, emoji: emoji, color: color) {
         case .added(let m): created = (m.name, pin)
         case .pinTaken: error = "הקוד הזה כבר בשימוש. בחרו קוד אחר."
+        case .adminOnly: error = "רק מנהל הבית יכול להוסיף בני בית."
         case .failed: error = "לא הצלחנו להוסיף. נסו שוב."
         }
     }

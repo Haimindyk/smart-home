@@ -20,7 +20,7 @@ public protocol SessionVault: Sendable {
 }
 
 public enum BackendError: Error, Equatable {
-    case configuration, invalidPIN, rateLimited, sessionRequired, sessionChanged, connection, server(Int), invalidResponse, conflict
+    case configuration, invalidPIN, rateLimited, sessionRequired, sessionChanged, connection, server(Int), invalidResponse, conflict, forbidden
 }
 
 public actor Backend {
@@ -433,6 +433,7 @@ public actor Backend {
         let (data, status) = try await authorized("/functions/v1/health-account", method: "POST", expectedOwner: owner,
                                                   body: .object(["action": .string("register"), "name": .string(clean), "pin": .string(pin), "emoji": .string(emoji), "color": .string(color)]))
         if status == 400, (try? json(data))?["error"].stringValue == "pin_taken" { throw BackendError.conflict }
+        if status == 403, (try? json(data))?["error"].stringValue == "admin_only" { throw BackendError.forbidden }
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
         let member = try json(data)["member"]
         guard member["id"].stringValue != nil else { throw BackendError.invalidResponse }

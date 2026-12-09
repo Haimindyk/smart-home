@@ -21,6 +21,10 @@ Deno.serve(async (req) => {
         typeof input.color !== "string"
       )
         throw new Error("invalid_input");
+      // Only the household's admin adds members (20261209140000_admin_members_storage_limits.sql).
+      const { data: isAdmin, error: adminError } = await admin.rpc("member_is_app_admin", { p_member: member.id });
+      if (adminError) throw new Error("failed");
+      if (!isAdmin) return json({ error: "admin_only" }, 403);
       const { data: id, error } = await admin.rpc("register_health_member", {
         p_name: input.name,
         p_pin: input.pin,
