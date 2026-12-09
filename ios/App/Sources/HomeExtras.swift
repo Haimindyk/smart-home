@@ -94,19 +94,45 @@ struct ArrangeSectionsSheet: View {
 struct HistorySheet: View {
     @EnvironmentObject private var home: HomeStore
     @Environment(\.dismiss) private var dismiss
+    @State private var busy: String?
     var body: some View {
         NavigationStack {
             List {
-                if home.activity.isEmpty { ContentUnavailableView("אין עדיין פעילות", systemImage: "clock.arrow.circlepath", description: Text("שינויים שמבצעים בבית יופיעו כאן.")).listRowBackground(Color.clear) }
-                ForEach(home.activity) { item in
-                    HStack(alignment: .top, spacing: 12) {
-                        MemberAvatar(member: item.actorID.flatMap { home.member($0) }, size: 36)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.summary.isEmpty ? "\(item.entityType) · \(item.action)" : item.summary).font(.hb(.body)).foregroundStyle(Color.wellnessInk)
-                            if let when = item.createdAt { Text(when, format: .relative(presentation: .named)).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary) }
+                if !home.recentlyDeleted.isEmpty {
+                    Section {
+                        ForEach(home.recentlyDeleted) { item in
+                            HStack(spacing: 12) {
+                                Image(systemName: item.kind == .section ? "folder" : "checklist").foregroundStyle(Color.wellnessSecondary).frame(width: 28)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text([item.emoji, item.title].compactMap { $0 }.joined(separator: " ")).font(.hb(.body)).foregroundStyle(Color.wellnessInk).lineLimit(2)
+                                    Text("נמחק " + item.deletedAt.formatted(.relative(presentation: .named))).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                                }
+                                Spacer(minLength: 8)
+                                Button { Task { busy = item.id; await home.restore(item); busy = nil } } label: {
+                                    if busy == item.id { ProgressView() } else { Label("שחזור", systemImage: "arrow.uturn.backward").font(.hb(.footnote, .semibold)) }
+                                }.buttonStyle(.bordered).disabled(busy != nil).accessibilityIdentifier("history-restore-\(item.id)")
+                            }
                         }
-                    }.accessibilityElement(children: .combine)
+                    } header: { Text("נמחקו לאחרונה") } footer: { Text("פריטים שנמחקו נשמרים 30 יום ואפשר לשחזר אותם.") }
                 }
+                Section {
+                    if home.activity.isEmpty { ContentUnavailableView("אין עדיין פעילות", systemImage: "clock.arrow.circlepath", description: Text("שינויים שמבצעים בבית יופיעו כאן.")).listRowBackground(Color.clear) }
+                    ForEach(home.activity) { item in
+                        HStack(alignment: .top, spacing: 12) {
+                            MemberAvatar(member: item.actorID.flatMap { home.member($0) }, size: 36)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.summary.isEmpty ? "\(item.entityType) · \(item.action)" : item.summary).font(.hb(.body)).foregroundStyle(Color.wellnessInk)
+                                if let when = item.createdAt { Text(when, format: .relative(presentation: .named)).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary) }
+                            }
+                            Spacer(minLength: 8)
+                            if let undo = HistoryUndo.for(item, tasks: home.tasks, deleted: home.recentlyDeleted) {
+                                Button { Task { busy = item.id; await home.undo(undo); busy = nil } } label: {
+                                    if busy == item.id { ProgressView() } else { Image(systemName: "arrow.uturn.backward") }
+                                }.buttonStyle(.borderless).disabled(busy != nil).accessibilityLabel("ביטול הפעולה").accessibilityIdentifier("history-undo-\(item.id)")
+                            }
+                        }
+                    }
+                } header: { if !home.recentlyDeleted.isEmpty { Text("פעילות") } }
             }
             .wellnessList().navigationTitle("היסטוריה").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }

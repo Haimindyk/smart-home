@@ -113,11 +113,41 @@ struct HMember: Identifiable, Equatable {
 }
 
 struct HActivity: Identifiable, Equatable {
-    let id: String; var action: String; var entityType: String; var summary: String; var actorID: String?; var createdAt: Date?
+    let id: String; var action: String; var entityType: String; var entityID: String?; var summary: String; var actorID: String?; var createdAt: Date?
     init?(_ j: JSONValue) {
         guard let id = j.str("id") else { return nil }
-        self.id = id; action = j.str("action") ?? ""; entityType = j.str("entity_type") ?? ""; summary = j.str("summary") ?? ""
+        self.id = id; action = j.str("action") ?? ""; entityType = j.str("entity_type") ?? ""; entityID = j.str("entity_id"); summary = j.str("summary") ?? ""
         actorID = j.str("actor_id"); createdAt = DateParsing.timestamp(j.str("created_at"))
+    }
+}
+
+/// Something deleted in the last 30 days that History can bring back (the web app's "recently deleted").
+struct HDeleted: Identifiable, Equatable {
+    enum Kind: String { case task, section }
+    let id: String; let kind: Kind; var title: String; var emoji: String?; var parentID: String?; var deletedAt: Date
+    init?(_ j: JSONValue, kind: Kind) {
+        guard let id = j.str("id"), let deletedAt = DateParsing.timestamp(j.str("deleted_at")) else { return nil }
+        self.id = id; self.kind = kind; title = j.str(kind == .task ? "title" : "name") ?? ""; emoji = j.str("emoji")
+        parentID = j.str("parent_task_id"); self.deletedAt = deletedAt
+    }
+}
+
+/// What undoing one History entry would do now, or nil when it no longer applies (same rules as src/lib/history/undo.ts):
+/// the item's current state decides, so undoing several entries in any order is safe.
+enum HistoryUndo: Equatable {
+    case deleteTask(String), restoreTask(String), setCompleted(String, Bool), restoreSection(String)
+    static func `for`(_ entry: HActivity, tasks: [HTask], deleted: [HDeleted]) -> HistoryUndo? {
+        guard let id = entry.entityID else { return nil }
+        let live = tasks.first { $0.id == id }
+        let gone = deleted.contains { $0.id == id }
+        switch (entry.entityType, entry.action) {
+        case ("task", "created"): return live != nil ? .deleteTask(id) : nil
+        case ("task", "deleted"): return gone ? .restoreTask(id) : nil
+        case ("task", "completed"): return live?.isCompleted == true ? .setCompleted(id, false) : nil
+        case ("task", "uncompleted"): return live.map { $0.isCompleted ? nil : .setCompleted(id, true) } ?? nil
+        case ("section", "deleted"): return gone ? .restoreSection(id) : nil
+        default: return nil
+        }
     }
 }
 

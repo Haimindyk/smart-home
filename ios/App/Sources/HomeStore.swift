@@ -18,6 +18,8 @@ final class HomeStore: ObservableObject {
     @Published var error: String?
     @Published var selectedSectionID: String?
     @Published var activity: [HActivity] = []
+    /// Tasks and categories deleted in the last 30 days (History), newest first.
+    @Published var recentlyDeleted: [HDeleted] = []
     @Published var suggestions: [HSuggestion] = []
     @Published var notes: [HPrivateNote] = []
     /// Changes made without a connection, waiting to be sent in order (persisted, so they survive the app closing).
@@ -325,9 +327,47 @@ final class HomeStore: ObservableObject {
         if app.backend == nil, app.session?.accessToken == "ui-test" { return }
         guard let backend = app.backend else { return }
         do {
-            let rows = try await backend.householdRows(table: "activity_log", owner: owner, order: "created_at.desc", limit: 100, singlePage: true)
-            if app.session?.owner == owner { activity = rows.compactMap(HActivity.init) }
+            let since = DateParsing.iso(Date().addingTimeInterval(-30 * 86400))
+            async let log = backend.householdRows(table: "activity_log", owner: owner, order: "created_at.desc", limit: 100, singlePage: true)
+            async let goneTasks = backend.householdRows(table: "tasks", owner: owner, columns: "id,title,emoji,parent_task_id,deleted_at", filters: [.init(name: "deleted_at", value: "gte.\(since)")], order: "deleted_at.desc", limit: 200, singlePage: true, deletedOnly: true)
+            async let goneSections = backend.householdRows(table: "sections", owner: owner, columns: "id,name,emoji,deleted_at", filters: [.init(name: "deleted_at", value: "gte.\(since)")], order: "deleted_at.desc", limit: 50, singlePage: true, deletedOnly: true)
+            let (rows, taskRows, sectionRows) = try await (log, goneTasks, goneSections)
+            guard app.session?.owner == owner else { return }
+            activity = rows.compactMap(HActivity.init)
+            let deletedTasks = taskRows.compactMap { HDeleted($0, kind: .task) }
+            // A subtask deleted together with its parent comes back with it, so it is not listed on its own.
+            let topLevel = deletedTasks.filter { t in !deletedTasks.contains { $0.id == t.parentID && $0.deletedAt == t.deletedAt } }
+            recentlyDeleted = (topLevel + sectionRows.compactMap { HDeleted($0, kind: .section) }).sorted { $0.deletedAt > $1.deletedAt }
         } catch { if app.session?.owner == owner { self.error = "לא הצלחנו לטעון את ההיסטוריה." } }
+    }
+
+    /// Brings back a deleted task (with the subtasks deleted together with it) or category, then reloads.
+    func restore(_ item: HDeleted) async {
+        guard let app, let owner = app.session?.owner else { return }
+        if app.backend == nil, app.session?.accessToken == "ui-test" { recentlyDeleted.removeAll { $0.id == item.id }; return }
+        guard let backend = app.backend else { return }
+        var writes: [HouseholdWrite] = []
+        var fields: [String: JSONValue] = ["deleted_at": .null]; if let me { fields["updated_by"] = .string(me.id) }
+        switch item.kind {
+        case .section:
+            writes = [.update(table: "sections", id: item.id, fields: ["deleted_at": .null])]
+        case .task:
+            let children = (try? await backend.householdRows(table: "tasks", owner: owner, columns: "id,deleted_at", filters: [.init(name: "parent_task_id", value: "eq.\(item.id)")], deletedOnly: true)) ?? []
+            let together = children.filter { DateParsing.timestamp($0.str("deleted_at")) == item.deletedAt }.compactMap { $0.str("id") }
+            writes = ([item.id] + together).map { .update(table: "tasks", id: $0, fields: fields) }
+        }
+        let backup = recentlyDeleted
+        recentlyDeleted.removeAll { $0.id == item.id }
+        let result = await write(item.kind == .task ? "לא הצלחנו לשחזר את המשימה." : "לא הצלחנו לשחזר את המדור.", rollback: { [weak self] in self?.recentlyDeleted = backup }, writes)
+        if result == .applied { await refresh() }
+    }
+    func undo(_ action: HistoryUndo) async {
+        switch action {
+        case .deleteTask(let id): if let task = tasks.first(where: { $0.id == id }) { await delete(task) }
+        case .setCompleted(let id, let done): if let task = tasks.first(where: { $0.id == id }), task.isCompleted != done { await toggle(task) }
+        case .restoreTask(let id), .restoreSection(let id): if let item = recentlyDeleted.first(where: { $0.id == id }) { await restore(item) }
+        }
+        await loadActivity()
     }
 
     // MARK: Shopping helpers

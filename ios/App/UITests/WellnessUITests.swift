@@ -612,6 +612,14 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000001"].waitForExistence(timeout: 15), "The demo opens the sample household")
         XCTAssertTrue(app.buttons["wellness-entry"].exists)
     }
+    /// Every open task shows a chat bubble, even before anyone wrote, so the conversation is easy to find.
+    func testEveryOpenTaskOffersAConversation() {
+        let app = launch("home")
+        let bubble = app.buttons["task-chat-b0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 15), "A task without messages still shows a chat bubble")
+        bubble.tap()
+        XCTAssertTrue(app.buttons["סגירה"].firstMatch.waitForExistence(timeout: 8), "The bubble opens the task's conversation")
+    }
     /// What App Review checks: a message can be reported, its writer blocked, and the account deleted from Settings.
     func testDemoReportBlockAndDeleteAccount() {
         let app = launch("home")

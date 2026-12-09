@@ -442,6 +442,7 @@ struct TaskPanelBody: View {
     @State private var draft = ""
     @State private var editing: HTask?
     @State private var chatTask: HTask?
+    @AppStorage("tip.taskChat.v1") private var chatTipSeen = false
     @State private var showDone = false
     @State private var collapsed: Set<String> = []
     @State private var addingSubFor: String?
@@ -459,6 +460,18 @@ struct TaskPanelBody: View {
                     .sensoryFeedback(.impact(weight: .light), trigger: addedCount)
                     .accessibilityIdentifier("quick-add-field-\(section.id)")
             }.padding(.horizontal, 10).frame(minHeight: 44).background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.wellnessHairline))
+            if !chatTipSeen, !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-test") }), !notesStyle, section.kind != "shopping", !open.isEmpty {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(Color.proteinBlue).font(.system(size: 18))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("אפשר לדבר על כל משימה").font(.hb(.subheadline, .bold)).foregroundStyle(Color.wellnessInk)
+                        Text("לחצו על הבועה ליד משימה כדי לכתוב לבני הבית. מי שמשויך למשימה מקבל התראה מיד.").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button { withAnimation(.snappy) { chatTipSeen = true } } label: { Text("הבנתי").font(.hb(.footnote, .semibold)) }.buttonStyle(.bordered)
+                        .accessibilityIdentifier("chat-tip-dismiss")
+                }.padding(12).background(Color.proteinBlue.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
             if open.isEmpty && done.isEmpty {
                 Text(section.kind == "shopping" ? "הרשימה ריקה" : "אין כאן כלום עדיין").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).frame(maxWidth: .infinity).padding(.vertical, 22)
             }
@@ -601,6 +614,13 @@ struct TaskRow: View {
                 }.buttonStyle(.plain)
                     .accessibilityLabel(thread.unread ? "שיחה, \(thread.count) הודעות, יש חדשות" : "שיחה, \(thread.count) הודעות")
                     .accessibilityIdentifier("task-chat-\(task.id)")
+            } else if let onChat, depth == 0, !quiet, !task.isCompleted {
+                // No conversation yet: a quiet bubble on every open task, so people find that they can talk about it.
+                Button(action: onChat) {
+                    Image(systemName: "bubble.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.proteinBlue.opacity(0.75))
+                        .frame(width: 34, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel("פתיחת שיחה על המשימה").accessibilityIdentifier("task-chat-\(task.id)")
             }
             if !task.assigneeIDs.isEmpty || (!notesStyle && !quiet) {
                 AssigneeButton(currentID: task.assigneeIDs.first, size: 30, ids: task.assigneeIDs, badge: true) { id in Task { await home.setAssignee(task, to: id) } }.accessibilityIdentifier("task-assignee-\(task.id)")
