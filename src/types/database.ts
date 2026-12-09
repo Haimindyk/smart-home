@@ -525,6 +525,7 @@ export type Database = {
           on_ai_personal: boolean
           on_assigned_me: boolean
           on_broadcast: boolean
+          on_ops_alerts: boolean
           on_complete: boolean
           on_create: boolean
           on_delete: boolean
@@ -538,6 +539,7 @@ export type Database = {
           on_ai_personal?: boolean
           on_assigned_me?: boolean
           on_broadcast?: boolean
+          on_ops_alerts?: boolean
           on_complete?: boolean
           on_create?: boolean
           on_delete?: boolean
@@ -551,6 +553,7 @@ export type Database = {
           on_ai_personal?: boolean
           on_assigned_me?: boolean
           on_broadcast?: boolean
+          on_ops_alerts?: boolean
           on_complete?: boolean
           on_create?: boolean
           on_delete?: boolean

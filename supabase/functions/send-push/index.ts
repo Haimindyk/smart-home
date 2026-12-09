@@ -50,6 +50,7 @@ type NotificationPrefsRow = {
   on_shopping: boolean;
   on_delete: boolean;
   on_broadcast: boolean;
+  on_ops_alerts?: boolean;
   muted: boolean;
 };
 
@@ -279,6 +280,52 @@ async function sendProposal(supabase: any, p: ProposalPayload): Promise<{ sent: 
   return { sent, skipped };
 }
 
+type OpsAlertPayload = {
+  kind: "ops_alert";
+  key: string;
+  title: string;
+  body: string;
+};
+
+// A problem report for whoever looks after the app (private.send_ops_alert, 20261209130000_ops_alerts.sql):
+// only to members who switched on notification_prefs.on_ops_alerts and have not muted everything.
+// deno-lint-ignore no-explicit-any
+async function sendOpsAlert(supabase: any, alert: OpsAlertPayload): Promise<{ sent: number; skipped: number }> {
+  const { data: prefsRows } = await supabase.from("notification_prefs").select("member_id").eq("on_ops_alerts", true).eq("muted", false);
+  const recipients = ((prefsRows ?? []) as { member_id: string }[]).map((p) => p.member_id);
+  if (!recipients.length) return { sent: 0, skipped: 0 };
+  const [{ data: subscriptions }, { data: devices }] = await Promise.all([
+    supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").in("member_id", recipients),
+    supabase.from("apns_devices").select("id, member_id, token, environment").in("member_id", recipients),
+  ]);
+  const note = { title: truncateForPush(String(alert.title ?? "")), body: truncateForPush(String(alert.body ?? "")), tag: `ops-${alert.key}` };
+  let sent = 0;
+  let skipped = 0;
+  for (const sub of (subscriptions ?? []) as PushSubscriptionRow[]) {
+    try {
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify({ ...note, url: "/" }));
+      sent++;
+    } catch (err) {
+      const statusCode = (err as { statusCode?: number })?.statusCode;
+      if (statusCode === 410 || statusCode === 404) await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+      skipped++;
+    }
+  }
+  for (const device of (devices ?? []) as ApnsDeviceRow[]) {
+    try {
+      const result = await sendApns(device, note);
+      if (result === "ok") sent++;
+      else {
+        if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);
+        skipped++;
+      }
+    } catch {
+      skipped++;
+    }
+  }
+  return { sent, skipped };
+}
+
 type CommentPayload = {
   kind: "comment";
   comment_id: string;
@@ -432,6 +479,10 @@ Deno.serve(async (req) => {
   const proposal = activity as unknown as ProposalPayload;
   if (proposal.kind === "reminder_proposal" || proposal.kind === "reminder_accepted") {
     return json(await sendProposal(supabase, proposal));
+  }
+  const opsAlert = activity as unknown as OpsAlertPayload;
+  if (opsAlert.kind === "ops_alert") {
+    return json(await sendOpsAlert(supabase, opsAlert));
   }
   // A message in a task's chat (notify_task_comment): to the people the database picked, straight away.
   const comment = activity as unknown as CommentPayload;

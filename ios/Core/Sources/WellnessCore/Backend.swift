@@ -464,7 +464,7 @@ public actor Backend {
         let (_, status) = try await authorized("/rest/v1/apns_devices", method: "DELETE", expectedOwner: owner, query: [.init(name: "token", value: "eq.\(token.lowercased())")])
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
-    public static let notificationPrefKeys: Set<String> = ["on_create", "on_complete", "on_assigned_me", "on_shopping", "on_delete", "on_broadcast", "muted"]
+    public static let notificationPrefKeys: Set<String> = ["on_create", "on_complete", "on_assigned_me", "on_shopping", "on_delete", "on_broadcast", "on_ops_alerts", "muted"]
     /// The member's notification preferences, or nil if they never changed any (everything defaults to on).
     public func notificationPrefs(memberID: String, owner: String) async throws -> JSONValue? {
         guard UUID(uuidString: memberID) != nil else { throw BackendError.invalidResponse }

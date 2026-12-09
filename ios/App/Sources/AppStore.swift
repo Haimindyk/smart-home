@@ -454,7 +454,7 @@ final class AppStore: ObservableObject {
         try? await backend.registerPushDevice(token: token, memberID: member, sandbox: sandbox, owner: owner)
     }
     func notificationPrefs() async -> [String: Bool] {
-        var prefs: [String: Bool] = ["on_create": true, "on_complete": true, "on_assigned_me": true, "on_shopping": true, "on_delete": true, "on_broadcast": true, "muted": false]
+        var prefs: [String: Bool] = ["on_create": true, "on_complete": true, "on_assigned_me": true, "on_shopping": true, "on_delete": true, "on_broadcast": true, "on_ops_alerts": false, "muted": false]
         guard let owner = session?.owner, let member = session?.member, let backend, let row = try? await backend.notificationPrefs(memberID: member, owner: owner) else { return prefs }
         for key in prefs.keys { if let v = row[key].boolValue { prefs[key] = v } }
         return prefs

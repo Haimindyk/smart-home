@@ -19,6 +19,7 @@ type PrefsState = {
   on_shopping: boolean;
   on_delete: boolean;
   on_broadcast: boolean;
+  on_ops_alerts: boolean;
   muted: boolean;
 };
 
@@ -29,6 +30,7 @@ const DEFAULT_PREFS: PrefsState = {
   on_shopping: true,
   on_delete: true,
   on_broadcast: true,
+  on_ops_alerts: false,
   muted: false,
 };
 
@@ -42,6 +44,7 @@ const CATEGORY_ROWS: { key: keyof Omit<PrefsState, "muted">; label: MessageKey }
   { key: "on_shopping", label: "notifyOnShopping" },
   { key: "on_delete", label: "notifyOnDelete" },
   { key: "on_broadcast", label: "notifyOnBroadcast" },
+  { key: "on_ops_alerts", label: "notifyOnOpsAlerts" },
 ];
 
 export function NotificationSettingsDialog({
@@ -72,7 +75,7 @@ export function NotificationSettingsDialog({
     const supabase = createClient();
     supabase
       .from("notification_prefs")
-      .select("on_create, on_complete, on_assigned_me, on_shopping, on_delete, on_broadcast, muted")
+      .select("on_create, on_complete, on_assigned_me, on_shopping, on_delete, on_broadcast, on_ops_alerts, muted")
       .eq("member_id", memberId)
       .maybeSingle()
       .then(({ data }) => {

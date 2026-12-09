@@ -190,3 +190,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261209120000','pin_login_lockout',array['Applied from reviewed Git merge; see repository migration 20261209120000_pin_login_lockout.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261209130000') as ops_alerts_applied \gset
+\if :ops_alerts_applied
+\echo 'Ops alerts already applied.'
+\else
+\ir ../supabase/migrations/20261209130000_ops_alerts.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261209130000','ops_alerts',array['Applied from reviewed Git merge; see repository migration 20261209130000_ops_alerts.sql']);
+\endif
