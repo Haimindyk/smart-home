@@ -32,7 +32,7 @@ export function ReminderProposals() {
     if (!memberId) return;
     const supabase = createClient();
     const channel = supabase
-      .channel("my-reminders")
+      .channel(`my-reminders:${crypto.randomUUID()}`)
       .on("postgres_changes" as never, { event: "*", schema: "public", table: "task_reminders" }, () => void reload(memberId))
       .subscribe();
     return () => {
