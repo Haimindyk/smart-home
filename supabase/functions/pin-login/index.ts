@@ -16,6 +16,20 @@ async function derivePassword(pepper: string, memberId: string) {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
+/** A one-way hash of the caller's IP address: enough to slow down one client, without storing the address. */
+async function clientHash(req: Request) {
+  const ip =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    req.headers.get("x-real-ip") ||
+    "unknown";
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`pin-login:${ip}`),
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
@@ -24,10 +38,26 @@ Deno.serve(async (req) => {
     if (typeof input.pin !== "string" || !/^\d{4}$/.test(input.pin))
       return json({ error: "invalid_pin" });
     const admin = adminClient();
+    // Online guessing guard (see migration 20261209120000_pin_login_lockout.sql). Fails closed.
+    const client = await clientHash(req);
+    const { data: wait, error: waitError } = await admin.rpc("pin_login_wait", {
+      p_client: client,
+    });
+    if (waitError) return json({ error: "not_configured" });
+    if ((wait as number) > 0)
+      return json({ error: "rate_limited", retryAfter: wait });
     const { data: rows, error } = await admin.rpc("verify_health_pin", {
       p_pin: input.pin,
     });
     const member = rows?.[0];
+    if (!error) {
+      const { data: imposed } = await admin.rpc("pin_login_record", {
+        p_client: client,
+        p_success: !!member,
+      });
+      if (!member && (imposed as number) > 0)
+        return json({ error: "rate_limited", retryAfter: imposed });
+    }
     if (error) {
       if (error.message.includes("rate_limited"))
         return json({ error: "rate_limited" });

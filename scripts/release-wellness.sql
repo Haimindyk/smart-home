@@ -181,3 +181,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261204120000','reports_blocks_account_deletion',array['Applied from reviewed Git merge; see repository migration 20261204120000_reports_blocks_account_deletion.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261209120000') as pin_lockout_applied \gset
+\if :pin_lockout_applied
+\echo 'PIN login lockout already applied.'
+\else
+\ir ../supabase/migrations/20261209120000_pin_login_lockout.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261209120000','pin_login_lockout',array['Applied from reviewed Git merge; see repository migration 20261209120000_pin_login_lockout.sql']);
+\endif

@@ -180,7 +180,9 @@ export function IdentityGate({ children }: { children: React.ReactNode }) {
       setLoginError(
         e instanceof Error && e.message === "invalid_pin"
           ? t("wrongPin")
-          : "לא ניתן להתחבר כרגע / Unable to sign in. Try again shortly.",
+          : e instanceof Error && e.message === "rate_limited"
+            ? "היו יותר מדי ניסיונות. הכניסה נחסמה זמנית, נסה שוב מאוחר יותר. / Too many attempts. Sign-in is paused; try again later."
+            : "לא ניתן להתחבר כרגע / Unable to sign in. Try again shortly.",
       );
       setTimeout(() => setShake(false), 500);
     } finally {

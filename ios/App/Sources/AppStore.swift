@@ -934,7 +934,7 @@ final class AppStore: ObservableObject {
     static func message(_ error: Error) -> String {
         switch error {
         case BackendError.invalidPIN: return "הקוד לא התקבל. בדוק את ארבע הספרות ונסה שוב."
-        case BackendError.rateLimited: return "היו הרבה ניסיונות כניסה. המתן מעט ונסה שוב."
+        case BackendError.rateLimited: return "היו יותר מדי ניסיונות כניסה, והכניסה נחסמה זמנית. נסה שוב מאוחר יותר."
         case BackendError.sessionRequired, BackendError.sessionChanged: return "צריך להתחבר מחדש."
         case BackendError.connection: return "אין חיבור לשרת. נסה שוב בעוד רגע."
         default: return "לא הצלחנו להשלים את הפעולה. אפשר לנסות שוב."
