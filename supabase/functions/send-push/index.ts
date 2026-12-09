@@ -50,7 +50,6 @@ type NotificationPrefsRow = {
   on_shopping: boolean;
   on_delete: boolean;
   on_broadcast: boolean;
-  on_ops_alerts?: boolean;
   muted: boolean;
 };
 
@@ -282,17 +281,18 @@ async function sendProposal(supabase: any, p: ProposalPayload): Promise<{ sent: 
 
 type OpsAlertPayload = {
   kind: "ops_alert";
+  /** Chosen by the database (private.ops_alert_recipients): the member who maintains the app. */
+  to_member_ids: string[];
   key: string;
   title: string;
   body: string;
 };
 
-// A problem report for whoever looks after the app (private.send_ops_alert, 20261209130000_ops_alerts.sql):
-// only to members who switched on notification_prefs.on_ops_alerts and have not muted everything.
+// A problem report for the member who maintains the app (private.send_ops_alert, 20261209130000_ops_alerts.sql).
+// The database picks the recipient; it is sent whatever their other notification settings, like a personal reminder.
 // deno-lint-ignore no-explicit-any
 async function sendOpsAlert(supabase: any, alert: OpsAlertPayload): Promise<{ sent: number; skipped: number }> {
-  const { data: prefsRows } = await supabase.from("notification_prefs").select("member_id").eq("on_ops_alerts", true).eq("muted", false);
-  const recipients = ((prefsRows ?? []) as { member_id: string }[]).map((p) => p.member_id);
+  const recipients = (Array.isArray(alert.to_member_ids) ? alert.to_member_ids : []).filter((id) => typeof id === "string" && id);
   if (!recipients.length) return { sent: 0, skipped: 0 };
   const [{ data: subscriptions }, { data: devices }] = await Promise.all([
     supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").in("member_id", recipients),

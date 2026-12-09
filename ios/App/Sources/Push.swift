@@ -70,8 +70,7 @@ struct NotificationSettingsScreen: View {
     private static let rows: [(key: String, title: String, icon: String, color: Color)] = [
         ("on_create", "פריט חדש נוצר", "plus.circle.fill", Color.proteinBlue), ("on_complete", "פריט סומן כבוצע", "checkmark.circle.fill", Color.kcalAmber),
         ("on_assigned_me", "שויכתי לפריט", "person.crop.circle.badge.checkmark", Color.carbsGold), ("on_shopping", "עדכונים ברשימת הקניות", "cart.fill", Color.proteinBlue),
-        ("on_delete", "פריט נמחק", "trash.fill", Color.fatCoral), ("on_broadcast", "הודעות מבני הבית", "megaphone.fill", Color.fatCoral),
-        ("on_ops_alerts", "תקלות וניסיונות כניסה", "exclamationmark.shield.fill", Color.kcalAmber)]
+        ("on_delete", "פריט נמחק", "trash.fill", Color.fatCoral), ("on_broadcast", "הודעות מבני הבית", "megaphone.fill", Color.fatCoral)]
     private var enabled: Bool { push.authorization == .authorized || push.authorization == .provisional }
     private func tile(_ symbol: String, _ color: Color, size: CGFloat = 34) -> some View {
         Image(systemName: symbol).font(.system(size: size * 0.44, weight: .semibold)).foregroundStyle(color).frame(width: size, height: size)
