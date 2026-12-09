@@ -52,6 +52,9 @@ struct HTask: Identifiable, Equatable {
     var priority: Int?; var dueAt: Date?; var dueEndAt: Date?; var isCompleted: Bool; var completedAt: Date?
     var assigneeKind: String; var assigneeIDs: [String]; var quantity: Double?; var unit: String?; var price: Double?
     var position: String; var isNote: Bool; var tags: [String]
+    /// The tag that marks a regular shopping item (shared with the web app).
+    static let stapleTag = "קבוע"
+    var isStaple: Bool { tags.contains(Self.stapleTag) }
     init?(_ j: JSONValue) {
         guard let id = j.str("id"), let section = j.str("section_id"), let title = j.str("title") else { return nil }
         self.id = id; sectionID = section; parentID = j.str("parent_task_id"); self.title = title; notes = j.str("notes"); emoji = j.str("emoji")

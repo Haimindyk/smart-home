@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { isStaple, withStaple } from "@/lib/shopping/staples";
 import { format } from "date-fns";
 import { CalendarIcon, Paperclip, Trash2, X } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
@@ -350,6 +351,17 @@ export function TaskEditorSheet({
                 </div>
               )}
             </>
+          )}
+
+          {sectionKind === "shopping" && (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={isStaple(local)}
+                onChange={(e) => commit({ tags: withStaple(local.tags, e.target.checked) })}
+              />
+              {t("stapleItem")}
+            </label>
           )}
 
           <div className="grid gap-2">

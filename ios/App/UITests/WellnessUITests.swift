@@ -319,6 +319,16 @@ final class WellnessUITests: XCTestCase {
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: all); waitForExpectations(timeout: 8)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "בוצע")).count, 3, "Every proposed item was applied")
     }
+    func testBoughtRegularsComeBackToTheShoppingListInOneTap() {
+        let app = launch("home")
+        let restock = app.buttons["restock-staples-a0000000-0000-4000-8000-000000000002"]
+        for _ in 0..<4 where !restock.exists { app.swipeUp() }
+        XCTAssertTrue(restock.waitForExistence(timeout: 10), "A bought regular item offers to come back to the list")
+        restock.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: restock); waitForExpectations(timeout: 8)
+        let toggle = app.buttons["task-toggle-b0000000-0000-4000-8000-000000000007"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "The regular item is open on the list again")
+    }
     func testTappingAvatarOpensMemberDropdownAndChangesAssignee() {
         let app = launch("home")
         let assignee = app.buttons["task-assignee-b0000000-0000-4000-8000-000000000002"]

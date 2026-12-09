@@ -471,6 +471,12 @@ struct TaskPanelBody: View {
                         .padding(.leading, 22).overlay(alignment: .leading) { Rectangle().fill(Color.wellnessHairline).frame(width: 1).padding(.leading, 12).padding(.vertical, 4) }
                 }
             }
+            if section.kind == "shopping", !home.boughtStaples(in: section).isEmpty {
+                Button { Task { await home.restockStaples(in: section) } } label: {
+                    Label("הוספת הקבועים לרשימה (\(home.boughtStaples(in: section).count))", systemImage: "arrow.counterclockwise.circle.fill").font(.hb(.subheadline, .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 40).foregroundStyle(Color.wellnessPrimary).background(Color.wellnessPrimary.opacity(0.12), in: Capsule())
+                }.buttonStyle(PressableStyle()).accessibilityIdentifier("restock-staples-\(section.id)")
+            }
             if !done.isEmpty {
                 Button { withAnimation(.snappy) { showDone.toggle() } } label: {
                     HStack { Text("הושלמו (\(done.count))").font(.hb(.subheadline, .semibold)); Spacer()
@@ -501,6 +507,11 @@ struct TaskPanelBody: View {
             .contextMenu {
                 if !notesStyle { Button { Task { await home.toggle(task) } } label: { Label(task.isCompleted ? "בטל סימון" : "סמן כבוצע", systemImage: "checkmark.circle") } }
                 Button { editing = task } label: { Label("עריכה", systemImage: "pencil") }
+                if section.kind == "shopping" && depth == 0 {
+                    Button { Task { await home.setStaple(task, !task.isStaple) } } label: {
+                        Label(task.isStaple ? "הסרה מהפריטים הקבועים" : "פריט קבוע (חוזר לרשימה בלחיצה)", systemImage: task.isStaple ? "pin.slash" : "pin")
+                    }
+                }
                 if !notesStyle { Button { chatTask = task } label: { Label("שיחה על המשימה", systemImage: "bubble.left.and.bubble.right") } }
                 if depth == 0 && !task.isCompleted {
                     Button { Task { await home.move(task, in: section, by: -1) } } label: { Label("הזז למעלה", systemImage: "arrow.up") }
@@ -636,6 +647,7 @@ struct TaskRow: View {
                 : Badge(text: text, fg: Color.wellnessSecondary, bg: .clear, stroke: Color.wellnessHairline))
         }
         if let price = task.price { list.append(Badge(text: "₪\(price.formatted())", fg: Color.wellnessSecondary, bg: Color.wellnessChip, stroke: .clear)) }
+        if task.isStaple { list.append(Badge(text: "קבוע", fg: Color.proteinBlue, bg: Color.proteinBlue.opacity(0.12), stroke: .clear)) }
         return list
     }
 }

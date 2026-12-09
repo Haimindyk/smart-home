@@ -574,7 +574,16 @@ final class HomeStore: ObservableObject {
         var fields: [String: JSONValue] = ["deleted_at": .string(now())]; if let me { fields["updated_by"] = .string(me.id) }
         _ = await write("לא הצלחנו למחוק את המשימה.", rollback: { [weak self] in self?.tasks.append(contentsOf: removed) }, removed.map { .update(table: "tasks", id: $0.id, fields: fields) })
     }
-    func clearCompleted(in section: HSection) async { for task in tasks.filter({ $0.sectionID == section.id && $0.isCompleted && $0.parentID == nil }) { await delete(task) } }
+    /// Clears bought items; regulars stay (as bought) so they can come back with one tap.
+    func clearCompleted(in section: HSection) async { for task in tasks.filter({ $0.sectionID == section.id && $0.isCompleted && $0.parentID == nil && !$0.isStaple }) { await delete(task) } }
+    /// Regular shopping items (milk, bread…): tagged, kept after they are bought, and put back on the list together.
+    func setStaple(_ task: HTask, _ on: Bool) async {
+        var tags = task.tags.filter { $0 != HTask.stapleTag }; if on { tags.append(HTask.stapleTag) }
+        await update(task, fields: ["tags": .array(tags.map { .string($0) })]) { $0.tags = tags }
+    }
+    /// Bought regulars of a section, ready to go back on the list.
+    func boughtStaples(in section: HSection) -> [HTask] { tasks.filter { $0.sectionID == section.id && $0.parentID == nil && $0.isCompleted && $0.isStaple } }
+    func restockStaples(in section: HSection) async { for task in boughtStaples(in: section) { await toggle(task) } }
 
     func complete(_ chore: HChore) async {
         guard let me, completingChores.insert(chore.id).inserted else { return } // a double tap must not log the chore twice
