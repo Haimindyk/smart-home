@@ -50,6 +50,13 @@ enum UITestFixtures {
         """
         return (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
     }
+    /// A pasted recipe: several shopping items at once.
+    static var assistantRecipeReply: JSONValue {
+        let json = """
+        {"reply":"הוספתי את מה שחסר לפסטה. שמן ומלח כבר יש בבית.","proposedActions":[{"type":"create_task","sectionId":"a0000000-0000-4000-8000-000000000002","title":"פסטה"},{"type":"create_task","sectionId":"a0000000-0000-4000-8000-000000000002","title":"רסק עגבניות"},{"type":"create_task","sectionId":"a0000000-0000-4000-8000-000000000002","title":"3 בצלים"}]}
+        """
+        return (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
+    }
     static var trainerProposal: JSONValue {
         let json = """
         {"requestId":"req-1","kind":"program","message":"תוכנית ABC לשלושה ימים בשבוע, 45 דקות לאימון, עם דגש על חזה וגב.","reasons":["שלושה ימי אימון מאפשרים התאוששות בין האימונים","בחרתי תרגילים מהציוד שסימנת"],

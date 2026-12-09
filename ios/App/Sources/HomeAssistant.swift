@@ -50,6 +50,13 @@ struct AssistantSheet: View {
                     .background(m.mine ? Color.wellnessPrimary : Color.wellnessCard, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(m.mine ? .clear : Color.wellnessHairline)).textSelection(.enabled)
                 if m.mine { Spacer(minLength: 40) } }
+            if pending(m).count >= 2 {
+                // A recipe or a meal plan proposes many items: approve them in one tap (each still runs and shows "בוצע").
+                Button { Task { await approveAll(m) } } label: {
+                    Label("אישור הכל (\(pending(m).count))", systemImage: "checkmark.circle.fill").font(.hb(.subheadline, .semibold)).frame(maxWidth: .infinity, minHeight: 40)
+                        .foregroundStyle(Color.wellnessOnPrimary).background(Color.wellnessPrimary, in: Capsule())
+                }.buttonStyle(PressableStyle()).disabled(approving).accessibilityIdentifier("assistant-confirm-all")
+            }
             ForEach(Array(m.actions.enumerated()), id: \.offset) { index, action in
                 let key = "\(m.id.uuidString)-\(index)"
                 HStack(spacing: 10) {
@@ -61,6 +68,17 @@ struct AssistantSheet: View {
                     } else { Text("בוצע").font(.hb(.caption, .semibold)).foregroundStyle(Color.wellnessSecondary) }
                 }.padding(12).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.wellnessHairline))
             }
+        }
+    }
+    @State private var approving = false
+    /// Indexes of this message's actions that can still be approved here.
+    private func pending(_ m: Message) -> [Int] {
+        m.actions.indices.filter { !applied.contains("\(m.id.uuidString)-\($0)") && HomeStore.applicableActions.contains(m.actions[$0].str("type") ?? "") }
+    }
+    @MainActor private func approveAll(_ m: Message) async {
+        approving = true; defer { approving = false }
+        for index in pending(m) {
+            if await home.perform(m.actions[index]) { applied.insert("\(m.id.uuidString)-\(index)") }
         }
     }
     private var composer: some View {
