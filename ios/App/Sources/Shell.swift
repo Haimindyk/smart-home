@@ -84,7 +84,8 @@ struct RootShell: View {
         .overlay(alignment: .bottom) { MealAnalysisBanner(center: analysis).padding(.bottom, 104).animation(.snappy, value: analysis.phase) }
         // The home "+": four tiles; the chosen one opens once the menu has closed.
         .sheet(isPresented: $addMenu, onDismiss: openChoice) {
-            HomeAddMenu { addChoice = $0 }.presentationDetents([.height(430)]).presentationDragIndicator(.visible)
+            HomeAddMenu { addChoice = $0 }.environmentObject(home).presentationDetents([.height(560), .large]).presentationDragIndicator(.visible)
+                .presentationCornerRadius(32).presentationBackground(Color.wellnessCanvas)
         }
         .sheet(item: $shellSheet, onDismiss: { if let target = nextChat { nextChat = nil; shellSheet = .chat(target) } }) { which in
             switch which {
@@ -97,14 +98,14 @@ struct RootShell: View {
         // A message notification was tapped: open its conversation once the household data has it.
         .onChange(of: router.route) { _, _ in openRoutedChat() }
         .onChange(of: home.tasks.count) { _, _ in openRoutedChat() }
-        .sheet(isPresented: $addingTask) { QuickAddSheet().environmentObject(home).presentationDetents([.medium]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $addingTask) { QuickAddSheet().environmentObject(home).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $addingEvent) { EventEditorSheet(event: nil).environmentObject(home).presentationDragIndicator(.visible) }
     }
     private func openChoice() {
         guard let choice = addChoice else { return }
         addChoice = nil
         switch choice {
-        case .task: addingTask = true
+        case .task(let sectionID): if let sectionID { home.selectedSectionID = sectionID }; addingTask = true
         case .section: shellSheet = .section
         case .chat: shellSheet = .newChat
         case .assistant: shellSheet = .assistant

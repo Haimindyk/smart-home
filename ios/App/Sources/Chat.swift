@@ -342,43 +342,92 @@ private struct SubjectPicker: View {
 
 // MARK: - The home "+" menu
 
-enum HomeAddChoice: Identifiable { case task, section, chat, assistant; var id: Self { self } }
+enum HomeAddChoice: Identifiable, Hashable {
+    /// A new task, optionally straight into one category.
+    case task(String?), section, chat, assistant
+    var id: Self { self }
+}
 
-/// The home "+" opens these four tiles.
+/// The home "+": a new task first (with the categories one tap away), then the other things you can add.
 struct HomeAddMenu: View {
+    @EnvironmentObject private var home: HomeStore
     @Environment(\.dismiss) private var dismiss
     let choose: (HomeAddChoice) -> Void
-    private let tiles: [(HomeAddChoice, String, String, String, Color)] = [
-        (.task, "משימה חדשה", "להוסיף משהו לעשות או לקנות", "checklist", .proteinBlue),
-        (.section, "קטגוריה חדשה", "רשימה חדשה לבית או לך", "square.grid.2x2.fill", .kindShopping),
-        (.chat, "שיחה", "לשאול מישהו על משימה או קטגוריה", "bubble.left.and.bubble.right.fill", .kindInfo),
-        (.assistant, "ג׳סיקה", "העוזרת האישית שלך", "sparkles", .brandViolet),
-    ]
+    /// Documents need a file, so they are added from their own category.
+    private var quickSections: [HSection] { Array(home.displaySections.filter { $0.kind != "documents" }.prefix(10)) }
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("מה מוסיפים?").font(.hb(.title2, .bold)).padding(.horizontal, 4)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(tiles, id: \.1) { tile in
-                    Button { choose(tile.0); dismiss() } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Image(systemName: tile.3).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
-                                .frame(width: 48, height: 48)
-                                .background(LinearGradient(colors: [tile.4, tile.4.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            Spacer(minLength: 0)
-                            Text(tile.1).font(.hb(.headline, .bold)).foregroundStyle(Color.wellnessInk)
-                            Text(tile.2).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).lineLimit(2).multilineTextAlignment(.leading)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-                        .padding(14)
-                        .background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(tile.4.opacity(0.25), lineWidth: 1))
-                        .shadow(color: tile.4.opacity(0.12), radius: 10, y: 4)
-                    }.buttonStyle(PressableStyle()).accessibilityIdentifier("add-menu-\(String(describing: tile.0))")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("מה מוסיפים?").font(.hb(.title2, .bold)).foregroundStyle(Color.wellnessInk)
+                    Text("משימה, פריט לקנייה, קטגוריה חדשה או שיחה.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                }.padding(.horizontal, 4)
+                Button { pick(.task(nil)) } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "plus").font(.system(size: 20, weight: .bold)).foregroundStyle(Color.wellnessOnPrimary)
+                            .frame(width: 50, height: 50).background(Color.wellnessPrimary, in: Circle())
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("משימה חדשה").font(.hb(.headline, .bold)).foregroundStyle(Color.wellnessInk)
+                            Text("משהו לעשות, לקנות או לזכור").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.left").font(.hb(.footnote, .semibold)).foregroundStyle(Color.wellnessSecondary)
+                    }.wellnessCard()
+                }.buttonStyle(PressableStyle()).accessibilityIdentifier("add-menu-task")
+                if !quickSections.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("ישר לקטגוריה").font(.hb(.footnote, .semibold)).foregroundStyle(Color.wellnessSecondary).padding(.horizontal, 4)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(quickSections) { section in
+                                    Button { pick(.task(section.id)) } label: { SectionChip(section: section, selected: false) }
+                                        .buttonStyle(PressableStyle()).accessibilityIdentifier("add-menu-section-\(section.id)")
+                                }
+                            }.padding(.horizontal, 4).padding(.vertical, 2)
+                        }.scrollClipDisabled()
+                    }
                 }
-            }
+                VStack(spacing: 0) {
+                    row(.section, "קטגוריה חדשה", "רשימה לכל הבית, רק לך או לחלק מבני הבית", "square.grid.2x2.fill", .kindShopping, id: "add-menu-section")
+                    Divider().padding(.leading, 66)
+                    row(.chat, "שיחה", "לשאול מישהו על משימה או קטגוריה", "bubble.left.and.bubble.right.fill", .kindInfo, id: "add-menu-chat")
+                    Divider().padding(.leading, 66)
+                    row(.assistant, "ג׳סיקה", "לבקש במילים שלך: \u{201C}תוסיפי חלב לקניות\u{201D}", "sparkles", .brandViolet, id: "add-menu-assistant")
+                }.wellnessCard(padding: 4)
+            }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 12)
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .scrollBounceBehavior(.basedOnSize)
         .background(Color.wellnessCanvas.ignoresSafeArea())
+    }
+    private func pick(_ choice: HomeAddChoice) { choose(choice); dismiss() }
+    private func row(_ choice: HomeAddChoice, _ title: String, _ subtitle: String, _ icon: String, _ color: Color, id: String) -> some View {
+        Button { pick(choice) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(color)
+                    .frame(width: 42, height: 42).background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk)
+                    Text(subtitle).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.left").font(.hb(.footnote, .semibold)).foregroundStyle(Color.wellnessSecondary)
+            }.padding(.horizontal, 12).padding(.vertical, 12).contentShape(Rectangle())
+        }.buttonStyle(PressableStyle()).accessibilityIdentifier(id)
+    }
+}
+
+/// A category as a capsule: its emoji or kind icon, tinted with its kind color (as on the home screen).
+struct SectionChip: View {
+    let section: HSection
+    let selected: Bool
+    var body: some View {
+        HStack(spacing: 6) {
+            if let e = section.emoji, !e.isEmpty { Text(e).font(.system(size: 15)) }
+            else { Image(systemName: section.kindIcon).font(.system(size: 12, weight: .semibold)).foregroundStyle(section.kindColor) }
+            Text(section.name).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessInk).lineLimit(1)
+            if section.isPersonal { Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(Color.wellnessSecondary) }
+        }
+        .padding(.horizontal, 13).frame(minHeight: 40)
+        .background(section.kindColor.opacity(selected ? 0.20 : 0.10), in: Capsule())
+        .overlay(Capsule().strokeBorder(section.kindColor.opacity(selected ? 0.9 : 0.25), lineWidth: selected ? 1.5 : 1))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
