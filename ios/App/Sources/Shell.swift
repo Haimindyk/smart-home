@@ -5,7 +5,7 @@ enum RootTab: String, CaseIterable {
     var icon: String { switch self { case .home: "house.fill"; case .calendar: "calendar"; case .health: "heart.text.square.fill" } }
 }
 enum HealthTab: String, CaseIterable {
-    case today = "היום", workouts = "אימונים", health = "פעילות", progress = "התקדמות"
+    case today = "היום", workouts = "אימונים", health = "פעילות", insights = "תובנות", progress = "התקדמות"
 }
 
 /// Top-level navigation: household home, calendar, health. The add button adapts to the current tab.
@@ -170,6 +170,7 @@ struct HealthShell: View {
             case .today: TodayScreen()
             case .workouts: WorkoutsScreen()
             case .health: ActivityScreen()
+            case .insights: InsightsScreen()
             case .progress: ProgressScreen()
             }
         }
@@ -186,10 +187,10 @@ struct HealthTabBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 ForEach(HealthTab.allCases, id: \.self) { item in
                     Button { withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82)) { nav.tab = item } } label: {
-                        Text(item.rawValue).font(.hb(.subheadline, .semibold)).padding(.horizontal, 14).frame(minHeight: 36)
+                        Text(item.rawValue).font(.hb(.subheadline, .semibold)).padding(.horizontal, 11).frame(minHeight: 36)
                             .foregroundStyle(nav.tab == item ? Color.wellnessInk : Color.wellnessSecondary)
                             .background { if nav.tab == item { Capsule().fill(Color.wellnessCard).overlay(Capsule().strokeBorder(Color.wellnessInk, lineWidth: 1.5)).matchedGeometryEffect(id: "seg", in: pill) } else { Capsule().strokeBorder(Color.wellnessHairline) } }
                     }.buttonStyle(.plain).accessibilityAddTraits(nav.tab == item ? [.isSelected] : [])

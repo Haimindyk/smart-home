@@ -47,6 +47,13 @@ final class AppStore: ObservableObject {
         return (today ? (steps ?? day["steps"]) : day["steps"], today ? (burnedKcal ?? day["activeKcal"]) : day["activeKcal"])
     }
     @Published var selection: Set<UUID> = []
+    /// New Apple Health workouts are added to the log by themselves (on by default); removing one keeps it out for good.
+    @Published private(set) var autoImportWorkouts = UserDefaults.standard.object(forKey: "autoImportWorkouts") as? Bool ?? true
+    /// Apple Health workouts the person removed from the log (this phone, plus removals found on the server), never re-imported automatically.
+    private var dismissedWorkoutIDs = Set(UserDefaults.standard.stringArray(forKey: "dismissedAppleWorkouts") ?? [])
+    private var dismissedSyncedFor: String?
+    private var autoImporting = false
+    private var lastAutoImportCheck: Date?
     @Published var importMessage: String?
     let health = HealthReader()
     /// nil while a synthetic session (UI tests, the App Review demo) is open, so nothing can reach the server.
@@ -207,6 +214,7 @@ final class AppStore: ObservableObject {
             markHealthConnected()
         } catch {}
         await syncDailyMetrics()
+        await autoImportIfNeeded()
     }
     /// Reads 30 days of Apple Health summaries and uploads them for the coach (at most every 30 minutes unless forced).
     /// Quiet on failure: the activity screen still shows what was read on the phone.
@@ -235,6 +243,7 @@ final class AppStore: ObservableObject {
             selection = []; healthLoaded = true
             markHealthConnected()
             Task { await syncDailyMetrics(force: true) }
+            if autoImportWorkouts { await importAutomatically(found, owner: owner) }
         } catch { if session?.owner == owner, request == healthRevision { self.error = "לא הצלחנו לקרוא את הפעילות. אפשר לנסות שוב ולבדוק הרשאות ביישום בריאות." } }
     }
     func importSelected() async {
@@ -253,6 +262,7 @@ final class AppStore: ObservableObject {
                 let id = try HealthReader.rowID(workout, owner: owner)
                 try await backend.insertImportedWorkout(id: id, owner: owner, payload: payload)
                 saved.insert(workout.id)
+                dismissedWorkoutIDs.remove(workout.id.uuidString.lowercased())
             }
         } catch { if session?.owner == owner { self.error = "הייבוא נעצר. \(saved.count) אימונים נשמרו; אפשר לנסות שוב בלי ליצור כפילויות." } }
         guard session?.owner == owner, request == healthRevision else { return }
@@ -277,7 +287,7 @@ final class AppStore: ObservableObject {
         if let token = PushManager.shared.deviceToken, let owner = session?.owner { try? await backend?.unregisterPushDevice(token: token, owner: owner) }
         revision += 1; healthRevision += 1
         session = nil; meals = []; goals = []; plans = []; workouts = []; profile = .null; profileRow = nil; waterLogs = []; weightLogs = []
-        candidates = []; selection = []; steps = nil; burnedKcal = nil; healthLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
+        candidates = []; selection = []; dismissedSyncedFor = nil; lastAutoImportCheck = nil; steps = nil; burnedKcal = nil; healthLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
         busy = false; loading = false; phase = .signingOut
         await backend?.signOut()
         backend = liveBackend
@@ -290,9 +300,56 @@ final class AppStore: ObservableObject {
         do {
             try await backend.removeImportedWorkout(row, owner: owner)
             guard session?.owner == owner else { return false }
+            rememberDismissed(row)
             workouts.removeAll { $0.id == row.id }
             return true
         } catch { if session?.owner == owner { self.error = "לא הצלחנו למחוק את האימון. רענן את הנתונים ונסה שוב." }; return false }
+    }
+    // MARK: - Automatic Apple Health import
+    func setAutoImportWorkouts(_ on: Bool) async {
+        autoImportWorkouts = on
+        UserDefaults.standard.set(on, forKey: "autoImportWorkouts")
+        if on { await readHealth() }
+    }
+    /// Checks Apple Health for new workouts (at most every 10 minutes unless forced) and adds them to the log.
+    /// Runs only after Health was connected, so it never shows a permission prompt by itself.
+    func autoImportIfNeeded(force: Bool = false) async {
+        guard autoImportWorkouts, healthConnected, !autoImporting, !busy, let owner = session?.owner, backend != nil, health.available else { return }
+        if !force, let last = lastAutoImportCheck, Date().timeIntervalSince(last) < 10 * 60 { return }
+        lastAutoImportCheck = Date()
+        guard let found = try? await health.workouts(), session?.owner == owner else { return }
+        await importAutomatically(found, owner: owner)
+    }
+    private func importAutomatically(_ found: [AppleWorkout], owner: String) async {
+        guard !autoImporting, let backend else { return }
+        autoImporting = true; defer { autoImporting = false }
+        await syncDismissedWorkouts(owner: owner, backend: backend)
+        let fresh = pendingAppleWorkouts(found, existing: importedIDs.union(dismissedWorkoutIDs))
+        guard !fresh.isEmpty, session?.owner == owner else { return }
+        let zone = timeZone.identifier
+        var saved: Set<UUID> = []
+        for workout in fresh {
+            guard session?.owner == owner, let payload = try? workout.payload(timeZone: zone), let id = try? HealthReader.rowID(workout, owner: owner) else { continue }
+            // A failure (offline, server busy) is retried quietly on the next check.
+            do { try await backend.insertImportedWorkout(id: id, owner: owner, payload: payload); saved.insert(workout.id) } catch { break }
+        }
+        guard session?.owner == owner, !saved.isEmpty else { return }
+        candidates.removeAll { saved.contains($0.id) }; selection.subtract(saved)
+        importMessage = saved.count == 1 ? "אימון חדש נוסף מ־Apple Health" : "\(saved.count) אימונים חדשים נוספו מ־Apple Health"
+        await refresh()
+    }
+    /// Workouts removed on another device are soft-deleted rows on the server: read them once per session so they stay removed here too.
+    private func syncDismissedWorkouts(owner: String, backend: Backend) async {
+        guard dismissedSyncedFor != owner else { return }
+        guard let removed = try? await backend.rows(table: "workout_sessions", owner: owner, extra: [.init(name: "deleted_at", value: "not.is.null")], includeDeleted: true) else { return }
+        let ids = removed.compactMap { $0.data["appleHealth"]["uuid"].stringValue?.lowercased() }
+        dismissedWorkoutIDs.formUnion(ids); dismissedSyncedFor = owner
+        UserDefaults.standard.set(Array(dismissedWorkoutIDs.prefix(2000)), forKey: "dismissedAppleWorkouts")
+    }
+    private func rememberDismissed(_ row: HealthRow) {
+        guard let id = row.data["appleHealth"]["uuid"].stringValue?.lowercased() else { return }
+        dismissedWorkoutIDs.insert(id)
+        UserDefaults.standard.set(Array(dismissedWorkoutIDs.prefix(2000)), forKey: "dismissedAppleWorkouts")
     }
     // MARK: - Apple Watch
     func watchSummary() -> WatchSummary {

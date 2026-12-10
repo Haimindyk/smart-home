@@ -30,7 +30,7 @@ struct WellnessApp: App {
                     if scenePhase != .active { Color.wellnessCanvas.ignoresSafeArea().overlay(Image(systemName: "heart.fill").font(.hb(.largeTitle))) }
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active, store.phase == .signedIn { Task { await store.refresh(); await home.refresh() } }
+                    if phase == .active, store.phase == .signedIn { Task { await store.refresh(); await home.refresh(); await store.autoImportIfNeeded() } }
                 }
         }
     }
