@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useHealthStore } from "@/lib/health/store";
 import { useHealthText } from "@/lib/health/i18n";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   House,
   Search,
@@ -25,6 +26,7 @@ import {
   MoreHorizontal,
   HeartPulse,
   LogOut,
+  Smartphone,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useIdentity } from "@/lib/identity";
@@ -56,6 +58,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export function AppHeader() {
+  const router = useRouter();
   const setSearchOpen = useSearchOpen((s) => s.setOpen);
   const { theme, setTheme } = useTheme();
   const locale = useLocaleStore((s) => s.locale);
@@ -174,6 +177,11 @@ export function AppHeader() {
                 {canBroadcast && (
                   <DropdownMenuItem onClick={() => setBroadcastOpen(true)}>
                     <Megaphone className="size-4" /> {t("sendMessage")}
+                  </DropdownMenuItem>
+                )}
+                {canBroadcast && (
+                  <DropdownMenuItem onClick={() => router.push("/install")}>
+                    <Smartphone className="size-4" /> {t("installTestBuild")}
                   </DropdownMenuItem>
                 )}
               </DropdownMenuContent>

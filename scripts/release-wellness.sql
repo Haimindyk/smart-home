@@ -217,3 +217,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261210090000','shared_boards_medical_documents',array['Applied from reviewed Git merge; see repository migration 20261210090000_shared_boards_medical_documents.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261210120000') as app_test_builds_applied \gset
+\if :app_test_builds_applied
+\echo 'App test builds already applied.'
+\else
+\ir ../supabase/migrations/20261210120000_app_test_builds.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261210120000','app_test_builds',array['Applied from reviewed Git merge; see repository migration 20261210120000_app_test_builds.sql']);
+\endif

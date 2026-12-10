@@ -5,6 +5,7 @@ on:
     paths:
       - 'ios/**'
       - 'scripts/boot-screenshot-simulator.sh'
+      - 'scripts/publish-test-build.sh'
       - 'scripts/collect-appstore-screenshots.py'
       - 'scripts/watch-appstore-screenshot.sh'
       - '.github/workflows/native-ios-checks.yml'
@@ -121,6 +122,9 @@ jobs:
   adhoc-ipa:
     runs-on: xcode-27
     environment: beta
+    permissions:
+      contents: read
+      id-token: write   # identity for the install page upload (scripts/publish-test-build.sh); no secret involved
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -158,3 +162,14 @@ jobs:
           name: adhoc-ipa
           path: ios/SmartHomeWellness.ipa
           retention-days: 3
+      # The admin installs this build from the site's /install page. Optional: a failure here (for example before
+      # the app-builds function is released) leaves the checks green and the artifact above still available.
+      - name: Publish to the install page
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          BUILD_SHA: ${{ github.event.pull_request.head.sha }}
+          BUILD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          BUILD_TITLE: ${{ github.event.pull_request.title }}
+          BUILD_PR: ${{ github.event.pull_request.number }}
+        run: scripts/publish-test-build.sh ios/SmartHomeWellness.ipa
