@@ -11,13 +11,14 @@ struct WellnessApp: App {
     var body: some Scene {
         WindowGroup {
             AppRoot()
-                .task { PhoneConnectivity.shared.start(store: store); PushManager.shared.bind(store) }
+                .task { PhoneConnectivity.shared.start(store: store, home: home); PushManager.shared.bind(store) }
                 .environmentObject(store)
                 .environmentObject(home)
                 .task { home.bind(store); WidgetBridge.home = home; WidgetBridge.store = store }
                 // Widgets show what the app last saw; ticks made on a widget or a notification are sent from here.
                 .onReceive(home.objectWillChange.merge(with: store.objectWillChange).debounce(for: .seconds(1), scheduler: RunLoop.main)) { _ in
                     WidgetBridge.publish()
+                    PhoneConnectivity.shared.publishHousehold(home: home, store: store)
                     Task { await WidgetBridge.drainInbox() }
                 }
                 .onChange(of: store.phase) { _, phase in if phase != .signedIn { home.reset() } }

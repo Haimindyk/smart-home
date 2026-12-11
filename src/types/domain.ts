@@ -2,7 +2,7 @@ import type { Tables } from "./database";
 
 export type Member = Tables<"members">;
 
-export type SectionKind = "tasks" | "shopping" | "chores" | "info";
+export type SectionKind = "tasks" | "shopping" | "chores" | "info" | "medical" | "documents";
 export type Section = Omit<Tables<"sections">, "kind"> & { kind: SectionKind };
 
 export type AssigneeKind = "unassigned" | "member" | "anyone" | "louis";

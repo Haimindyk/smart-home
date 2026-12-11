@@ -160,19 +160,21 @@ public actor Backend {
         return result
     }
     // MARK: - Household tables (shared, not owner-scoped: sections, tasks, chores, events, members)
-    public static let householdReadable: Set<String> = ["sections", "tasks", "chores", "chore_completions", "family_events", "members", "activity_log", "barcode_products", "ai_suggestions", "ai_private_messages", "attachments"]
+    public static let householdReadable: Set<String> = ["sections", "tasks", "chores", "chore_completions", "family_events", "members", "activity_log", "barcode_products", "ai_suggestions", "ai_private_messages", "attachments", "boards", "board_members"]
     public static let householdWritable: Set<String> = ["sections", "tasks", "chores", "family_events", "ai_suggestions", "ai_private_messages", "attachments"]
     private static let householdRPCs: Set<String> = ["complete_chore"]
     private static let readRPCs: Set<String> = ["search_barcode_products"]
 
     /// Reads a household table, paging up to 10,000 rows. `deleted_at is null` is applied for tables that soft-delete.
-    public func householdRows(table: String, owner: String, columns: String = "*", filters: [URLQueryItem] = [], order: String? = nil, limit: Int = 1000, singlePage: Bool = false) async throws -> [JSONValue] {
+    /// Rows of a household table. Soft-deleted rows are left out, or, with `deletedOnly`, are the only ones returned (History's "recently deleted").
+    public func householdRows(table: String, owner: String, columns: String = "*", filters: [URLQueryItem] = [], order: String? = nil, limit: Int = 1000, singlePage: Bool = false, deletedOnly: Bool = false) async throws -> [JSONValue] {
         guard Self.householdReadable.contains(table) else { throw BackendError.invalidResponse }
         let softDeletes: Set<String> = ["sections", "tasks", "chores", "family_events"]
+        if deletedOnly && !softDeletes.contains(table) { throw BackendError.invalidResponse }
         var rows: [JSONValue] = [], offset = 0
         while true {
             var query: [URLQueryItem] = [.init(name: "select", value: columns), .init(name: "limit", value: String(limit)), .init(name: "offset", value: String(offset))] + filters
-            if softDeletes.contains(table) { query.append(.init(name: "deleted_at", value: "is.null")) }
+            if softDeletes.contains(table) { query.append(.init(name: "deleted_at", value: deletedOnly ? "not.is.null" : "is.null")) }
             if let order { query.append(.init(name: "order", value: order)) }
             let (data, status) = try await authorized("/rest/v1/\(table)", expectedOwner: owner, query: query)
             guard status == 200 else { throw BackendError.server(status) }
@@ -240,6 +242,21 @@ public actor Backend {
         guard status == 200 else { throw BackendError.server(status) }
         guard let board = try json(data).stringValue, UUID(uuidString: board) != nil else { throw BackendError.invalidResponse }
         return board
+    }
+
+    /// A new board for me and the given members, for a category shared with only some of the household.
+    public func createSharedBoard(memberIDs: [String], owner: String) async throws -> String {
+        guard memberIDs.count <= 50, memberIDs.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw BackendError.invalidResponse }
+        let (data, status) = try await authorized("/rest/v1/rpc/create_shared_board", method: "POST", expectedOwner: owner, body: .object(["p_member_ids": .array(memberIDs.map { .string($0) })]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard let board = try json(data).stringValue, UUID(uuidString: board) != nil else { throw BackendError.invalidResponse }
+        return board
+    }
+    /// Who is on a shared board (I always stay on it).
+    public func setBoardMembers(board: String, memberIDs: [String], owner: String) async throws {
+        guard UUID(uuidString: board) != nil, memberIDs.count <= 50, memberIDs.allSatisfy({ UUID(uuidString: $0) != nil }) else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/rest/v1/rpc/set_board_members", method: "POST", expectedOwner: owner, body: .object(["p_board": .string(board), "p_member_ids": .array(memberIDs.map { .string($0) })]))
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
 
     // MARK: Conversations (task_comments): about a task, or about a whole category

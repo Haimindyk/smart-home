@@ -55,7 +55,7 @@ targets:
           - CFBundleURLName: com.haimindyk.smarthome.wellness
             CFBundleURLSchemes: [khome]
         UIAppFonts: [Fonts/Heebo-Regular.ttf, Fonts/Heebo-Medium.ttf, Fonts/Heebo-SemiBold.ttf, Fonts/Heebo-Bold.ttf, Fonts/Heebo-ExtraBold.ttf]
-        NSCameraUsageDescription: המצלמה משמשת לסריקת ברקוד של מוצר ולצילום ארוחה לניתוח תזונתי בבינה מלאכותית. תמונת ארוחה נשלחת לניתוח רק כשתבחר לנתח אותה.
+        NSCameraUsageDescription: המצלמה משמשת לסריקת ברקוד של מוצר, לסריקת מסמכים וקבלות שתבחר לשמור, ולצילום ארוחה לניתוח תזונתי בבינה מלאכותית. תמונת ארוחה נשלחת לניתוח רק כשתבחר לנתח אותה.
         NSHealthUpdateUsageDescription: האפליקציה לא כותבת נתונים ל־Apple Health; ההרשאה נדרשת על ידי Apple עבור גישת HealthKit לקריאה בלבד.
         NSHealthShareUsageDescription: הצגת פעילות, שינה ודופק, וייבוא אימונים שתבחר מ־Apple Health לחשבון שלך, כדי שהמאמן יוכל לתת תובנות. לא נכתוב נתונים ל־Apple Health.
         KHSharedKeychainGroup: $(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.shared

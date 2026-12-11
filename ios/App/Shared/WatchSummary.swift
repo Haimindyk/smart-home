@@ -24,3 +24,38 @@ struct WatchSummary: Codable, Equatable {
     static let waterAction = "addWater"
     static func validWater(_ ml: Any?) -> Int? { guard let ml = ml as? Int, (50...1000).contains(ml) else { return nil }; return ml }
 }
+
+/// What the watch shows besides the daily numbers: open items by category (to view, tick and add), today's meals
+/// and recent workouts. Sent by the iPhone in the same application context as WatchSummary, under its own key.
+struct WatchHousehold: Codable, Equatable {
+    struct Section: Codable, Equatable, Identifiable { var id: String; var name: String; var emoji: String?; var kind: String }
+    struct Item: Codable, Equatable, Identifiable {
+        var id: String; var sectionID: String; var title: String; var emoji: String?
+        var due: Date?; var quantity: String?; var mine: Bool
+    }
+    struct Meal: Codable, Equatable, Identifiable { var id: String; var name: String; var kind: String; var kcal: Double; var protein: Double? }
+    struct Workout: Codable, Equatable, Identifiable { var id: String; var name: String; var date: String; var minutes: Int?; var sets: Int; var active: Bool }
+    var sections: [Section]
+    var items: [Item]
+    var meals: [Meal]
+    var protein: Double?
+    var proteinTarget: Double?
+    var workouts: [Workout]
+    var updatedAt: Date
+
+    static let contextKey = "household"
+    func encoded() -> Data? { try? JSONEncoder().encode(self) }
+    static func decode(_ context: [String: Any]) -> WatchHousehold? {
+        guard let data = context[contextKey] as? Data else { return nil }
+        return try? JSONDecoder().decode(WatchHousehold.self, from: data)
+    }
+
+    // Requests from the watch (validated again on the phone).
+    static let toggleAction = "toggleTask"
+    static let addAction = "addTask"
+    static func validID(_ value: Any?) -> String? { (value as? String).flatMap { UUID(uuidString: $0) != nil ? $0.lowercased() : nil } }
+    static func validTitle(_ value: Any?) -> String? {
+        guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), (1...200).contains(text.count) else { return nil }
+        return text
+    }
+}

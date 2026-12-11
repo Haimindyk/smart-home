@@ -89,8 +89,8 @@ private struct PanelOffsetKey: PreferenceKey {
 }
 
 extension HSection {
-    var kindColor: Color { switch kind { case "shopping": .kindShopping; case "chores": .kindChores; case "info": .kindInfo; default: .kindTasks } }
-    var kindIcon: String { switch kind { case "shopping": "cart.fill"; case "chores": "arrow.triangle.2.circlepath"; case "info": "note.text"; default: "checklist" } }
+    var kindColor: Color { switch kind { case "shopping": .kindShopping; case "chores": .kindChores; case "info": .kindInfo; case "medical": .kindMedical; case "documents": .kindDocuments; default: .kindTasks } }
+    var kindIcon: String { switch kind { case "shopping": "cart.fill"; case "chores": "arrow.triangle.2.circlepath"; case "info": "note.text"; case "medical": "cross.case.fill"; case "documents": "doc.text.fill"; default: "checklist" } }
 }
 
 /// The household dashboard: one scrolling page of section panels (like the web app), with a glass header and a pill of section tabs.
@@ -302,7 +302,7 @@ struct SectionPanel: View {
     private var dueChores: Int { home.chores(in: section.id).filter { ($0.nextDue ?? .distantFuture) <= Date() }.count }
     private var progress: Double {
         switch section.kind {
-        case "info": return 0
+        case "info", "medical", "documents": return 0
         case "chores": let all = home.chores(in: section.id); return all.isEmpty ? 0 : Double(all.count - dueChores) / Double(all.count)
         default: let total = openTop.count + doneTop.count; return total == 0 ? 0 : Double(doneTop.count) / Double(total)
         }
@@ -310,6 +310,8 @@ struct SectionPanel: View {
     private var countText: String {
         switch section.kind {
         case "info": return "\(home.tasks(in: section.id).count) הערות"
+        case "medical": let next = openTop.filter { ($0.dueAt ?? .distantFuture) >= Calendar.current.startOfDay(for: Date()) }.count; return next == 0 ? "אין תורים קרובים" : "\(next) תורים קרובים"
+        case "documents": return "\(home.tasks(in: section.id).filter { $0.parentID == nil }.count) מסמכים"
         case "chores": return dueChores == 0 ? "הכול בוצע" : "\(dueChores) לביצוע"
         default: return "\(doneTop.count)/\(openTop.count + doneTop.count)"
         }
@@ -318,10 +320,12 @@ struct SectionPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             header
             if !section.toolSet.isEmpty { shoppingActions }
-            if section.kind != "info" { ProgressBar(value: progress, tint: section.kindColor) }
+            if !["info", "medical", "documents"].contains(section.kind) { ProgressBar(value: progress, tint: section.kindColor) }
             switch section.kind {
             case "chores": ChorePanelBody(section: section)
             case "info": TaskPanelBody(section: section, notesStyle: true)
+            case "medical": AppointmentsPanelBody(section: section)
+            case "documents": DocumentsPanelBody(section: section)
             default: TaskPanelBody(section: section, notesStyle: false)
             }
         }
@@ -442,6 +446,7 @@ struct TaskPanelBody: View {
     @State private var draft = ""
     @State private var editing: HTask?
     @State private var chatTask: HTask?
+    @AppStorage("tip.taskChat.v1") private var chatTipSeen = false
     @State private var showDone = false
     @State private var collapsed: Set<String> = []
     @State private var addingSubFor: String?
@@ -459,6 +464,18 @@ struct TaskPanelBody: View {
                     .sensoryFeedback(.impact(weight: .light), trigger: addedCount)
                     .accessibilityIdentifier("quick-add-field-\(section.id)")
             }.padding(.horizontal, 10).frame(minHeight: 44).background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.wellnessHairline))
+            if !chatTipSeen, !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-test") }), !notesStyle, section.kind != "shopping", !open.isEmpty {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(Color.proteinBlue).font(.system(size: 18))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("אפשר לדבר על כל משימה").font(.hb(.subheadline, .bold)).foregroundStyle(Color.wellnessInk)
+                        Text("לחצו על הבועה ליד משימה כדי לכתוב לבני הבית. מי שמשויך למשימה מקבל התראה מיד.").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                    }
+                    Spacer(minLength: 4)
+                    Button { withAnimation(.snappy) { chatTipSeen = true } } label: { Text("הבנתי").font(.hb(.footnote, .semibold)) }.buttonStyle(.bordered)
+                        .accessibilityIdentifier("chat-tip-dismiss")
+                }.padding(12).background(Color.proteinBlue.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
             if open.isEmpty && done.isEmpty {
                 Text(section.kind == "shopping" ? "הרשימה ריקה" : "אין כאן כלום עדיין").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).frame(maxWidth: .infinity).padding(.vertical, 22)
             }
@@ -601,6 +618,13 @@ struct TaskRow: View {
                 }.buttonStyle(.plain)
                     .accessibilityLabel(thread.unread ? "שיחה, \(thread.count) הודעות, יש חדשות" : "שיחה, \(thread.count) הודעות")
                     .accessibilityIdentifier("task-chat-\(task.id)")
+            } else if let onChat, depth == 0, !quiet, !task.isCompleted {
+                // No conversation yet: a quiet bubble on every open task, so people find that they can talk about it.
+                Button(action: onChat) {
+                    Image(systemName: "bubble.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.proteinBlue.opacity(0.75))
+                        .frame(width: 34, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel("פתיחת שיחה על המשימה").accessibilityIdentifier("task-chat-\(task.id)")
             }
             if !task.assigneeIDs.isEmpty || (!notesStyle && !quiet) {
                 AssigneeButton(currentID: task.assigneeIDs.first, size: 30, ids: task.assigneeIDs, badge: true) { id in Task { await home.setAssignee(task, to: id) } }.accessibilityIdentifier("task-assignee-\(task.id)")
