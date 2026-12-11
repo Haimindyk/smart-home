@@ -760,7 +760,7 @@ final class AppStore: ObservableObject {
     func call(_ function: String, _ body: JSONValue) async -> Result<JSONValue, BackendError> {
         if backend == nil, session?.accessToken == "ui-test" {
             if function == "wellness-chat" { return .success(UITestFixtures.chatState) }
-            if function == "assistant" { return .success(UITestFixtures.assistantReply) }
+            if function == "assistant" { return .success(body["message"].stringValue?.contains("recipe") == true ? UITestFixtures.assistantRecipeReply : UITestFixtures.assistantReply) }
             if function == "wellness-ai" { return .success(body["action"].stringValue == "apply" ? .object(["ok": .bool(true)]) : UITestFixtures.trainerProposal) }
         }
         guard let owner = session?.owner, let backend else { return .failure(.sessionRequired) }
@@ -934,7 +934,7 @@ final class AppStore: ObservableObject {
     static func message(_ error: Error) -> String {
         switch error {
         case BackendError.invalidPIN: return "הקוד לא התקבל. בדוק את ארבע הספרות ונסה שוב."
-        case BackendError.rateLimited: return "היו הרבה ניסיונות כניסה. המתן מעט ונסה שוב."
+        case BackendError.rateLimited: return "היו יותר מדי ניסיונות כניסה, והכניסה נחסמה זמנית. נסה שוב מאוחר יותר."
         case BackendError.sessionRequired, BackendError.sessionChanged: return "צריך להתחבר מחדש."
         case BackendError.connection: return "אין חיבור לשרת. נסה שוב בעוד רגע."
         default: return "לא הצלחנו להשלים את הפעולה. אפשר לנסות שוב."

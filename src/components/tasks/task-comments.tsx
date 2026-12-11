@@ -43,7 +43,7 @@ export function TaskComments({ taskId }: { taskId: string }) {
       });
     // New messages from the other people on the task appear while the editor is open.
     const channel = supabase
-      .channel(`task-comments:${taskId}`)
+      .channel(`task-comments:${taskId}:${crypto.randomUUID()}`)
       .on(
         "postgres_changes" as never,
         { event: "*", schema: "public", table: "task_comments", filter: `task_id=eq.${taskId}` },

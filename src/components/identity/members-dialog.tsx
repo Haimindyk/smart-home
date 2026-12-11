@@ -1,5 +1,6 @@
 "use client";
 
+import { BROADCAST_SENDER_EMAIL } from "@/components/push/broadcast-message-dialog";
 import { useState } from "react";
 import { Pencil, Plus, Share2, Copy } from "lucide-react";
 import { useIdentity } from "@/lib/identity";
@@ -22,6 +23,8 @@ export function MembersDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const actingMemberId = useIdentity((s) => s.actingMemberId);
   const members = useAppStore((s) => s.members);
   const addMember = useAppStore((s) => s.addMember);
+  // Only the household admin may add members (the server enforces it; this just hides the button for others).
+  const isAdmin = !!actingMemberId && members[actingMemberId]?.email === BROADCAST_SENDER_EMAIL;
   const t = useT();
 
   const [mode, setMode] = useState<Mode>("list");
@@ -56,7 +59,7 @@ export function MembersDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     const result = await addMember({ displayName: name.trim(), pin, avatarEmoji: emoji, color });
     setSaving(false);
     if ("error" in result) {
-      setPinError(t("pinTaken"));
+      setPinError(t(result.error === "pin_taken" ? "pinTaken" : result.error === "admin_only" ? "addMemberAdminOnly" : "addMemberFailed"));
       return;
     }
     setMode({ share: result.member, pin });
@@ -133,9 +136,11 @@ export function MembersDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                 ))}
               </div>
 
-              <Button type="button" variant="outline" className="gap-1.5" onClick={() => setMode("add")}>
-                <Plus className="size-4" /> {t("addMember")}
-              </Button>
+              {isAdmin && (
+                <Button type="button" variant="outline" className="gap-1.5" onClick={() => setMode("add")}>
+                  <Plus className="size-4" /> {t("addMember")}
+                </Button>
+              )}
             </div>
           )}
 

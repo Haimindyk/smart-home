@@ -50,6 +50,13 @@ enum UITestFixtures {
         """
         return (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
     }
+    /// A pasted recipe: several shopping items at once.
+    static var assistantRecipeReply: JSONValue {
+        let json = """
+        {"reply":"הוספתי את מה שחסר לפסטה. שמן ומלח כבר יש בבית.","proposedActions":[{"type":"create_task","sectionId":"a0000000-0000-4000-8000-000000000002","title":"פסטה"},{"type":"create_task","sectionId":"a0000000-0000-4000-8000-000000000002","title":"רסק עגבניות"},{"type":"create_task","sectionId":"a0000000-0000-4000-8000-000000000002","title":"3 בצלים"}]}
+        """
+        return (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
+    }
     static var trainerProposal: JSONValue {
         let json = """
         {"requestId":"req-1","kind":"program","message":"תוכנית ABC לשלושה ימים בשבוע, 45 דקות לאימון, עם דגש על חזה וגב.","reasons":["שלושה ימי אימון מאפשרים התאוששות בין האימונים","בחרתי תרגילים מהציוד שסימנת"],
@@ -88,6 +95,7 @@ extension HomeStore {
                  j("{\"id\":\"b0000000-0000-4000-8000-000000000003\",\"section_id\":\"a0000000-0000-4000-8000-000000000001\",\"title\":\"להזמין מתנה ליום הולדת\",\"position\":\"a2\",\"is_completed\":true}"),
                  j("{\"id\":\"b0000000-0000-4000-8000-000000000004\",\"section_id\":\"a0000000-0000-4000-8000-000000000002\",\"title\":\"חלב\",\"position\":\"a0\",\"quantity\":2,\"unit\":\"ליטר\",\"is_completed\":false}"),
                  j("{\"id\":\"b0000000-0000-4000-8000-000000000005\",\"section_id\":\"a0000000-0000-4000-8000-000000000002\",\"title\":\"לחם\",\"position\":\"a1\",\"is_completed\":false}"),
+                 j("{\"id\":\"b0000000-0000-4000-8000-000000000007\",\"section_id\":\"a0000000-0000-4000-8000-000000000002\",\"title\":\"ביצים\",\"position\":\"a2\",\"tags\":[\"קבוע\"],\"is_completed\":true}"),
                  j("{\"id\":\"b0000000-0000-4000-8000-000000000006\",\"section_id\":\"a0000000-0000-4000-8000-000000000004\",\"title\":\"קוד ל-WiFi של האורחים\",\"notes\":\"הרשת: SmartHome-Guest\\nהסיסמה בארון הכניסה\",\"position\":\"a0\",\"is_note\":true}")].compactMap(HTask.init)
         let noa = "22222222-2222-4222-8222-222222222221", ac = "b0000000-0000-4000-8000-000000000001"
         demoComments = [

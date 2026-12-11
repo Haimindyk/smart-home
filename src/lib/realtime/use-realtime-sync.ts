@@ -166,7 +166,10 @@ export function useRealtimeSync() {
     // after a short delay, so a backgrounded/slept device self-heals instead
     // of going stale until a manual reload.
     const connect = () => {
-      const ch = supabase.channel("kh:db");
+      // A fresh topic per connection: supabase.channel() hands back an existing channel with the same topic, and the
+      // previous one may not be removed yet (removeChannel is async). Adding listeners to that already-subscribed
+      // channel threw "cannot add postgres_changes callbacks ... after subscribe()" and left the page without live updates.
+      const ch = supabase.channel(`kh:db:${crypto.randomUUID()}`);
       for (const table of TABLES) {
         ch.on(
           "postgres_changes" as never,

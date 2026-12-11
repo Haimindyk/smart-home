@@ -306,6 +306,29 @@ final class WellnessUITests: XCTestCase {
         confirm.tap()
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: confirm); waitForExpectations(timeout: 5)
     }
+    func testAssistantRecipeItemsCanBeApprovedAllAtOnce() {
+        let app = launch("home")
+        XCTAssertTrue(app.buttons["assistant-button"].waitForExistence(timeout: 15))
+        app.buttons["assistant-button"].tap()
+        let field = app.descendants(matching: .any)["assistant-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("recipe: pasta with tomato sauce")
+        app.buttons["assistant-send"].tap()
+        let all = app.buttons["assistant-confirm-all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 12), "Several proposed items can be approved in one tap")
+        all.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: all); waitForExpectations(timeout: 8)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "בוצע")).count, 3, "Every proposed item was applied")
+    }
+    func testBoughtRegularsComeBackToTheShoppingListInOneTap() {
+        let app = launch("home")
+        let restock = app.buttons["restock-staples-a0000000-0000-4000-8000-000000000002"]
+        for _ in 0..<4 where !restock.exists { app.swipeUp() }
+        XCTAssertTrue(restock.waitForExistence(timeout: 10), "A bought regular item offers to come back to the list")
+        restock.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: restock); waitForExpectations(timeout: 8)
+        let toggle = app.buttons["task-toggle-b0000000-0000-4000-8000-000000000007"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "The regular item is open on the list again")
+    }
     func testTappingAvatarOpensMemberDropdownAndChangesAssignee() {
         let app = launch("home")
         let assignee = app.buttons["task-assignee-b0000000-0000-4000-8000-000000000002"]

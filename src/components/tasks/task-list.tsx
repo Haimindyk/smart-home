@@ -21,6 +21,9 @@ import { TaskEditorSheet } from "@/components/tasks/task-editor-sheet";
 import { QuickAddInput } from "@/components/tasks/quick-add-input";
 import { useReminders } from "@/lib/reminders/store";
 import { sectionTools } from "@/lib/sections/tools";
+import { boughtStaples } from "@/lib/shopping/staples";
+import { Button } from "@/components/ui/button";
+import { RotateCcw } from "lucide-react";
 
 export function TaskList({ section }: { section: Section }) {
   const tasksById = useAppStore((s) => s.tasks);
@@ -37,6 +40,12 @@ export function TaskList({ section }: { section: Section }) {
     const all = Object.values(tasksById).filter((task) => task.section_id === section.id && !task.deleted_at);
     return buildTaskTree(all);
   }, [tasksById, section.id]);
+
+  const updateTask = useAppStore((s) => s.updateTask);
+  const staples = useMemo(
+    () => (section.kind === "shopping" ? boughtStaples(Object.values(tasksById), section.id) : []),
+    [tasksById, section.id, section.kind],
+  );
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -65,6 +74,21 @@ export function TaskList({ section }: { section: Section }) {
   return (
     <div className="flex flex-col gap-1">
       <QuickAddInput sectionId={section.id} sectionKind={section.kind} createdBy={actingMemberId} showScan={sectionTools(section).has("scan")} />
+
+      {staples.length > 0 && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="self-start rounded-full"
+          data-testid={`restock-staples-${section.id}`}
+          onClick={() => {
+            for (const task of staples)
+              void updateTask(task.id, { is_completed: false, completed_at: null, completed_by: null });
+          }}
+        >
+          <RotateCcw className="size-3.5" /> {t("restockStaples")} ({staples.length})
+        </Button>
+      )}
 
       {topLevel.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">{t("noTasksYet")}</p>}
 

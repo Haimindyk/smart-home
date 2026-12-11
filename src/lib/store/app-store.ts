@@ -89,7 +89,7 @@ type AppState = {
     pin: string;
     avatarEmoji: string;
     color: string;
-  }) => Promise<{ member: Member } | { error: "pin_taken" | "unknown" }>;
+  }) => Promise<{ member: Member } | { error: "pin_taken" | "admin_only" | "unknown" }>;
 
   createSection: (input: {
     name: string;
@@ -368,7 +368,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       } catch {
         /* Network failures have no JSON response. */
       }
-      return { error: code === "pin_taken" ? "pin_taken" : "unknown" };
+      return { error: code === "pin_taken" || code === "admin_only" ? code : "unknown" };
     }
     const member = data as Member;
     set((s) => ({ members: { ...s.members, [member.id]: member } }));

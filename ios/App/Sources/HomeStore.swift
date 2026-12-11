@@ -574,7 +574,16 @@ final class HomeStore: ObservableObject {
         var fields: [String: JSONValue] = ["deleted_at": .string(now())]; if let me { fields["updated_by"] = .string(me.id) }
         _ = await write("לא הצלחנו למחוק את המשימה.", rollback: { [weak self] in self?.tasks.append(contentsOf: removed) }, removed.map { .update(table: "tasks", id: $0.id, fields: fields) })
     }
-    func clearCompleted(in section: HSection) async { for task in tasks.filter({ $0.sectionID == section.id && $0.isCompleted && $0.parentID == nil }) { await delete(task) } }
+    /// Clears bought items; regulars stay (as bought) so they can come back with one tap.
+    func clearCompleted(in section: HSection) async { for task in tasks.filter({ $0.sectionID == section.id && $0.isCompleted && $0.parentID == nil && !$0.isStaple }) { await delete(task) } }
+    /// Regular shopping items (milk, bread…): tagged, kept after they are bought, and put back on the list together.
+    func setStaple(_ task: HTask, _ on: Bool) async {
+        var tags = task.tags.filter { $0 != HTask.stapleTag }; if on { tags.append(HTask.stapleTag) }
+        await update(task, fields: ["tags": .array(tags.map { .string($0) })]) { $0.tags = tags }
+    }
+    /// Bought regulars of a section, ready to go back on the list.
+    func boughtStaples(in section: HSection) -> [HTask] { tasks.filter { $0.sectionID == section.id && $0.parentID == nil && $0.isCompleted && $0.isStaple } }
+    func restockStaples(in section: HSection) async { for task in boughtStaples(in: section) { await toggle(task) } }
 
     func complete(_ chore: HChore) async {
         guard let me, completingChores.insert(chore.id).inserted else { return } // a double tap must not log the chore twice
@@ -675,7 +684,7 @@ final class HomeStore: ObservableObject {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
         return try? await PriceComparison.compare(items, excluding: excluded, source: BackendPriceSource(backend: backend, owner: owner))
     }
-    enum AddMemberResult { case added(HMember), pinTaken, failed }
+    enum AddMemberResult { case added(HMember), pinTaken, adminOnly, failed }
     /// Registers a new household member with a 4-digit PIN.
     func addMember(name: String, pin: String, emoji: String, color: String) async -> AddMemberResult {
         if app?.backend == nil, app?.session?.accessToken == "ui-test" {
@@ -687,7 +696,7 @@ final class HomeStore: ObservableObject {
             let row = try await backend.registerMember(name: name, pin: pin, emoji: emoji, color: color, owner: owner)
             guard app.session?.owner == owner, let m = HMember(row) else { return .failed }
             members.append(m); members.sort { $0.name < $1.name }; return .added(m)
-        } catch BackendError.conflict { return .pinTaken } catch { return .failed }
+        } catch BackendError.conflict { return .pinTaken } catch BackendError.forbidden { return .adminOnly } catch { return .failed }
     }
     /// Sends a message to the whole household (shows up in history and in the web app's notifications).
     func sendBroadcast(_ text: String) async -> Bool {

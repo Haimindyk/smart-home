@@ -181,3 +181,30 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261204120000','reports_blocks_account_deletion',array['Applied from reviewed Git merge; see repository migration 20261204120000_reports_blocks_account_deletion.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261209120000') as pin_lockout_applied \gset
+\if :pin_lockout_applied
+\echo 'PIN login lockout already applied.'
+\else
+\ir ../supabase/migrations/20261209120000_pin_login_lockout.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261209120000','pin_login_lockout',array['Applied from reviewed Git merge; see repository migration 20261209120000_pin_login_lockout.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261209130000') as ops_alerts_applied \gset
+\if :ops_alerts_applied
+\echo 'Ops alerts already applied.'
+\else
+\ir ../supabase/migrations/20261209130000_ops_alerts.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261209130000','ops_alerts',array['Applied from reviewed Git merge; see repository migration 20261209130000_ops_alerts.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261209140000') as admin_members_applied \gset
+\if :admin_members_applied
+\echo 'Admin-only members and storage limits already applied.'
+\else
+\ir ../supabase/migrations/20261209140000_admin_members_storage_limits.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261209140000','admin_members_storage_limits',array['Applied from reviewed Git merge; see repository migration 20261209140000_admin_members_storage_limits.sql']);
+\endif
