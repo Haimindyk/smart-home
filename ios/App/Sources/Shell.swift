@@ -5,7 +5,7 @@ enum RootTab: String, CaseIterable {
     var icon: String { switch self { case .home: "house.fill"; case .calendar: "calendar"; case .health: "heart.text.square.fill" } }
 }
 enum HealthTab: String, CaseIterable {
-    case today = "היום", workouts = "אימונים", health = "פעילות", progress = "התקדמות"
+    case today = "היום", workouts = "אימונים", health = "פעילות", insights = "תובנות", progress = "התקדמות"
 }
 
 /// Top-level navigation: household home, calendar, health. The add button adapts to the current tab.
@@ -84,7 +84,8 @@ struct RootShell: View {
         .overlay(alignment: .bottom) { MealAnalysisBanner(center: analysis).padding(.bottom, 104).animation(.snappy, value: analysis.phase) }
         // The home "+": four tiles; the chosen one opens once the menu has closed.
         .sheet(isPresented: $addMenu, onDismiss: openChoice) {
-            HomeAddMenu { addChoice = $0 }.presentationDetents([.height(430)]).presentationDragIndicator(.visible)
+            HomeAddMenu { addChoice = $0 }.environmentObject(home).presentationDetents([.height(560), .large]).presentationDragIndicator(.visible)
+                .presentationCornerRadius(32).presentationBackground(Color.wellnessCanvas)
         }
         .sheet(item: $shellSheet, onDismiss: { if let target = nextChat { nextChat = nil; shellSheet = .chat(target) } }) { which in
             switch which {
@@ -97,14 +98,14 @@ struct RootShell: View {
         // A message notification was tapped: open its conversation once the household data has it.
         .onChange(of: router.route) { _, _ in openRoutedChat() }
         .onChange(of: home.tasks.count) { _, _ in openRoutedChat() }
-        .sheet(isPresented: $addingTask) { QuickAddSheet().environmentObject(home).presentationDetents([.medium]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $addingTask) { QuickAddSheet().environmentObject(home).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $addingEvent) { EventEditorSheet(event: nil).environmentObject(home).presentationDragIndicator(.visible) }
     }
     private func openChoice() {
         guard let choice = addChoice else { return }
         addChoice = nil
         switch choice {
-        case .task: addingTask = true
+        case .task(let sectionID): if let sectionID { home.selectedSectionID = sectionID }; addingTask = true
         case .section: shellSheet = .section
         case .chat: shellSheet = .newChat
         case .assistant: shellSheet = .assistant
@@ -170,6 +171,7 @@ struct HealthShell: View {
             case .today: TodayScreen()
             case .workouts: WorkoutsScreen()
             case .health: ActivityScreen()
+            case .insights: InsightsScreen()
             case .progress: ProgressScreen()
             }
         }
@@ -186,10 +188,10 @@ struct HealthTabBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 ForEach(HealthTab.allCases, id: \.self) { item in
                     Button { withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82)) { nav.tab = item } } label: {
-                        Text(item.rawValue).font(.hb(.subheadline, .semibold)).padding(.horizontal, 14).frame(minHeight: 36)
+                        Text(item.rawValue).font(.hb(.subheadline, .semibold)).padding(.horizontal, 11).frame(minHeight: 36)
                             .foregroundStyle(nav.tab == item ? Color.wellnessInk : Color.wellnessSecondary)
                             .background { if nav.tab == item { Capsule().fill(Color.wellnessCard).overlay(Capsule().strokeBorder(Color.wellnessInk, lineWidth: 1.5)).matchedGeometryEffect(id: "seg", in: pill) } else { Capsule().strokeBorder(Color.wellnessHairline) } }
                     }.buttonStyle(.plain).accessibilityAddTraits(nav.tab == item ? [.isSelected] : [])

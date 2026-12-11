@@ -100,6 +100,10 @@ final class WellnessUITests: XCTestCase {
         app.buttons["מה נשמר בחשבון?"].tap()
         XCTAssertTrue(app.navigationBars["הנתונים שלך"].waitForExistence(timeout: 5))
         capture(app, name: "native-health-privacy")
+        app.navigationBars["הנתונים שלך"].buttons["סגור"].tap()
+        app.buttons["tab-insights"].tap()
+        XCTAssertTrue(app.staticTexts["insights-title"].waitForExistence(timeout: 5))
+        capture(app, name: "native-insights")
     }
     func testAddMealSettingsAndWaterScreens() {
         let app = launch("meal")

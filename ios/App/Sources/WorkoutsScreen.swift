@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 import WellnessCore
 
 struct WorkoutsScreen: View {
@@ -7,6 +8,7 @@ struct WorkoutsScreen: View {
     @State private var trainer = false
     @State private var planToArchive: HealthRow?
     @State private var resuming: HealthRow?
+    @State private var toRemove: HealthRow?
     private var history: [HealthRow] { store.workouts.filter { $0.data["status"].stringValue != "active" }.sorted { ($0.data["startedAt"].stringValue ?? "") > ($1.data["startedAt"].stringValue ?? "") } }
     /// A workout left with "continue later": it stays here until it is finished.
     private var active: [HealthRow] { store.workouts.filter { $0.data["status"].stringValue == "active" }.sorted { ($0.data["startedAt"].stringValue ?? "") > ($1.data["startedAt"].stringValue ?? "") } }
@@ -15,6 +17,7 @@ struct WorkoutsScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("האימונים שלך").font(.hb(.title, .bold))
+                    WorkoutWeekSummary()
                     ForEach(active) { workout in
                         Button { resuming = workout } label: {
                             HStack(spacing: 14) {
@@ -61,7 +64,10 @@ struct WorkoutsScreen: View {
                     if history.isEmpty { ContentUnavailableView("עוד אין אימונים ביומן", systemImage: "calendar", description: Text("אימון שתתחיל מתוכנית יירשם כאן.")) }
                     ForEach(history) { workout in
                         NavigationLink { WorkoutDetail(workout: workout) } label: {
-                            HStack {
+                            HStack(spacing: 12) {
+                                let style = WorkoutKind.style(workout.data["appleHealth"]["activityType"].doubleValue)
+                                Image(systemName: style.symbol).font(.system(size: 17, weight: .semibold)).foregroundStyle(style.tint).frame(width: 40, height: 40)
+                                    .background(style.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(workout.data["name"].stringValue ?? "אימון").font(.hb(.headline, .semibold))
                                     Text([workout.data["date"].stringValue ?? "", WorkoutSummary(workout).line].filter { !$0.isEmpty }.joined(separator: " · ")).font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
@@ -70,6 +76,7 @@ struct WorkoutsScreen: View {
                                 Text(statusName(workout.data["status"].stringValue)).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
                             }.wellnessCard()
                         }.buttonStyle(PressableStyle()).accessibilityIdentifier("workout-\(workout.id)")
+                        .contextMenu { if workout.data["appleHealth"] != .null { Button(role: .destructive) { toRemove = workout } label: { Label("הסרה מהיומן", systemImage: "trash") } } }
                     }
                 }.padding(16)
             .contentMargins(.bottom, 110, for: .scrollContent)  // clear of the floating tab bar and add button
@@ -80,6 +87,9 @@ struct WorkoutsScreen: View {
             .confirmationDialog("להעביר את התוכנית לארכיון?", isPresented: Binding(get: { planToArchive != nil }, set: { if !$0 { planToArchive = nil } }), titleVisibility: .visible) {
                 Button("העבר לארכיון", role: .destructive) { if let plan = planToArchive { Task { _ = await store.archivePlan(plan) } }; planToArchive = nil }
             } message: { Text("האימונים שכבר נרשמו נשארים ביומן.") }
+            .confirmationDialog("להסיר את האימון מהיומן?", isPresented: Binding(get: { toRemove != nil }, set: { if !$0 { toRemove = nil } }), titleVisibility: .visible) {
+                Button("הסרה", role: .destructive) { if let row = toRemove { Task { _ = await store.removeImportedWorkout(row) } }; toRemove = nil }
+            } message: { Text("האימון יישאר ב־Apple Health ולא ייובא שוב אוטומטית.") }
             .refreshable { await Task { await store.refresh() }.value }
         }
     }
@@ -153,8 +163,8 @@ private struct WorkoutDetail: View {
             }
             if workout.data["appleHealth"] != .null {
                 Section {
-                    Button("מחיקת האימון מהחשבון", role: .destructive) { confirmDelete = true }.disabled(store.busy)
-                } footer: { Text("האימון המקורי ב־Apple Health יישאר במכשיר.") }
+                    Button("הסרת האימון מהיומן", role: .destructive) { confirmDelete = true }.disabled(store.busy)
+                } footer: { Text("האימון המקורי ב־Apple Health יישאר במכשיר, ולא ייובא שוב אוטומטית.") }
             }
         }.wellnessList().navigationTitle(workout.data["name"].stringValue ?? "אימון").navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("למחוק את האימון המיובא?", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -194,3 +204,39 @@ private func statusName(_ status: String?) -> String {
 }
 
 private struct DemoItem: Identifiable { let name: String; let demo: ExerciseDemo; var id: String { demo.id } }
+
+/// This week at a glance, and eight weeks of training minutes.
+private struct WorkoutWeekSummary: View {
+    @EnvironmentObject private var store: AppStore
+    var body: some View {
+        let weeks = store.weeklyWorkoutMinutes(weeks: 8)
+        let current = weeks.last
+        let calendar = store.insightCalendar, start = calendar.startOfDay(for: Date())
+        let keys = Set((0...6).compactMap { calendar.date(byAdding: .day, value: -$0, to: start).map { HealthDaily.dayKey($0, calendar: calendar) } })
+        let kcal = store.workouts.filter { keys.contains($0.data["date"].stringValue ?? "") }.compactMap { $0.data["appleHealth"]["energyKcal"].doubleValue }.reduce(0, +)
+        if weeks.contains(where: { $0.count > 0 }) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("7 הימים האחרונים").font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessSecondary)
+                HStack(spacing: 0) {
+                    stat("\(current?.count ?? 0)", "אימונים")
+                    stat("\(Int(current?.minutes ?? 0))", "דקות")
+                    stat(kcal > 0 ? "\(Int(kcal.rounded()))" : "—", "קק״ל")
+                }
+                Chart {
+                    ForEach(weeks, id: \.start) { week in
+                        BarMark(x: .value("שבוע", week.start, unit: .weekOfYear), y: .value("דקות", week.minutes))
+                            .foregroundStyle(week.start == current?.start ? Color.wellnessInk : Color.wellnessSecondary.opacity(0.35)).cornerRadius(4)
+                    }
+                }.chartYAxis(.hidden).chartXAxis { AxisMarks(values: weeks.map(\.start)) { _ in AxisValueLabel(format: .dateTime.day().month(.defaultDigits)) } }
+                    .frame(height: 90).environment(\.layoutDirection, .leftToRight)
+                    .accessibilityLabel("דקות אימון בשמונת השבועות האחרונים")
+            }.wellnessCard()
+        }
+    }
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.hb(.title2, .heavy)).monospacedDigit()
+            Text(label).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+        }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+    }
+}

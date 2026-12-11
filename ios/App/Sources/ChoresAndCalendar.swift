@@ -110,34 +110,93 @@ struct QuickAddSheet: View {
     @State private var quantity = ""
     @State private var freq = "weekly"
     @State private var interval = 1
-    private var section: HSection? { home.sections.first { $0.id == sectionID } ?? home.currentSection }
+    @State private var saving = false
+    @FocusState private var focused: Bool
+    /// Documents need a file, so they are added from their own category.
+    private var sections: [HSection] { home.displaySections.filter { $0.kind != "documents" } }
+    private var section: HSection? { sections.first { $0.id == sectionID } ?? sections.first }
+    private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && section != nil && !saving }
+    private var prompt: String {
+        switch section?.kind ?? "" {
+        case "shopping": "מה צריך לקנות?"
+        case "chores": "איזו מטלה חוזרת?"
+        case "info": "מה לרשום?"
+        case "medical": "איזה תור או טיפול?"
+        default: "מה צריך לעשות?"
+        }
+    }
+    private var heading: String {
+        switch section?.kind ?? "" {
+        case "shopping": "פריט לקנייה"
+        case "chores": "מטלה חוזרת"
+        case "info": "הערה חדשה"
+        case "medical": "תור חדש"
+        default: "משימה חדשה"
+        }
+    }
     var body: some View {
         NavigationStack {
-            Form {
-                Section("מדור") {
-                    Picker("מדור", selection: $sectionID) { ForEach(home.sections) { Text("\($0.emoji ?? "") \($0.name)").tag($0.id) } }.pickerStyle(.menu)
-                }
-                Section(section?.kind == "chores" ? "מטלה חוזרת" : section?.kind == "info" ? "הערה" : section?.kind == "shopping" ? "פריט לקנייה" : "משימה") {
-                    TextField(section?.kind == "shopping" ? "מה צריך לקנות?" : "כותרת", text: $title).accessibilityIdentifier("quick-add-title")
-                    if section?.kind == "shopping" { TextField("כמות (לא חובה)", text: $quantity).keyboardType(.decimalPad) }
-                }
-                if section?.kind == "chores" {
-                    Section("תדירות") {
-                        Picker("כל", selection: $freq) { Text("יום").tag("daily"); Text("שבוע").tag("weekly"); Text("חודש").tag("monthly") }.pickerStyle(.segmented)
-                        Stepper("כל \(interval)", value: $interval, in: 1...60)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField(prompt, text: $title, axis: .vertical)
+                            .font(.hb(.title3, .semibold)).lineLimit(1...4).focused($focused)
+                            .submitLabel(.done).onSubmit { if canSave { Task { await add() } } }
+                            .accessibilityIdentifier("quick-add-title")
+                        if section?.kind == "shopping" {
+                            Divider()
+                            HStack(spacing: 10) {
+                                Image(systemName: "number").font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessSecondary)
+                                TextField("כמות (לא חובה)", text: $quantity).keyboardType(.decimalPad).font(.hb(.body))
+                            }
+                        }
+                    }.wellnessCard()
+                    if sections.count > 1 {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("לאיזו קטגוריה?").font(.hb(.footnote, .semibold)).foregroundStyle(Color.wellnessSecondary).padding(.horizontal, 4)
+                            ScrollViewReader { proxy in
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        ForEach(sections) { item in
+                                            Button { withAnimation(.snappy) { sectionID = item.id } } label: { SectionChip(section: item, selected: item.id == section?.id) }
+                                                .buttonStyle(PressableStyle()).id(item.id).accessibilityIdentifier("quick-add-section-\(item.id)")
+                                        }
+                                    }.padding(.horizontal, 4).padding(.vertical, 2)
+                                }.scrollClipDisabled()
+                                .onAppear { if let id = section?.id { proxy.scrollTo(id, anchor: .center) } }
+                            }
+                        }.sensoryFeedback(.selection, trigger: sectionID)
                     }
-                }
+                    if section?.kind == "chores" {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label("כל כמה זמן?", systemImage: "arrow.triangle.2.circlepath").font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessInk)
+                            Picker("כל", selection: $freq) { Text("יום").tag("daily"); Text("שבוע").tag("weekly"); Text("חודש").tag("monthly") }.pickerStyle(.segmented)
+                            Stepper(value: $interval, in: 1...60) {
+                                Text(interval == 1 ? (freq == "daily" ? "כל יום" : freq == "weekly" ? "כל שבוע" : "כל חודש") : "כל \(interval) " + (freq == "daily" ? "ימים" : freq == "weekly" ? "שבועות" : "חודשים")).font(.hb(.body))
+                            }
+                        }.wellnessCard()
+                    }
+                }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
             }
-            .wellnessList().navigationTitle("הוספה").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("הוספה") { Task { await add() } }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || section == nil).accessibilityIdentifier("quick-add-save") }
+            .scrollDismissesKeyboard(.interactively).keyboardDoneButton()
+            .background(Color.wellnessCanvas.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom) {
+                Button { Task { await add() } } label: {
+                    if saving { ProgressView().tint(Color.wellnessOnPrimary) } else { Text(section.map { "הוספה ל\($0.name)" } ?? "הוספה").lineLimit(1) }
+                }.buttonStyle(PrimaryButton()).disabled(!canSave).padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Color.wellnessCanvas).accessibilityIdentifier("quick-add-save")
             }
-            .onAppear { sectionID = home.currentSection?.id ?? home.sections.first?.id ?? "" }
+            .navigationTitle(heading).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } } }
+            .onAppear {
+                sectionID = home.currentSection.flatMap { current in sections.contains { $0.id == current.id } ? current.id : nil } ?? sections.first?.id ?? ""
+                focused = true
+            }
         }
     }
     @MainActor private func add() async {
-        guard let section else { return }
+        guard let section, canSave else { return }
+        saving = true; defer { saving = false }
         if section.kind == "chores" { await home.addChore(title: title, section: section, freq: freq, interval: interval) }
         else { await home.addTask(title: title, section: section, isNote: section.kind == "info", quantity: Double(quantity.replacingOccurrences(of: ",", with: "."))) }
         home.selectedSectionID = section.id
