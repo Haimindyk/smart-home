@@ -618,13 +618,13 @@ struct TaskRow: View {
                 }.buttonStyle(.plain)
                     .accessibilityLabel(thread.unread ? "שיחה, \(thread.count) הודעות, יש חדשות" : "שיחה, \(thread.count) הודעות")
                     .accessibilityIdentifier("task-chat-\(task.id)")
-            } else if let onChat, depth == 0, !quiet, !task.isCompleted {
-                // No conversation yet: a quiet bubble on every open task, so people find that they can talk about it.
+            } else if let onChat, depth == 0, !task.isCompleted {
+                // No conversation yet: a quiet bubble on every open task and shopping item, so people find that they can talk about it.
                 Button(action: onChat) {
                     Image(systemName: "bubble.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.proteinBlue.opacity(0.75))
                         .frame(width: 34, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .accessibilityLabel("פתיחת שיחה על המשימה").accessibilityIdentifier("task-chat-\(task.id)")
+                    .accessibilityLabel(quiet ? "פתיחת שיחה על הפריט" : "פתיחת שיחה על המשימה").accessibilityIdentifier("task-chat-\(task.id)")
             }
             if !task.assigneeIDs.isEmpty || (!notesStyle && !quiet) {
                 AssigneeButton(currentID: task.assigneeIDs.first, size: 30, ids: task.assigneeIDs, badge: true) { id in Task { await home.setAssignee(task, to: id) } }.accessibilityIdentifier("task-assignee-\(task.id)")

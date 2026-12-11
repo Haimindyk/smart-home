@@ -647,6 +647,9 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(bubble.waitForExistence(timeout: 15), "A task without messages still shows a chat bubble")
         bubble.tap()
         XCTAssertTrue(app.buttons["סגירה"].firstMatch.waitForExistence(timeout: 8), "The bubble opens the task's conversation")
+        app.buttons["סגירה"].firstMatch.tap()
+        app.buttons["section-a0000000-0000-4000-8000-000000000002"].tap()
+        XCTAssertTrue(app.buttons["task-chat-b0000000-0000-4000-8000-000000000004"].waitForExistence(timeout: 8), "A shopping item also offers a conversation")
     }
     /// What App Review checks: a message can be reported, its writer blocked, and the account deleted from Settings.
     func testDemoReportBlockAndDeleteAccount() {
