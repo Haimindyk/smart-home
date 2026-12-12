@@ -744,7 +744,7 @@ final class AppStore: ObservableObject {
     /// Removes a meal from the screen at once (animated) and deletes it on the server in the background; it comes back if that fails.
     func removeMealWithUndo(_ row: HealthRow) async {
         guard let index = meals.firstIndex(where: { $0.id == row.id }) else { return }
-        withAnimation(.snappy) { meals.remove(at: index) }
+        withAnimation(.snappy) { _ = meals.remove(at: index) }
         undoableMeal = row
         if isFixtureSession { return }
         let ok = await write("לא הצלחנו למחוק את הארוחה.") { backend, owner in try await backend.softDelete(table: "meals", row: row, owner: owner) }
