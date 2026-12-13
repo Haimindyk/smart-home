@@ -29,6 +29,7 @@ struct RootShell: View {
     @State private var addingTask = false
     @State private var addingEvent = false
     @State private var aiPrompt = false
+    @State private var healthSetup = false
     @StateObject private var network = NetworkMonitor()
     @ObservedObject private var analysis = MealAnalysisCenter.shared
     @Namespace private var pill
@@ -49,7 +50,11 @@ struct RootShell: View {
         // Then, once per install, whether personal data may go to the third-party AI services.
         .onAppear { if PermissionsOnboarding.shouldShow { onboarding = true } else if AIConsentPrompt.shouldShow { aiPrompt = true } }
         .sheet(isPresented: $onboarding, onDismiss: { Task { await PushManager.shared.refresh() }; if AIConsentPrompt.shouldShow { aiPrompt = true } }) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
-        .sheet(isPresented: $aiPrompt) { AIConsentPrompt().environmentObject(store).presentationDetents([.large]) }
+        .sheet(isPresented: $aiPrompt, onDismiss: offerHealthSetup) { AIConsentPrompt().environmentObject(store).presentationDetents([.large]) }
+        // The first visit to the health area, with no goals yet: a short goal setup, offered once.
+        .onChange(of: tab) { _, _ in offerHealthSetup() }
+        .onChange(of: store.diaryLoaded) { _, _ in offerHealthSetup() }
+        .fullScreenCover(isPresented: $healthSetup) { ProfileGoalsSheet(firstRun: true).environmentObject(store) }
         // Widgets and the workout Live Activity open the matching tab.
         .onOpenURL { url in
             guard url.scheme == "khome" else { return }
@@ -123,6 +128,10 @@ struct RootShell: View {
         router.route = nil
         tab = .home
         shellSheet = .chat(target)
+    }
+    private func offerHealthSetup() {
+        guard tab == .health, !onboarding, !aiPrompt, !healthSetup, store.needsHealthSetup else { return }
+        store.markHealthSetupOffered(); healthSetup = true
     }
     private var bar: some View {
         HStack(spacing: 12) {

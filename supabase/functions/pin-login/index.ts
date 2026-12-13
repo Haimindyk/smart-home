@@ -30,6 +30,17 @@ async function clientHash(req: Request) {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
+/** The auth session a fresh access token belongs to (its `session_id` claim). */
+function sessionId(accessToken: string): string | null {
+  try {
+    const part = accessToken.split(".")[1];
+    const padded = part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "=");
+    const claim = JSON.parse(atob(padded)).session_id;
+    return typeof claim === "string" ? claim : null;
+  } catch {
+    return null;
+  }
+}
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
@@ -67,6 +78,15 @@ Deno.serve(async (req) => {
       return json({ error: "not_configured" });
     }
     if (!member) return json({ error: "invalid_pin" });
+    // One sign-in per code on each kind of client (20261213120000_single_sign_in.sql): the iPhone app and the
+    // website. Apps that do not say which they are (earlier versions) are the iPhone app.
+    const platform = input.client === "web" ? "web" : "ios";
+    const { data: taken, error: takenError } = await admin.rpc("pin_login_slot_taken", {
+      p_member: member.id,
+      p_platform: platform,
+    });
+    if (takenError) return json({ error: "not_configured" });
+    if (taken) return json({ error: "already_signed_in" });
     const { data: pepper, error: pepperError } = await admin.rpc(
       "get_pin_login_pepper",
     );
@@ -110,6 +130,15 @@ Deno.serve(async (req) => {
       session = (await signIn()).data.session;
     }
     if (!session) return json({ error: "sign_in_failed" });
+    const claimed = sessionId(session.access_token);
+    const { error: claimError } = claimed
+      ? await admin.rpc("pin_login_claim", { p_member: member.id, p_platform: platform, p_session: claimed })
+      : { error: new Error("no_session_id") };
+    if (claimError) {
+      // Without the slot the rule would not hold: end this sign-in instead of handing it out.
+      await admin.auth.admin.signOut(session.access_token, "local");
+      return json({ error: "sign_in_failed" });
+    }
     return json({
       memberId: member.id,
       access_token: session.access_token,

@@ -217,6 +217,18 @@ struct MembersSheet: View {
     @EnvironmentObject private var home: HomeStore
     @Environment(\.dismiss) private var dismiss
     @State private var adding = false
+    @State private var disconnecting: HMember?
+    /// Where a member is signed in, as the admin sees it.
+    private func signInPlace(_ m: HMember) -> String? {
+        guard let signIns = home.signIns else { return nil }
+        let places = signIns[m.id] ?? []
+        if places.isEmpty { return "לא מחובר" }
+        switch (places.contains("ios"), places.contains("web")) {
+        case (true, true): return "מחובר באייפון ובאתר"
+        case (true, false): return "מחובר באייפון"
+        default: return "מחובר באתר"
+        }
+    }
     var body: some View {
         NavigationStack {
             List {
@@ -224,10 +236,17 @@ struct MembersSheet: View {
                     ForEach(home.members) { m in
                         HStack(spacing: 14) {
                             MemberAvatar(member: m, size: 44)
-                            Text(m.name).font(.hb(.headline, .semibold))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.name).font(.hb(.headline, .semibold))
+                                if let place = signInPlace(m) { Text(place).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary) }
+                            }
                             Spacer()
                             if m.id == home.me?.id { Text("זה אתה").font(.hb(.caption, .semibold)).padding(.horizontal, 10).padding(.vertical, 4).background(Color.wellnessChip, in: Capsule()) }
-                        }.frame(minHeight: 52).accessibilityElement(children: .combine)
+                            if !(home.signIns?[m.id] ?? []).isEmpty {
+                                Button("ניתוק") { disconnecting = m }.font(.hb(.subheadline, .semibold)).buttonStyle(.bordered).tint(Color.fatCoralText)
+                                    .accessibilityLabel("ניתוק \(m.name) מכל המכשירים").accessibilityIdentifier("disconnect-\(m.id)")
+                            }
+                        }.frame(minHeight: 52).accessibilityElement(children: .contain)
                     }
                     Button { adding = true } label: { Label("הוספת בן בית", systemImage: "person.badge.plus").font(.hb(.headline, .semibold)) }.frame(minHeight: 48).accessibilityIdentifier("add-member")
                 }
@@ -235,6 +254,15 @@ struct MembersSheet: View {
             .wellnessList().navigationTitle("בני הבית").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
             .sheet(isPresented: $adding) { AddMemberSheet().environmentObject(home) }
+            .task { await home.loadSignIns() }
+            .refreshable { await home.loadSignIns() }
+            .confirmationDialog(disconnecting.map { "לנתק את \($0.name) מכל המכשירים?" } ?? "", isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }), titleVisibility: .visible) {
+                if let member = disconnecting {
+                    Button("ניתוק", role: .destructive) { Task { _ = await home.disconnect(member); disconnecting = nil } }
+                }
+            } message: {
+                Text(disconnecting?.id == home.me?.id ? "גם המכשיר הזה יתנתק. אחר כך אפשר להתחבר עם הקוד במכשיר אחד." : "החיבור באייפון ובאתר יסתיים, ואפשר יהיה להתחבר עם הקוד במכשיר חדש.")
+            }
         }
     }
 }

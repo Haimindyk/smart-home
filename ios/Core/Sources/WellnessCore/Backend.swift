@@ -20,15 +20,16 @@ public protocol SessionVault: Sendable {
 }
 
 public enum BackendError: Error, Equatable {
-    case configuration, invalidPIN, rateLimited, sessionRequired, sessionChanged, connection, server(Int), invalidResponse, conflict, forbidden
+    case configuration, invalidPIN, alreadySignedIn, rateLimited, sessionRequired, sessionChanged, connection, server(Int), invalidResponse, conflict, forbidden
 }
 
 public actor Backend {
     private let root: URL
-    /// Public ICS feed of family events (the Edge Function `calendar-feed`), subscribable from Calendar apps.
-    public nonisolated var calendarFeedURL: URL? {
-        guard let host = root.host, host.hasSuffix(".supabase.co") else { return nil }
-        return URL(string: "https://" + host.replacingOccurrences(of: ".supabase.co", with: ".functions.supabase.co") + "/calendar-feed")
+    /// ICS feed of the household calendar (the Edge Function `calendar-feed`), subscribable from Calendar apps.
+    /// Calendar apps can't sign in, so the link carries the household's feed key (see `calendarFeedKey`).
+    public nonisolated func calendarFeedURL(key: String) -> URL? {
+        guard let host = root.host, host.hasSuffix(".supabase.co"), key.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { return nil }
+        return URL(string: "https://" + host.replacingOccurrences(of: ".supabase.co", with: ".functions.supabase.co") + "/calendar-feed?key=" + key)
     }
     private let key: String
     private let vault: any SessionVault
@@ -82,9 +83,11 @@ public actor Backend {
         generation += 1; let attempt = generation
         refreshTask?.cancel(); refreshTask = nil; refreshAttempt = nil; current = nil
         try vault.clear()
-        let (data, status) = try await raw("/functions/v1/pin-login", method: "POST", body: .object(["pin": .string(pin)]))
+        let (data, status) = try await raw("/functions/v1/pin-login", method: "POST", body: .object(["pin": .string(pin), "client": .string("ios")]))
         let result = try json(data)
         if status == 429 || result["error"] == .string("rate_limited") { throw BackendError.rateLimited }
+        // The code is already signed in on another iPhone; only the household admin can end that sign-in.
+        if result["error"] == .string("already_signed_in") { throw BackendError.alreadySignedIn }
         guard status == 200 else { throw BackendError.server(status) }
         if let error = result["error"].stringValue, error != "invalid_pin" { throw BackendError.invalidResponse }
         guard status == 200, result["error"] == .null,
@@ -98,9 +101,18 @@ public actor Backend {
         let session = Session(accessToken: token, refreshToken: refresh, owner: owner, member: member)
         try vault.save(session); current = session; return session
     }
+    /// The sign-in saved on this phone, read without the network, so the app can open with its last data at once.
+    /// `restore()` then confirms it with the server.
+    public func storedSession() -> Session? {
+        guard let stored = try? vault.load() else { return nil }
+        if current?.owner != stored.owner { current = stored }
+        return current
+    }
     public func restore() async throws -> Session? {
         guard let stored = try vault.load() else { return nil }
-        current = stored
+        // A refresh may already have rotated the tokens of this same sign-in (the app opened with `storedSession()`):
+        // keep those, the stored copy can hold a refresh token the server has revoked.
+        if current?.owner != stored.owner { current = stored }
         let (data, status) = try await authorized("/auth/v1/user", expectedOwner: stored.owner)
         // Only a verified different user means the sign-in changed; a busy or failing server is not a reason to sign out.
         guard status == 200 else { throw Self.isAuthRejection(status) ? BackendError.sessionRequired : BackendError.server(status) }
@@ -443,6 +455,25 @@ public actor Backend {
         guard let url = URL(string: "/storage/v1/object/public/avatars/\(path)", relativeTo: root)?.absoluteURL, url.scheme == "https", url.host == root.host else { throw BackendError.invalidResponse }
         return url.absoluteString
     }
+    /// Who is signed in where (admin only): member id → the clients ("ios", "web") with a live sign-in.
+    public func signInStatus(owner: String) async throws -> [String: Set<String>] {
+        let (data, status) = try await authorized("/functions/v1/health-account", method: "POST", expectedOwner: owner, body: .object(["action": .string("sign_in_status")]))
+        if status == 403 { throw BackendError.forbidden }
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+        var result: [String: Set<String>] = [:]
+        for row in try json(data)["signIns"].arrayValue {
+            if let member = row["member_id"].stringValue, let platform = row["platform"].stringValue { result[member, default: []].insert(platform) }
+        }
+        return result
+    }
+    /// Ends every sign-in of a member on all devices (admin only), so the code can be used again.
+    public func disconnectMember(_ memberID: String, owner: String) async throws {
+        guard UUID(uuidString: memberID) != nil else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/functions/v1/health-account", method: "POST", expectedOwner: owner,
+                                               body: .object(["action": .string("disconnect"), "memberId": .string(memberID.lowercased())]))
+        if status == 403 { throw BackendError.forbidden }
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
     /// Registers a new household member with a 4-digit PIN (edge function `health-account`, action `register`). A PIN that is already used throws `.conflict`.
     public func registerMember(name: String, pin: String, emoji: String, color: String, owner: String) async throws -> JSONValue {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -501,6 +532,20 @@ public actor Backend {
             let (_, created) = try await authorized("/rest/v1/notification_prefs", method: "POST", expectedOwner: owner, body: .object(fields))
             guard (200..<300).contains(created) else { throw BackendError.server(created) }
         }
+    }
+    /// Whether the signed-in member is the household admin (admin-only actions such as messages to the whole house).
+    public func isAppAdmin(owner: String) async throws -> Bool {
+        let (data, status) = try await authorized("/rest/v1/rpc/is_app_admin", method: "POST", expectedOwner: owner, body: .object([:]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard case .bool(let admin) = try json(data) else { throw BackendError.invalidResponse }
+        return admin
+    }
+    /// The household's calendar feed key (readable by signed-in members only).
+    public func calendarFeedKey(owner: String) async throws -> String {
+        let (data, status) = try await authorized("/rest/v1/rpc/calendar_feed_key", method: "POST", expectedOwner: owner, body: .object([:]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard let key = try json(data).stringValue, key.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { throw BackendError.invalidResponse }
+        return key
     }
     /// Read-only RPCs that return rows (allow-listed).
     public func rpcRows(_ name: String, owner: String, args: [String: JSONValue]) async throws -> [JSONValue] {

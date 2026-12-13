@@ -55,6 +55,7 @@ export function BroadcastMessageDialog({
           </DialogTitle>
         </DialogHeader>
         <Textarea
+          maxLength={500}
           dir="auto"
           autoFocus
           value={message}
