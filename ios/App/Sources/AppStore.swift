@@ -220,7 +220,7 @@ final class AppStore: ObservableObject {
         guard let e = error as? BackendError, e == .sessionRequired, phase == .signedIn else { return false }
         await backend?.signOut()
         session = nil; phase = .signedOut
-        self.error = "ההתחברות פגה, כנראה כי נכנסת ממכשיר אחר. הקלד את הקוד שוב."
+        self.error = "החיבור במכשיר הזה הסתיים. הקלד את הקוד שוב."
         return true
     }
     /// Today's steps and active calories for the Today screen. Does nothing for the UI-test fixtures, and fails quietly when Health is unavailable or denied.
@@ -1014,6 +1014,7 @@ final class AppStore: ObservableObject {
     static func message(_ error: Error) -> String {
         switch error {
         case BackendError.invalidPIN: return "הקוד לא התקבל. בדוק את ארבע הספרות ונסה שוב."
+        case BackendError.alreadySignedIn: return "הקוד הזה כבר מחובר באייפון אחר. כדי להתחבר כאן, בקש ממנהל הבית לנתק את החיבור הקודם."
         case BackendError.rateLimited: return "היו יותר מדי ניסיונות כניסה, והכניסה נחסמה זמנית. נסה שוב מאוחר יותר."
         case BackendError.sessionRequired, BackendError.sessionChanged: return "צריך להתחבר מחדש."
         case BackendError.connection: return "אין חיבור לשרת. נסה שוב בעוד רגע."

@@ -155,7 +155,7 @@ export function IdentityGate({ children }: { children: React.ReactNode }) {
     try {
       const client = createClient();
       const { data, error } = await client.functions.invoke("pin-login", {
-        body: { pin: next },
+        body: { pin: next, client: "web" },
       });
       if (error || data?.error || !data?.access_token || !data?.refresh_token)
         throw new Error(data?.error ?? "connection_failed");
@@ -180,6 +180,8 @@ export function IdentityGate({ children }: { children: React.ReactNode }) {
       setLoginError(
         e instanceof Error && e.message === "invalid_pin"
           ? t("wrongPin")
+          : e instanceof Error && e.message === "already_signed_in"
+            ? "הקוד הזה כבר מחובר באתר בדפדפן אחר. כדי להתחבר כאן, בקש ממנהל הבית לנתק את החיבור הקודם. / This code is already signed in on the website in another browser. Ask the household admin to end that sign-in."
           : e instanceof Error && e.message === "rate_limited"
             ? "היו יותר מדי ניסיונות. הכניסה נחסמה זמנית, נסה שוב מאוחר יותר. / Too many attempts. Sign-in is paused; try again later."
             : "לא ניתן להתחבר כרגע / Unable to sign in. Try again shortly.",
