@@ -120,7 +120,7 @@ final class HomeStore: ObservableObject {
     }
     private var retryingQuietly = false
     func reset() {
-        revision += 1; lastDeleted = nil; notice = nil; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
+        revision += 1; lastDeleted = nil; notice = nil; shoppingHistory = [:]; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
         stopRealtime(); realtime = nil; reminders = [:]
         snapshotFile.remove()   // household data does not stay on the phone after signing out
     }
@@ -618,11 +618,45 @@ final class HomeStore: ObservableObject {
     }
 
     /// Adds a task. With `parseDates`, phrases like "מחר" or "25/1" set the due date and are removed from the title.
-    @discardableResult
-    static func sameItem(_ a: String, _ b: String) -> Bool {
-        let fold = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
-        return fold(a) == fold(b)
+    static func fold(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
+    static func sameItem(_ a: String, _ b: String) -> Bool { fold(a) == fold(b) }
+
+    /// Items bought on each shopping list before (cleared or deleted), most used first, for suggestions while typing.
+    @Published private(set) var shoppingHistory: [String: [String]] = [:]
+    func loadShoppingHistory(for section: HSection) async {
+        guard section.kind == "shopping", shoppingHistory[section.id] == nil, let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        let filters: [URLQueryItem] = [.init(name: "section_id", value: "eq.\(section.id)"), .init(name: "parent_task_id", value: "is.null"), .init(name: "is_note", value: "is.false")]
+        guard let rows = try? await backend.householdRows(table: "tasks", owner: owner, columns: "title", filters: filters, order: "deleted_at.desc", limit: 500, singlePage: true, deletedOnly: true),
+              app.session?.owner == owner else { return }
+        shoppingHistory[section.id] = Self.rankByUse(rows.compactMap { $0.str("title") })
     }
+    /// Distinct titles, the most often used first (ties: the most recent first), each in its latest spelling.
+    static func rankByUse(_ titles: [String]) -> [String] {
+        var seen: [String: (title: String, count: Int, first: Int)] = [:]
+        for (i, t) in titles.enumerated() {
+            let key = fold(t); guard !key.isEmpty else { continue }
+            if let s = seen[key] { seen[key] = (s.title, s.count + 1, s.first) } else { seen[key] = (t.trimmingCharacters(in: .whitespacesAndNewlines), 1, i) }
+        }
+        return seen.values.sorted { $0.count != $1.count ? $0.count > $1.count : $0.first < $1.first }.map(\.title)
+    }
+    /// What to offer while typing on a shopping list: past items (and bought ones still shown) whose name, or a word
+    /// in it, starts with what was typed. Items still to buy aren't offered, nor the exact text already typed.
+    func shoppingSuggestions(for text: String, in section: HSection, limit: Int = 4) -> [String] {
+        let typed = Self.fold(text)
+        guard section.kind == "shopping", !typed.isEmpty else { return [] }
+        let mine = tasks.filter { $0.sectionID == section.id && $0.parentID == nil && !$0.isNote }
+        let open = Set(mine.filter { !$0.isCompleted }.map { Self.fold($0.title) })
+        let bought = mine.filter(\.isCompleted).sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }.map(\.title)
+        var out: [String] = [], used = open
+        for title in Self.rankByUse(bought) + (shoppingHistory[section.id] ?? []) {
+            let key = Self.fold(title)
+            guard !used.contains(key), key != typed, key.hasPrefix(typed) || key.split(separator: " ").contains(where: { $0.hasPrefix(typed) }) else { continue }
+            used.insert(key); out.append(title)
+            if out.count == limit { break }
+        }
+        return out
+    }
+    @discardableResult
     func addTask(title: String, section: HSection, parent: HTask? = nil, isNote: Bool = false, quantity: Double? = nil, parseDates: Bool = false, extra: [String: JSONValue] = [:]) async -> String? {
         var due: Date?
         var clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -685,6 +719,11 @@ final class HomeStore: ObservableObject {
         guard !removed.isEmpty else { return }
         let ids = Set(removed.map(\.id))
         tasks.removeAll { ids.contains($0.id) }
+        // Cleared shopping items stay available as suggestions without reloading the history.
+        for task in removed where task.parentID == nil && !task.isNote {
+            guard var past = shoppingHistory[task.sectionID], !past.contains(where: { Self.sameItem($0, task.title) }) else { continue }
+            past.insert(task.title, at: 0); shoppingHistory[task.sectionID] = past
+        }
         let batch = DeletedBatch(label: label, tasks: removed)
         lastDeleted = batch
         var fields: [String: JSONValue] = ["deleted_at": .string(now())]; if let me { fields["updated_by"] = .string(me.id) }

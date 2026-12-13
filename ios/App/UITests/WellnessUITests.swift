@@ -203,9 +203,14 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("חלב\n")
         XCTAssertTrue(app.staticTexts["list-notice"].waitForExistence(timeout: 5), "An item already on the list is not added again")
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'task-open-' AND label CONTAINS 'חלב'")).count, 1)
-        field.typeText("ביצים\n")
+        // Typing the start of an item bought before offers it; one tap brings it back to the list.
+        field.typeText("בי")
+        let suggestion = app.buttons["shopping-suggestion-ביצים"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5), "Past items are suggested while typing")
+        capture(app, name: "native-shopping-suggestions")
+        suggestion.tap()
         XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000007"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["סמן ביצים כבוצע"].waitForExistence(timeout: 5), "A bought item typed again comes back to the list")
+        XCTAssertTrue(app.buttons["סמן ביצים כבוצע"].waitForExistence(timeout: 5), "A bought item picked again comes back to the list")
     }
     func testHouseholdHomeShoppingChoresAndCalendar() {
         let app = launch("home")
