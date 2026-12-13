@@ -7,10 +7,12 @@
 // in-app calendar).
 //
 // Any member can subscribe from Google/Apple/Outlook Calendar instead of
-// only ever seeing events inside this app. The feed is public by the
-// household's choice (calendar apps can't sign in, and the calendar is not
-// secret). It reads through calendar_feed_items() with the service role and
-// includes household data only, never private boards.
+// only ever seeing events inside this app. Calendar apps can't sign in, so the
+// link carries the household's feed key (`?key=`, 64 hex characters; members
+// read it with calendar_feed_key(), the admin replaces it with
+// rotate_calendar_feed_key()). Without the right key the feed answers 404. It
+// reads through calendar_feed_items() with the service role and includes
+// household data only, never private boards.
 //
 // This is a Deno module (Supabase Edge Runtime), not part of the Next.js
 // app's TypeScript project — see tsconfig.json / eslint.config.mjs, both of
@@ -124,6 +126,16 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
+  // Same answer for a missing, malformed or wrong key, so the response says nothing about which it was.
+  const key = new URL(req.url).searchParams.get("key") ?? "";
+  if (!/^[0-9a-f]{64}$/.test(key)) return new Response("not found", { status: 404, headers: CORS_HEADERS });
+  const { data: valid, error: keyError } = await supabase.rpc("calendar_feed_key_valid", { p_key: key });
+  if (keyError) {
+    console.error("calendar-feed: key check failed", keyError);
+    return new Response("calendar feed unavailable", { status: 500, headers: CORS_HEADERS });
+  }
+  if (valid !== true) return new Response("not found", { status: 404, headers: CORS_HEADERS });
+
   const { data: feed, error: feedError } = await supabase.rpc("calendar_feed_items");
   if (feedError) {
     console.error("calendar-feed: query failed", feedError);
@@ -162,7 +174,7 @@ Deno.serve(async (req) => {
   return new Response(ics, {
     headers: {
       "Content-Type": "text/calendar; charset=utf-8",
-      "Cache-Control": "public, max-age=900",
+      "Cache-Control": "private, max-age=900",
       ...CORS_HEADERS,
     },
   });

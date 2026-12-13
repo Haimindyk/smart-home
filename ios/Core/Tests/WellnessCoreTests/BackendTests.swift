@@ -371,7 +371,9 @@ final class BackendTests: XCTestCase {
     func testCalendarFeedURLUsesFunctionsHost() async throws {
         let owner = owner
         let api = try await signedInBackend { request in request.url!.path == "/auth/v1/user" ? (200, "{\"id\":\"\(owner)\"}") : (200, "{}") }
-        if let url = api.calendarFeedURL { XCTAssertTrue(url.absoluteString.hasSuffix(".functions.supabase.co/calendar-feed") && url.scheme == "https") }
+        let feedKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        if let url = api.calendarFeedURL(key: feedKey) { XCTAssertTrue(url.absoluteString.hasSuffix(".functions.supabase.co/calendar-feed?key=\(feedKey)") && url.scheme == "https") }
+        XCTAssertNil(api.calendarFeedURL(key: "not-a-key"))
     }
     func testMemberProfileUpdateAndAvatarUploadAreGuarded() async throws {
         let owner = owner

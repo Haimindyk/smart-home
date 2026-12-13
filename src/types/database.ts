@@ -839,8 +839,10 @@ export type Database = {
           vapid_public_key: string
         }[]
       }
+      calendar_feed_key: { Args: never; Returns: string }
       increment_ai_usage: { Args: never; Returns: number }
       is_member: { Args: never; Returns: boolean }
+      rotate_calendar_feed_key: { Args: never; Returns: string }
       restore_task:
         | { Args: { p_task_id: string }; Returns: undefined }
         | {

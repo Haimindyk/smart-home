@@ -493,7 +493,9 @@ struct SubscribeCalendarSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var copied = false
-    private var feed: URL? { store.backend?.calendarFeedURL }
+    /// The subscribe link carries the household's feed key, which is read from the server when the sheet opens.
+    @State private var feed: URL?
+    @State private var loading = true
     var body: some View {
         NavigationStack {
             List {
@@ -505,12 +507,18 @@ struct SubscribeCalendarSheet: View {
                             Spacer(minLength: 8)
                             Button { UIPasteboard.general.string = feed.absoluteString; copied = true } label: { Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel("העתקת קישור היומן")
                         }
-                    } else { Text("הקישור ליומן אינו זמין כרגע.").foregroundStyle(Color.wellnessSecondary) }
-                } footer: { Text("בטלפון זה פותח את אפליקציית היומן ומציע להוסיף את הלוח כמנוי. אם לא קרה כלום, השתמשו בקישור.") }
+                    } else if loading { ProgressView() } else { Text("הקישור ליומן אינו זמין כרגע.").foregroundStyle(Color.wellnessSecondary) }
+                } footer: { Text("בטלפון זה פותח את אפליקציית היומן ומציע להוסיף את הלוח כמנוי. אם לא קרה כלום, השתמשו בקישור. הקישור פרטי: כל מי שמחזיק בו רואה את היומן המשפחתי.") }
                 Section("יומן Apple (iPhone / Mac)") { Text("הגדרות ← יומן ← חשבונות ← הוספת חשבון ← אחר ← \"הוספת יומן מנוי\" ← הדביקו את הקישור.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary) }
                 Section("Google Calendar (במחשב)") { Text("היכנסו ל-calendar.google.com ← ליד \"יומנים אחרים\" לחצו על + ← \"לפי כתובת URL\" ← הדביקו את הקישור שהעתקתם.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary) }
             }
             .wellnessList().navigationTitle("הוספה ליומן שלי").navigationBarTitleDisplayMode(.inline)
+            .task {
+                defer { loading = false }
+                guard let backend = store.backend, let owner = store.session?.owner,
+                      let key = try? await backend.calendarFeedKey(owner: owner) else { return }
+                feed = backend.calendarFeedURL(key: key)
+            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
         }
     }
