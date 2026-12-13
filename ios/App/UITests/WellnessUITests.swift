@@ -189,11 +189,13 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["push-banner-enable"].waitForExistence(timeout: 10), "Notifications are off, so the banner offers to turn them on")
         capture(app, name: "native-notifications-off-banner")
         app.buttons["push-banner-close"].tap()
-        let never = app.buttons["push-banner-never"]
+        // A confirmation dialog's buttons can appear twice in the accessibility tree (the sheet and its content),
+        // so the first match is the one tapped.
+        let never = app.buttons["push-banner-never"].firstMatch
         XCTAssertTrue(never.waitForExistence(timeout: 5), "Closing offers \"remind me later\" and \"don't remind me again\"")
-        XCTAssertTrue(app.buttons["push-banner-later"].exists)
+        XCTAssertTrue(app.buttons["push-banner-later"].firstMatch.exists)
         never.tap()
-        let ok = app.buttons["push-banner-never-ok"]
+        let ok = app.buttons["push-banner-never-ok"].firstMatch
         XCTAssertTrue(ok.waitForExistence(timeout: 5), "Choosing never explains where to turn notifications on later")
         ok.tap()
         XCTAssertFalse(app.buttons["push-banner-enable"].waitForExistence(timeout: 2), "The banner is gone for good")
