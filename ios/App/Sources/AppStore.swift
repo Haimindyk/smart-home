@@ -37,6 +37,8 @@ final class AppStore: ObservableObject {
     private var lastMetricsSync: Date?
     @Published private(set) var burnedKcal: Double?
     @Published private(set) var healthLoaded = false
+    /// The member's diary (goals, profile, meals) has been read from the server at least once since signing in.
+    @Published private(set) var diaryLoaded = false
     /// Apple Health was connected on this phone once; from then on it is read automatically (iOS remembers the permission).
     @Published private(set) var healthConnected = UserDefaults.standard.bool(forKey: "healthConnected")
     private func markHealthConnected() { if !healthConnected { healthConnected = true; UserDefaults.standard.set(true, forKey: "healthConnected") } }
@@ -73,7 +75,9 @@ final class AppStore: ObservableObject {
             if phase == .signedIn {
                 session = Session(accessToken: "ui-test", refreshToken: "ui-test", owner: UITestFixtures.owner, member: "11111111-1111-4111-8111-111111111111")
                 profile = .object(["timezone": .string("UTC"), "birthDate": .string("1990-01-01"), "aiProviderConsent": .bool(scenario == "--ui-test-coach" || scenario == "--ui-test-meal-ai")])
-                goals = UITestFixtures.goals(date: dateKey)
+                goals = scenario == "--ui-test-health-setup" ? [] : UITestFixtures.goals(date: dateKey)
+                if scenario == "--ui-test-health-setup" { UserDefaults.standard.removeObject(forKey: Self.healthSetupKey(UITestFixtures.owner)) }
+                diaryLoaded = true
                 demoAssistantConsent = scenario == "--ui-test-home"
                 if scenario == "--ui-test-meal" || scenario == "--ui-test-meal-ai" { steps = 1454; burnedKcal = 320 }
                 if scenario == "--ui-test-meal" || scenario == "--ui-test-meal-ai" || scenario == "--ui-test-coach" { meals = UITestFixtures.meals(date: dateKey, estimated: scenario == "--ui-test-meal-ai"); workouts = UITestFixtures.workouts(date: dateKey); plans = UITestFixtures.plans(); weightLogs = UITestFixtures.weights(zone: timeZone); recipes = UITestFixtures.recipes() }
@@ -96,7 +100,7 @@ final class AppStore: ObservableObject {
         goals = UITestFixtures.goals(date: dateKey)
         meals = UITestFixtures.meals(date: dateKey); workouts = UITestFixtures.workouts(date: dateKey); plans = UITestFixtures.plans()
         weightLogs = UITestFixtures.weights(zone: timeZone); recipes = UITestFixtures.recipes()
-        steps = 6_240; burnedKcal = 410
+        steps = 6_240; burnedKcal = 410; diaryLoaded = true
         phase = .signedIn
     }
     /// Real sessions open on the household home screen (like the web app); synthetic test sessions keep the health screens unless asked otherwise.
@@ -106,6 +110,13 @@ final class AppStore: ObservableObject {
 #endif
         return false
     }
+    /// The first visit to the health area offers to set goals, once per member on this phone, while there are none yet.
+    var needsHealthSetup: Bool {
+        guard diaryLoaded, let owner = session?.owner, goals.isEmpty, profile["objective"].stringValue == nil else { return false }
+        return !UserDefaults.standard.bool(forKey: Self.healthSetupKey(owner))
+    }
+    func markHealthSetupOffered() { if let owner = session?.owner { UserDefaults.standard.set(true, forKey: Self.healthSetupKey(owner)) } }
+    private static func healthSetupKey(_ owner: String) -> String { "healthSetupOffered.\(owner)" }
     var timeZone: TimeZone { TimeZone(identifier: profile["timezone"].stringValue ?? "") ?? .current }
     var dateKey: String { Self.dateKey(selectedDate, zone: timeZone) }
     static func dateKey(_ date: Date, zone: TimeZone) -> String {
@@ -160,6 +171,7 @@ final class AppStore: ObservableObject {
             let extras = try await (wl, wt)
             let library = try await (pf, rc)
             guard request == revision, session?.owner == owner else { return }
+            diaryLoaded = true
             meals = snapshot.0; goals = snapshot.1; plans = snapshot.2; workouts = snapshot.3; profile = snapshot.4.first?.data ?? .null; profileRow = snapshot.4.first
             waterLogs = extras.0; weightLogs = extras.1; personalFoods = library.0; recipes = library.1
             // Activity synced earlier (this or another phone) shows even before Health is read again.
@@ -287,7 +299,7 @@ final class AppStore: ObservableObject {
         if let token = PushManager.shared.deviceToken, let owner = session?.owner { try? await backend?.unregisterPushDevice(token: token, owner: owner) }
         revision += 1; healthRevision += 1
         session = nil; meals = []; goals = []; plans = []; workouts = []; profile = .null; profileRow = nil; waterLogs = []; weightLogs = []
-        candidates = []; selection = []; dismissedSyncedFor = nil; lastAutoImportCheck = nil; steps = nil; burnedKcal = nil; healthLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
+        candidates = []; selection = []; dismissedSyncedFor = nil; lastAutoImportCheck = nil; steps = nil; burnedKcal = nil; healthLoaded = false; diaryLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
         busy = false; loading = false; phase = .signingOut
         await backend?.signOut()
         backend = liveBackend
