@@ -368,6 +368,22 @@ final class BackendTests: XCTestCase {
         do { try await api.sendBroadcast("   ", actorID: nil, owner: owner); XCTFail("empty") } catch { XCTAssertEqual(error as? BackendError, .invalidResponse) }
         do { try await api.sendBroadcast("x", actorID: "not-a-uuid", owner: owner); XCTFail("bad actor") } catch { XCTAssertEqual(error as? BackendError, .invalidResponse) }
     }
+    func testAdminFlagAndCalendarKeyComeFromTheServer() async throws {
+        let owner = owner
+        let key = String(repeating: "ab", count: 32)
+        let api = try await signedInBackend { request in
+            switch request.url!.path {
+            case "/auth/v1/user": return (200, "{\"id\":\"\(owner)\"}")
+            case "/rest/v1/rpc/is_app_admin": return (200, "true")
+            case "/rest/v1/rpc/calendar_feed_key": return (200, "\"\(key)\"")
+            default: return (404, "{}")
+            }
+        }
+        let admin = try await api.isAppAdmin(owner: owner)
+        XCTAssertTrue(admin)
+        let feedKey = try await api.calendarFeedKey(owner: owner)
+        XCTAssertEqual(feedKey, key)
+    }
     func testCalendarFeedURLUsesFunctionsHost() async throws {
         let owner = owner
         let api = try await signedInBackend { request in request.url!.path == "/auth/v1/user" ? (200, "{\"id\":\"\(owner)\"}") : (200, "{}") }

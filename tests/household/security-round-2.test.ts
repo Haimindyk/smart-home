@@ -29,6 +29,19 @@ beforeAll(async () => {
     create policy "members full access to push_subscriptions" on public.push_subscriptions for all using (public.is_member()) with check (public.is_member());
     create policy "members full access to notification_prefs" on public.notification_prefs for all using (public.is_member()) with check (public.is_member());
     create policy "members full access to activity_log" on public.activity_log for all using (public.is_member()) with check (public.is_member());
+    create schema storage;
+    create table storage.objects(id uuid primary key default gen_random_uuid(), bucket_id text, name text);
+    create function storage.foldername(name text) returns text[] language sql immutable as $$
+      select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1]; $$;
+    alter table storage.objects enable row level security;
+    create policy "members read avatars bucket" on storage.objects for select using (bucket_id = 'avatars' and public.is_member());
+    create policy "members write avatars bucket" on storage.objects for insert with check (bucket_id = 'avatars' and public.is_member());
+    create policy "members update avatars bucket" on storage.objects for update using (bucket_id = 'avatars' and public.is_member());
+    create policy "members delete avatars bucket" on storage.objects for delete using (bucket_id = 'avatars' and public.is_member());
+    grant usage on schema storage to authenticated, service_role;
+    grant all on storage.objects to authenticated, service_role;
+    grant execute on function storage.foldername(text) to authenticated;
+    insert into storage.objects(bucket_id, name) values ('avatars', '${memberA}/1.jpg');
     grant all on all tables in schema public to anon, authenticated, service_role;
     grant usage, select on all sequences in schema public to authenticated;
     insert into public.activity_log(entity_type, entity_id, action, actor_id, summary)
@@ -89,17 +102,41 @@ describe("security round 2", () => {
     expect(a.muted).toBe(false);
   });
 
-  it("lets members read history and broadcast as themselves, but not forge or rewrite it", async () => {
+  it("lets members read history, only the admin broadcast, and nobody forge or rewrite it", async () => {
     expect(await as("authenticated", userB, "select * from public.activity_log")).toHaveLength(1);
     expect(await as("authenticated", stranger, "select * from public.activity_log")).toHaveLength(0);
     const broadcast = "insert into public.activity_log(entity_type, entity_id, action, actor_id, summary) values ($1, gen_random_uuid(), 'message', $2, $3)";
-    await as("authenticated", userB, broadcast, ["broadcast", memberB, "hello"]);
+    await as("authenticated", userA, broadcast, ["broadcast", memberA, "hello"]);
+    await expect(as("authenticated", userB, broadcast, ["broadcast", memberB, "not the admin"])).rejects.toThrow(/row-level security/);
     await expect(as("authenticated", userB, broadcast, ["broadcast", memberA, "pretending"])).rejects.toThrow(/row-level security/);
-    await expect(as("authenticated", userB, broadcast, ["task", memberB, "fake history"])).rejects.toThrow(/row-level security/);
-    await expect(as("authenticated", userB, broadcast, ["broadcast", memberB, "x".repeat(501)])).rejects.toThrow(/row-level security/);
+    await expect(as("authenticated", userA, broadcast, ["task", memberA, "fake history"])).rejects.toThrow(/row-level security/);
+    await expect(as("authenticated", userA, broadcast, ["broadcast", memberA, "x".repeat(501)])).rejects.toThrow(/row-level security/);
     await expect(as("authenticated", userB, "delete from public.activity_log")).rejects.toThrow(/permission denied/);
     await expect(as("authenticated", userB, "update public.activity_log set summary = 'x'")).rejects.toThrow(/permission denied/);
     expect(await as("service_role", null, "select * from public.activity_log")).toHaveLength(2);
+  });
+
+  it("tells the app who the admin is", async () => {
+    const admin = async (user: string) => (await as<{ a: boolean }>("authenticated", user, "select public.is_app_admin() a"))[0].a;
+    expect(await admin(userA)).toBe(true);
+    expect(await admin(userB)).toBe(false);
+    expect(await admin(stranger)).toBe(false);
+    await expect(as("anon", null, "select public.is_app_admin()")).rejects.toThrow(/permission denied/);
+  });
+
+  it("lets members change only their own profile photo", async () => {
+    await as("authenticated", userB, "delete from storage.objects where name = $1", [`${memberA}/1.jpg`]);
+    await as("authenticated", userB, "update storage.objects set name = $2 where name = $1", [`${memberA}/1.jpg`, `${memberA}/2.jpg`]);
+    await expect(
+      as("authenticated", userB, "insert into storage.objects(bucket_id, name) values ('avatars', $1)", [`${memberA}/evil.jpg`]),
+    ).rejects.toThrow(/row-level security/);
+    await as("authenticated", userB, "insert into storage.objects(bucket_id, name) values ('avatars', $1)", [`${memberB}/1.jpg`]);
+    expect(await as("authenticated", userB, "select name from storage.objects order by name")).toEqual([
+      { name: `${memberA}/1.jpg` },
+      { name: `${memberB}/1.jpg` },
+    ]);
+    await as("authenticated", userA, "delete from storage.objects where name = $1", [`${memberA}/1.jpg`]);
+    expect(await as("service_role", null, "select name from storage.objects")).toEqual([{ name: `${memberB}/1.jpg` }]);
   });
 
   it("gives the calendar feed key to members only and lets only the admin replace it", async () => {

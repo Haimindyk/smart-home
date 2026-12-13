@@ -10,9 +10,26 @@
 -- 4. activity_log: members could forge history entries in anyone's name (each insert also pushes a notification to
 --    the whole household) and rewrite or delete history. Members now read the log and post broadcast messages as
 --    themselves; the history rows written by triggers are written by the database itself.
+--    Household broadcasts ("a message to the whole house") are the admin's, as the app and website already show them.
 -- 5. Calendar feed: anyone who knew the project URL (it is in this public repository) could download the household
 --    calendar, titles and notes included. The feed now needs a long random key, which only signed-in members can
 --    read, and the household admin can replace it (which disconnects every calendar subscribed with the old link).
+
+-- 6. Avatars: any member could overwrite or delete another member's profile photo. Each member now writes only in
+--    their own folder (avatars/<member id>/...), which is where the app and the website already upload.
+
+-- Whether the signed-in member is the household admin (for policies, and for the app to show admin-only actions).
+create or replace function public.is_app_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(public.current_member_id() = any(private.app_admin_ids()), false);
+$$;
+revoke execute on function public.is_app_admin() from public, anon;
+grant execute on function public.is_app_admin() to authenticated;
 
 -- 1. members
 drop policy if exists "members can update their own row" on public.members;
@@ -84,6 +101,7 @@ create policy "members broadcast as themselves" on public.activity_log
     and action = 'message'
     and actor_id = public.current_member_id()
     and length(summary) between 1 and 500
+    and public.is_app_admin()
   );
 revoke update, delete, truncate on public.activity_log from anon, authenticated;
 
@@ -130,7 +148,7 @@ as $$
 declare
   v_key text;
 begin
-  if public.current_member_id() is null or not (public.current_member_id() = any(private.app_admin_ids())) then
+  if not public.is_app_admin() then
     raise exception 'admin_only' using errcode = '42501';
   end if;
   update private.calendar_feed_key set key = private.new_calendar_feed_key(), created_at = now()
@@ -153,3 +171,18 @@ as $$
 $$;
 revoke execute on function public.calendar_feed_key_valid(text) from public, anon, authenticated;
 grant execute on function public.calendar_feed_key_valid(text) to service_role;
+
+-- 6. avatars: write only in your own folder; everyone can still see every photo (public bucket).
+drop policy if exists "members write avatars bucket" on storage.objects;
+drop policy if exists "members update avatars bucket" on storage.objects;
+drop policy if exists "members delete avatars bucket" on storage.objects;
+create policy "members write their own avatar" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = public.current_member_id()::text);
+create policy "members update their own avatar" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = public.current_member_id()::text)
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = public.current_member_id()::text);
+create policy "members delete their own avatar" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = public.current_member_id()::text);

@@ -503,6 +503,13 @@ public actor Backend {
             guard (200..<300).contains(created) else { throw BackendError.server(created) }
         }
     }
+    /// Whether the signed-in member is the household admin (admin-only actions such as messages to the whole house).
+    public func isAppAdmin(owner: String) async throws -> Bool {
+        let (data, status) = try await authorized("/rest/v1/rpc/is_app_admin", method: "POST", expectedOwner: owner, body: .object([:]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard case .bool(let admin) = try json(data) else { throw BackendError.invalidResponse }
+        return admin
+    }
     /// The household's calendar feed key (readable by signed-in members only).
     public func calendarFeedKey(owner: String) async throws -> String {
         let (data, status) = try await authorized("/rest/v1/rpc/calendar_feed_key", method: "POST", expectedOwner: owner, body: .object([:]))
