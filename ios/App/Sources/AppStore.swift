@@ -37,6 +37,8 @@ final class AppStore: ObservableObject {
     private var lastMetricsSync: Date?
     @Published private(set) var burnedKcal: Double?
     @Published private(set) var healthLoaded = false
+    /// The member's diary (goals, profile, meals) has been read from the server at least once since signing in.
+    @Published private(set) var diaryLoaded = false
     /// Apple Health was connected on this phone once; from then on it is read automatically (iOS remembers the permission).
     @Published private(set) var healthConnected = UserDefaults.standard.bool(forKey: "healthConnected")
     private func markHealthConnected() { if !healthConnected { healthConnected = true; UserDefaults.standard.set(true, forKey: "healthConnected") } }
@@ -73,7 +75,9 @@ final class AppStore: ObservableObject {
             if phase == .signedIn {
                 session = Session(accessToken: "ui-test", refreshToken: "ui-test", owner: UITestFixtures.owner, member: "11111111-1111-4111-8111-111111111111")
                 profile = .object(["timezone": .string("UTC"), "birthDate": .string("1990-01-01"), "aiProviderConsent": .bool(scenario == "--ui-test-coach" || scenario == "--ui-test-meal-ai")])
-                goals = UITestFixtures.goals(date: dateKey)
+                goals = scenario == "--ui-test-health-setup" ? [] : UITestFixtures.goals(date: dateKey)
+                if scenario == "--ui-test-health-setup" { UserDefaults.standard.removeObject(forKey: Self.healthSetupKey(UITestFixtures.owner)) }
+                diaryLoaded = true
                 demoAssistantConsent = scenario == "--ui-test-home"
                 if scenario == "--ui-test-meal" || scenario == "--ui-test-meal-ai" { steps = 1454; burnedKcal = 320 }
                 if scenario == "--ui-test-meal" || scenario == "--ui-test-meal-ai" || scenario == "--ui-test-coach" { meals = UITestFixtures.meals(date: dateKey, estimated: scenario == "--ui-test-meal-ai"); workouts = UITestFixtures.workouts(date: dateKey); plans = UITestFixtures.plans(); weightLogs = UITestFixtures.weights(zone: timeZone); recipes = UITestFixtures.recipes() }
@@ -96,7 +100,7 @@ final class AppStore: ObservableObject {
         goals = UITestFixtures.goals(date: dateKey)
         meals = UITestFixtures.meals(date: dateKey); workouts = UITestFixtures.workouts(date: dateKey); plans = UITestFixtures.plans()
         weightLogs = UITestFixtures.weights(zone: timeZone); recipes = UITestFixtures.recipes()
-        steps = 6_240; burnedKcal = 410
+        steps = 6_240; burnedKcal = 410; diaryLoaded = true
         phase = .signedIn
     }
     /// Real sessions open on the household home screen (like the web app); synthetic test sessions keep the health screens unless asked otherwise.
@@ -106,6 +110,13 @@ final class AppStore: ObservableObject {
 #endif
         return false
     }
+    /// The first visit to the health area offers to set goals, once per member on this phone, while there are none yet.
+    var needsHealthSetup: Bool {
+        guard diaryLoaded, let owner = session?.owner, goals.isEmpty, profile["objective"].stringValue == nil else { return false }
+        return !UserDefaults.standard.bool(forKey: Self.healthSetupKey(owner))
+    }
+    func markHealthSetupOffered() { if let owner = session?.owner { UserDefaults.standard.set(true, forKey: Self.healthSetupKey(owner)) } }
+    private static func healthSetupKey(_ owner: String) -> String { "healthSetupOffered.\(owner)" }
     var timeZone: TimeZone { TimeZone(identifier: profile["timezone"].stringValue ?? "") ?? .current }
     var dateKey: String { Self.dateKey(selectedDate, zone: timeZone) }
     static func dateKey(_ date: Date, zone: TimeZone) -> String {
@@ -124,16 +135,27 @@ final class AppStore: ObservableObject {
         guard phase == .starting || phase == .retry else { return }
         guard let backend else { error = "צריך להגדיר את חיבור האפליקציה לפני הבנייה. ההוראות נמצאות ב־ios/README.md."; phase = .retry; return }
         error = nil
+        // Open at once with the sign-in and household data kept on this phone; the server confirms the sign-in
+        // meanwhile. Waiting for it first cost one to three round trips (more when the access token had expired).
+        if phase == .starting, let stored = await backend.storedSession() {
+            session = stored; phase = .signedIn
+        }
         do {
-            session = try await backend.restore()
-            phase = session == nil ? .signedOut : .signedIn
-            if session != nil { await refresh() }
+            let restored = try await backend.restore()
+            session = restored
+            phase = restored == nil ? .signedOut : .signedIn
+            if restored != nil { await refresh() }
         } catch {
             if let e = error as? BackendError, e == .sessionRequired || e == .sessionChanged {
-                await backend.signOut(); phase = .signedOut
+                await backend.signOut(); session = nil; phase = .signedOut
+            } else if phase == .signedIn {
+                await refresh()   // offline or a busy server: the saved data stays on screen and the load says what failed
             } else { self.error = Self.message(error); phase = .retry }
         }
     }
+    /// True right after a load started, so coming to the foreground at launch does not load everything a second time.
+    var refreshedRecently: Bool { lastRefreshAt.map { Date().timeIntervalSince($0) < 15 } ?? false }
+    private var lastRefreshAt: Date?
     func login(_ pin: String) async {
         if pin == Self.demoCode, !busy { error = nil; openDemo(); return }
         guard !busy, let backend else { return }
@@ -144,7 +166,7 @@ final class AppStore: ObservableObject {
     }
     func refresh() async {
         guard let owner = session?.owner, let backend else { return }
-        revision += 1; let request = revision; loading = true
+        revision += 1; let request = revision; loading = true; lastRefreshAt = Date()
         defer { if request == revision { loading = false } }
         do {
             async let m = backend.rows(table: "meals", owner: owner)
@@ -160,6 +182,7 @@ final class AppStore: ObservableObject {
             let extras = try await (wl, wt)
             let library = try await (pf, rc)
             guard request == revision, session?.owner == owner else { return }
+            diaryLoaded = true
             meals = snapshot.0; goals = snapshot.1; plans = snapshot.2; workouts = snapshot.3; profile = snapshot.4.first?.data ?? .null; profileRow = snapshot.4.first
             waterLogs = extras.0; weightLogs = extras.1; personalFoods = library.0; recipes = library.1
             // Activity synced earlier (this or another phone) shows even before Health is read again.
@@ -197,7 +220,7 @@ final class AppStore: ObservableObject {
         guard let e = error as? BackendError, e == .sessionRequired, phase == .signedIn else { return false }
         await backend?.signOut()
         session = nil; phase = .signedOut
-        self.error = "ההתחברות פגה, כנראה כי נכנסת ממכשיר אחר. הקלד את הקוד שוב."
+        self.error = "החיבור במכשיר הזה הסתיים. הקלד את הקוד שוב."
         return true
     }
     /// Today's steps and active calories for the Today screen. Does nothing for the UI-test fixtures, and fails quietly when Health is unavailable or denied.
@@ -287,7 +310,7 @@ final class AppStore: ObservableObject {
         if let token = PushManager.shared.deviceToken, let owner = session?.owner { try? await backend?.unregisterPushDevice(token: token, owner: owner) }
         revision += 1; healthRevision += 1
         session = nil; meals = []; goals = []; plans = []; workouts = []; profile = .null; profileRow = nil; waterLogs = []; weightLogs = []
-        candidates = []; selection = []; dismissedSyncedFor = nil; lastAutoImportCheck = nil; steps = nil; burnedKcal = nil; healthLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
+        candidates = []; selection = []; dismissedSyncedFor = nil; lastAutoImportCheck = nil; steps = nil; burnedKcal = nil; healthLoaded = false; diaryLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
         busy = false; loading = false; phase = .signingOut
         await backend?.signOut()
         backend = liveBackend
@@ -991,6 +1014,7 @@ final class AppStore: ObservableObject {
     static func message(_ error: Error) -> String {
         switch error {
         case BackendError.invalidPIN: return "הקוד לא התקבל. בדוק את ארבע הספרות ונסה שוב."
+        case BackendError.alreadySignedIn: return "הקוד הזה כבר מחובר באייפון אחר. כדי להתחבר כאן, בקש ממנהל הבית לנתק את החיבור הקודם."
         case BackendError.rateLimited: return "היו יותר מדי ניסיונות כניסה, והכניסה נחסמה זמנית. נסה שוב מאוחר יותר."
         case BackendError.sessionRequired, BackendError.sessionChanged: return "צריך להתחבר מחדש."
         case BackendError.connection: return "אין חיבור לשרת. נסה שוב בעוד רגע."

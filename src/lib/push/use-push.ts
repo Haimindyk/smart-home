@@ -23,6 +23,8 @@ type UsePushResult = {
   supported: boolean;
   permission: NotificationPermission | "unsupported";
   subscribed: boolean;
+  /** True once this browser's current subscription has been looked up (so "not subscribed" is known, not assumed). */
+  checked: boolean;
   loading: boolean;
   subscribe: () => Promise<boolean>;
   unsubscribe: () => Promise<void>;
@@ -41,6 +43,7 @@ export function usePush(): UsePushResult {
     supported ? Notification.permission : "unsupported"
   );
   const [subscribed, setSubscribed] = useState(false);
+  const [checked, setChecked] = useState(false);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -53,6 +56,9 @@ export function usePush(): UsePushResult {
       })
       .catch(() => {
         // Non-fatal: leave `subscribed` false, the UI just offers to subscribe.
+      })
+      .finally(() => {
+        if (!cancelled) setChecked(true);
       });
     return () => {
       cancelled = true;
@@ -120,5 +126,5 @@ export function usePush(): UsePushResult {
     }
   }, [supported]);
 
-  return { supported, permission, subscribed, loading, subscribe, unsubscribe };
+  return { supported, permission, subscribed, checked, loading, subscribe, unsubscribe };
 }

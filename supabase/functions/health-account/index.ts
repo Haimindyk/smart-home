@@ -45,6 +45,18 @@ Deno.serve(async (req) => {
         .single();
       return json({ member: data });
     }
+    // The admin's view of who is signed in, and forcing a member's sign-ins to end (20261213120000_single_sign_in.sql).
+    if (input.action === "sign_in_status") {
+      const { data, error } = await admin.rpc("member_sign_in_status", { p_actor: member.id });
+      if (error) return error.message.includes("admin_only") ? json({ error: "admin_only" }, 403) : json({ error: "failed" }, 500);
+      return json({ signIns: data ?? [] });
+    }
+    if (input.action === "disconnect") {
+      if (typeof input.memberId !== "string" || !/^[0-9a-f-]{36}$/i.test(input.memberId)) throw new Error("invalid_input");
+      const { data, error } = await admin.rpc("admin_disconnect_member", { p_actor: member.id, p_member: input.memberId });
+      if (error) return error.message.includes("admin_only") ? json({ error: "admin_only" }, 403) : json({ error: "failed" }, 500);
+      return json({ ended: data ?? 0 });
+    }
     if (input.action === "cleanup") {
       const { data: files, error } = await admin.storage
         .from("health-images")

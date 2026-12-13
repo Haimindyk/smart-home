@@ -93,6 +93,7 @@ final class HomeStore: ObservableObject {
             tasks = result.1.compactMap(HTask.init); chores = result.2.compactMap(HChore.init)
             events = result.3.compactMap(HEvent.init); members = result.4.compactMap(HMember.init)
             if let boardsLoaded { boards = boardsLoaded.0.compactMap { HBoard($0, members: boardsLoaded.1) } }
+            if let admin = try? await backend.isAppAdmin(owner: owner), request == revision { isAdmin = admin }
             suggestions = assistant.0.compactMap(HSuggestion.init); notes = assistant.1.compactMap(HPrivateNote.init); attachments = files.compactMap(HAttachment.init)
             if selectedSectionID == nil || !sections.contains(where: { $0.id == selectedSectionID }) { selectedSectionID = sections.first?.id }
             // A successful load makes an earlier load error obsolete.
@@ -120,7 +121,7 @@ final class HomeStore: ObservableObject {
     }
     private var retryingQuietly = false
     func reset() {
-        revision += 1; lastDeleted = nil; notice = nil; shoppingHistory = [:]; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
+        revision += 1; isAdmin = false; lastDeleted = nil; notice = nil; shoppingHistory = [:]; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
         stopRealtime(); realtime = nil; reminders = [:]
         snapshotFile.remove()   // household data does not stay on the phone after signing out
     }
@@ -848,6 +849,19 @@ final class HomeStore: ObservableObject {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
         return try? await PriceComparison.compare(items, excluding: excluded, source: BackendPriceSource(backend: backend, owner: owner))
     }
+    /// For the household admin only: member id → where that member is signed in ("ios", "web"). Nil for everyone else.
+    @Published private(set) var signIns: [String: Set<String>]?
+    func loadSignIns() async {
+        guard let app, let backend = app.backend, let owner = app.session?.owner else { signIns = nil; return }
+        do { let status = try await backend.signInStatus(owner: owner); if app.session?.owner == owner { signIns = status } }
+        catch { if case BackendError.forbidden = error { signIns = nil } }
+    }
+    /// Ends a member's sign-ins on every device, so their code can be used on a new one (admin only).
+    func disconnect(_ member: HMember) async -> Bool {
+        guard let app, let backend = app.backend, let owner = app.session?.owner else { return false }
+        do { try await backend.disconnectMember(member.id, owner: owner); await loadSignIns(); return true }
+        catch { self.error = "לא הצלחנו לנתק את \(member.name). אפשר לנסות שוב."; return false }
+    }
     enum AddMemberResult { case added(HMember), pinTaken, adminOnly, failed }
     /// Registers a new household member with a 4-digit PIN.
     func addMember(name: String, pin: String, emoji: String, color: String) async -> AddMemberResult {
@@ -863,6 +877,8 @@ final class HomeStore: ObservableObject {
         } catch BackendError.conflict { return .pinTaken } catch BackendError.forbidden { return .adminOnly } catch { return .failed }
     }
     /// Sends a message to the whole household (shows up in history and in the web app's notifications).
+    /// Messages to the whole house are the admin's (the server enforces it; this only hides the action for everyone else).
+    @Published private(set) var isAdmin = false
     func sendBroadcast(_ text: String) async -> Bool {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.count <= 500 else { return false }
