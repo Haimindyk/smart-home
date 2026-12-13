@@ -186,8 +186,16 @@ platform :ios do
     version = File.read(File.expand_path("../App/project.yml", Dir.pwd))[/MARKETING_VERSION:\s*'([^']+)'/, 1]
     app = Spaceship::ConnectAPI::App.find(CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier))
     UI.user_error!("The app is not in App Store Connect yet") unless app
-    builds = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: version, sort: "-uploadedDate", limit: 20)
-    build = builds.find(&:processed?)
+    # A merge that raises the version uploads its first build in a parallel workflow, so wait for it to be processed.
+    build = nil
+    deadline = Time.now + 45 * 60
+    loop do
+      builds = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: version, sort: "-uploadedDate", limit: 20)
+      build = builds.find(&:processed?)
+      break if build || Time.now > deadline
+      UI.message("No processed build of #{version} yet; checking again in a minute")
+      sleep(60)
+    end
     UI.user_error!("No processed build of #{version} in App Store Connect yet") unless build
     UI.message("Submitting #{version} (#{build.version}) for App Review")
 
