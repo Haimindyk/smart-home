@@ -167,7 +167,7 @@ struct TaskEditorSheet: View {
                                 Label((target.emoji.map { $0 + " " } ?? "") + target.name, systemImage: target.isPersonal ? "lock.fill" : "folder")
                             }
                         }
-                    } label: { Label("העברה למדור אחר", systemImage: "arrow.right.doc.on.clipboard") }.accessibilityIdentifier("task-move")
+                    } label: { Label("העברה לקטגוריה אחרת", systemImage: "arrow.right.doc.on.clipboard") }.accessibilityIdentifier("task-move")
                 }
             }
             Button(role: .destructive) { confirmDelete = true } label: { Label("מחיקה", systemImage: "trash") }

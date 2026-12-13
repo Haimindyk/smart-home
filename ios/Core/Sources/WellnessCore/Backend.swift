@@ -25,10 +25,11 @@ public enum BackendError: Error, Equatable {
 
 public actor Backend {
     private let root: URL
-    /// Public ICS feed of family events (the Edge Function `calendar-feed`), subscribable from Calendar apps.
-    public nonisolated var calendarFeedURL: URL? {
-        guard let host = root.host, host.hasSuffix(".supabase.co") else { return nil }
-        return URL(string: "https://" + host.replacingOccurrences(of: ".supabase.co", with: ".functions.supabase.co") + "/calendar-feed")
+    /// ICS feed of the household calendar (the Edge Function `calendar-feed`), subscribable from Calendar apps.
+    /// Calendar apps can't sign in, so the link carries the household's feed key (see `calendarFeedKey`).
+    public nonisolated func calendarFeedURL(key: String) -> URL? {
+        guard let host = root.host, host.hasSuffix(".supabase.co"), key.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { return nil }
+        return URL(string: "https://" + host.replacingOccurrences(of: ".supabase.co", with: ".functions.supabase.co") + "/calendar-feed?key=" + key)
     }
     private let key: String
     private let vault: any SessionVault
@@ -531,6 +532,20 @@ public actor Backend {
             let (_, created) = try await authorized("/rest/v1/notification_prefs", method: "POST", expectedOwner: owner, body: .object(fields))
             guard (200..<300).contains(created) else { throw BackendError.server(created) }
         }
+    }
+    /// Whether the signed-in member is the household admin (admin-only actions such as messages to the whole house).
+    public func isAppAdmin(owner: String) async throws -> Bool {
+        let (data, status) = try await authorized("/rest/v1/rpc/is_app_admin", method: "POST", expectedOwner: owner, body: .object([:]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard case .bool(let admin) = try json(data) else { throw BackendError.invalidResponse }
+        return admin
+    }
+    /// The household's calendar feed key (readable by signed-in members only).
+    public func calendarFeedKey(owner: String) async throws -> String {
+        let (data, status) = try await authorized("/rest/v1/rpc/calendar_feed_key", method: "POST", expectedOwner: owner, body: .object([:]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard let key = try json(data).stringValue, key.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { throw BackendError.invalidResponse }
+        return key
     }
     /// Read-only RPCs that return rows (allow-listed).
     public func rpcRows(_ name: String, owner: String, args: [String: JSONValue]) async throws -> [JSONValue] {

@@ -79,8 +79,8 @@ extension Color {
 }
 
 enum HomeSheet: Identifiable {
-    case search, newSection, editSection(HSection), history, members, arrange
-    var id: String { switch self { case .search: "search"; case .newSection: "new"; case .editSection(let s): "edit-\(s.id)"; case .history: "history"; case .members: "members"; case .arrange: "arrange" } }
+    case search, newSection, history, members, arrange
+    var id: String { switch self { case .search: "search"; case .newSection: "new"; case .history: "history"; case .members: "members"; case .arrange: "arrange" } }
 }
 
 private struct PanelOffsetKey: PreferenceKey {
@@ -99,7 +99,6 @@ struct HomeScreen: View {
     @EnvironmentObject private var home: HomeStore
     @State private var showSettings = false
     @State private var showAssistant = false
-    @State private var sectionChat: HSection?
     @State private var inbox = false
     @State private var showProfile = false
     @State private var broadcasting = false
@@ -119,7 +118,7 @@ struct HomeScreen: View {
                         wellnessCard
                         AssistantCards()
                         ReminderProposalsCard()
-                        if home.sections.isEmpty && !home.loading { ContentUnavailableView { Label("אין עדיין מדורים", systemImage: "square.grid.2x2") } description: { Text("מדורים מארגנים את הבית: קניות, משימות, תחזוקה ועוד.") } actions: { Button { sheet = .newSection } label: { Label("מדור חדש", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary) } }
+                        if home.sections.isEmpty && !home.loading { ContentUnavailableView { Label("אין עדיין קטגוריות", systemImage: "square.grid.2x2") } description: { Text("קטגוריות מארגנות את הבית: קניות, משימות, תחזוקה ועוד.") } actions: { Button { sheet = .newSection } label: { Label("קטגוריה חדשה", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary) } }
                         ForEach(home.displaySections) { SectionPanel(section: $0).id($0.id) }
                         Color.clear.frame(height: 110)
                     }.padding(.horizontal, 16).padding(.top, 6).shimmer(home.loading && home.sections.isEmpty)
@@ -134,6 +133,9 @@ struct HomeScreen: View {
                 .refreshable { await Task { await home.refresh(userInitiated: true) }.value }
             }
             .wellnessScreen().toolbar(.hidden, for: .navigationBar)
+            .overlay(alignment: .bottom) { listToast }
+            .animation(.snappy, value: home.lastDeleted)
+            .animation(.snappy, value: home.notice)
             .sheet(isPresented: $showSettings) { SettingsScreen(isSheet: true).environmentObject(store) }
             .alert("הודעה לכל הבית", isPresented: $broadcasting) {
                 TextField("מה לכתוב?", text: $broadcastText)
@@ -143,12 +145,10 @@ struct HomeScreen: View {
             .sheet(isPresented: $showProfile) { ProfileEditorSheet().environmentObject(home) }
             .sheet(isPresented: $showAssistant) { AssistantSheet().environmentObject(store).environmentObject(home) }
             .sheet(isPresented: $inbox) { ChatInboxSheet().environmentObject(home).presentationDragIndicator(.visible) }
-            .sheet(item: $sectionChat) { ChatSheet(target: .section($0)).environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(item: $sheet) { which in
                 switch which {
                 case .search: SearchSheet().environmentObject(home)
                 case .newSection: SectionEditorSheet(section: nil).environmentObject(home)
-                case .editSection(let section): SectionEditorSheet(section: section).environmentObject(home)
                 case .history: HistorySheet().environmentObject(home)
                 case .members: MembersSheet().environmentObject(home)
                 case .arrange: ArrangeSectionsSheet().environmentObject(home)
@@ -199,6 +199,30 @@ struct HomeScreen: View {
         }
     }
 
+    // MARK: Undo and notes after list changes
+    /// "Deleted · Undo" for six seconds after a deletion; otherwise a short note (an item already on the list).
+    @ViewBuilder private var listToast: some View {
+        if let batch = home.lastDeleted {
+            HStack(spacing: 12) {
+                Text(batch.label).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessOnPrimary).lineLimit(1)
+                Spacer(minLength: 8)
+                Button { Task { await home.undoLastDelete() } } label: {
+                    Text("ביטול").font(.hb(.subheadline, .bold)).foregroundStyle(Color.wellnessOnPrimary).padding(.horizontal, 14).frame(minHeight: 36).background(.white.opacity(0.18), in: Capsule())
+                }.accessibilityIdentifier("undo-delete")
+            }
+            .padding(.horizontal, 18).padding(.vertical, 8).background(Color.wellnessPrimary, in: Capsule())
+            .shadow(color: .black.opacity(0.2), radius: 12, y: 4).padding(.horizontal, 16).padding(.bottom, 112)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .task(id: batch.id) { try? await Task.sleep(for: .seconds(6)); home.dismissUndo(batch) }
+        } else if let notice = home.notice {
+            Text(notice).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessOnPrimary).lineLimit(2)
+                .padding(.horizontal, 18).padding(.vertical, 12).background(Color.wellnessPrimary, in: Capsule())
+                .shadow(color: .black.opacity(0.2), radius: 12, y: 4).padding(.horizontal, 16).padding(.bottom, 112)
+                .transition(.move(edge: .bottom).combined(with: .opacity)).accessibilityIdentifier("list-notice")
+                .task(id: notice) { try? await Task.sleep(for: .seconds(2.5)); if home.notice == notice { home.notice = nil } }
+        }
+    }
+
     // MARK: Sticky chrome (header + section pill)
     private func chrome(_ proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 10) {
@@ -210,7 +234,10 @@ struct HomeScreen: View {
                 Menu {
                     Button { showProfile = true } label: { Label("הפרופיל שלי", systemImage: "person.crop.circle") }
                     Button { sheet = .members } label: { Label("בני הבית", systemImage: "person.2") }
-                    Button { broadcasting = true } label: { Label("הודעה לכל הבית", systemImage: "megaphone") }
+                    Button { sheet = .history } label: { Label("היסטוריה", systemImage: "clock.arrow.circlepath") }
+                    Button { sheet = .arrange } label: { Label("סידור הקטגוריות", systemImage: "arrow.up.arrow.down") }.disabled(home.sections.count < 2)
+                    if home.isAdmin { Button { broadcasting = true } label: { Label("הודעה לכל הבית", systemImage: "megaphone") } }
+                    Divider()
                     Button { showSettings = true } label: { Label("הגדרות", systemImage: "gearshape") }
                 } label: {
                     HStack(spacing: 4) { MemberAvatar(member: home.me, size: 32); Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(Color.wellnessSecondary) }
@@ -228,17 +255,6 @@ struct HomeScreen: View {
                 }.buttonStyle(PressableStyle())
                     .accessibilityLabel(home.unreadChats > 0 ? "שיחות, \(home.unreadChats) חדשות" : "שיחות").accessibilityIdentifier("home-chats")
                 iconButton("sparkles", label: "העוזר של הבית", id: "assistant-button") { showAssistant = true }
-                Menu {
-                    Button { sheet = .newSection } label: { Label("מדור חדש", systemImage: "plus.rectangle.on.rectangle") }
-                    if let current = home.currentSection { Button { sheet = .editSection(current) } label: { Label("עריכת המדור", systemImage: "pencil") } }
-                    if let current = home.currentSection { Button { sectionChat = current } label: { Label("שיחה על הקטגוריה", systemImage: "bubble.left.and.bubble.right") } }
-                    Button { sheet = .arrange } label: { Label("סידור מדורים", systemImage: "arrow.up.arrow.down") }.disabled(home.sections.count < 2)
-                    Button { sheet = .history } label: { Label("היסטוריה", systemImage: "clock.arrow.circlepath") }
-                    Button { sheet = .members } label: { Label("בני הבית", systemImage: "person.2") }
-                    Divider()
-                    Button { showSettings = true } label: { Label("הגדרות", systemImage: "gearshape") }
-                } label: { Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.wellnessInk).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .accessibilityLabel("עוד אפשרויות").accessibilityIdentifier("home-menu")
             }.padding(.horizontal, 16).padding(.top, 4)
             if !home.sections.isEmpty { tabsPill(proxy).padding(.horizontal, 16) }
         }
@@ -297,6 +313,9 @@ struct SectionPanel: View {
     @State private var lookingUp = false
     @State private var unknownCode: String?
     @State private var typedName = ""
+    @State private var editing = false
+    @State private var chatting = false
+    @State private var arranging = false
     private var openTop: [HTask] { home.tasks(in: section.id).filter { $0.parentID == nil && !$0.isCompleted } }
     private var doneTop: [HTask] { home.tasks(in: section.id).filter { $0.parentID == nil && $0.isCompleted } }
     private var dueChores: Int { home.chores(in: section.id).filter { ($0.nextDue ?? .distantFuture) <= Date() }.count }
@@ -345,11 +364,21 @@ struct SectionPanel: View {
             Task { await home.moveToSection(id, section: section) }; return true
         }
         .sheet(isPresented: $comparing) { PriceComparisonSheet(section: section).environmentObject(home) }
+        .sheet(isPresented: $editing) { SectionEditorSheet(section: section).environmentObject(home) }
+        .sheet(isPresented: $chatting) { ChatSheet(target: .section(section)).environmentObject(home).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $arranging) { ArrangeSectionsSheet().environmentObject(home) }
         .fullScreenCover(isPresented: $scanning) {
             ZStack(alignment: .topLeading) {
                 BarcodeScanner { code in scanning = false; Task { await handle(code) } }.ignoresSafeArea()
                 Button { scanning = false } label: { Image(systemName: "xmark").font(.headline).padding(14).background(.ultraThinMaterial, in: Circle()) }.padding(20).accessibilityLabel("סגור")
                 VStack { Spacer(); Text("כוון את הברקוד למרכז המסגרת").font(.hb(.headline)).padding(14).background(.ultraThinMaterial, in: Capsule()).padding(.bottom, 60) }.frame(maxWidth: .infinity)
+            }
+        }
+        .overlay {
+            if lookingUp {
+                Label { Text("מחפש את המוצר…") } icon: { ProgressView() }
+                    .font(.hb(.subheadline, .semibold)).padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule()).accessibilityIdentifier("barcode-looking-up")
             }
         }
         .alert("מוצר לא מוכר", isPresented: Binding(get: { unknownCode != nil }, set: { if !$0 { unknownCode = nil } })) {
@@ -362,21 +391,37 @@ struct SectionPanel: View {
         lookingUp = true; defer { lookingUp = false }
         if let product = await home.lookupBarcode(code) { await home.addShoppingItem(title: product.name, price: product.price, section: section) } else { unknownCode = code }
     }
+    /// Tapping the category's icon or name opens its settings (name, emoji, kind, sharing, tools); the ⋯ button
+    /// holds the rest. Nothing about a category is hidden in the app-wide menus.
     private var header: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(section.kindColor.opacity(0.15))
-                Circle().strokeBorder(section.kindColor.opacity(0.4), lineWidth: 1.5)
-                if let e = section.emoji, !e.isEmpty { Text(e).font(.system(size: 21)) } else { Image(systemName: section.kindIcon).font(.system(size: 17, weight: .semibold)).foregroundStyle(section.kindColor) }
-            }.frame(width: 42, height: 42).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(section.name).font(.hb(.title3, .bold)).tracking(-0.3).foregroundStyle(Color.wellnessInk).lineLimit(2)
-                    if section.isPersonal { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.wellnessSecondary).accessibilityLabel("קטגוריה אישית — רק את/ה רואים") }
-                }
-                Text(countText).font(.hb(.caption2, .semibold)).monospacedDigit().foregroundStyle(Color.wellnessInk).padding(.horizontal, 8).frame(height: 20)
-                    .background(section.kindColor.opacity(0.14), in: Capsule())
-            }.frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 8) {
+            Button { editing = true } label: {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle().fill(section.kindColor.opacity(0.15))
+                        Circle().strokeBorder(section.kindColor.opacity(0.4), lineWidth: 1.5)
+                        if let e = section.emoji, !e.isEmpty { Text(e).font(.system(size: 21)) } else { Image(systemName: section.kindIcon).font(.system(size: 17, weight: .semibold)).foregroundStyle(section.kindColor) }
+                    }.frame(width: 42, height: 42)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(section.name).font(.hb(.title3, .bold)).tracking(-0.3).foregroundStyle(Color.wellnessInk).lineLimit(2).multilineTextAlignment(.leading)
+                            if section.isPersonal { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Color.wellnessSecondary).accessibilityLabel("קטגוריה אישית — רק את/ה רואים") }
+                        }
+                        Text(countText).font(.hb(.caption2, .semibold)).monospacedDigit().foregroundStyle(Color.wellnessInk).padding(.horizontal, 8).frame(height: 20)
+                            .background(section.kindColor.opacity(0.14), in: Capsule())
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle()).accessibilityElement(children: .combine)
+            .accessibilityHint("עריכת הקטגוריה").accessibilityIdentifier("section-header-\(section.id)")
+            Menu {
+                Button { editing = true } label: { Label("עריכת הקטגוריה", systemImage: "pencil") }
+                Button { chatting = true } label: { Label("שיחה על הקטגוריה", systemImage: "bubble.left.and.bubble.right") }
+                if home.sections.count > 1 { Button { arranging = true } label: { Label("סידור הקטגוריות", systemImage: "arrow.up.arrow.down") } }
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.wellnessSecondary)
+                    .frame(width: 36, height: 36).background(Color.wellnessChip, in: Circle()).frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("אפשרויות הקטגוריה").accessibilityIdentifier("section-menu-\(section.id)")
         }
     }
     private var shoppingActions: some View {
@@ -444,6 +489,7 @@ struct TaskPanelBody: View {
     let section: HSection
     let notesStyle: Bool
     @State private var draft = ""
+    @FocusState private var addFocused: Bool
     @State private var editing: HTask?
     @State private var chatTask: HTask?
     @AppStorage("tip.taskChat.v1") private var chatTipSeen = false
@@ -459,11 +505,38 @@ struct TaskPanelBody: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 Image(systemName: "plus").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.wellnessOnPrimary).frame(width: 26, height: 26).background(Color.wellnessPrimary.opacity(0.9), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                TextField(section.kind == "shopping" ? "מה צריך לקנות?" : notesStyle ? "הערה חדשה…" : "משימה חדשה…", text: $draft).font(.hb(.subheadline)).submitLabel(.done)
-                    .onSubmit { let text = draft.trimmingCharacters(in: .whitespacesAndNewlines); draft = ""; guard !text.isEmpty else { return }; addedCount += 1; Task { await home.addTask(title: text, section: section, isNote: notesStyle, parseDates: true) } }
+                // On a shopping list the keyboard stays open after each item, so a whole list can be typed in a row;
+                // "return" on an empty field closes it.
+                TextField(section.kind == "shopping" ? "מה צריך לקנות?" : notesStyle ? "הערה חדשה…" : "משימה חדשה…", text: $draft).font(.hb(.subheadline))
+                    .submitLabel(section.kind == "shopping" ? .next : .done).focused($addFocused)
+                    .onSubmit {
+                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines); draft = ""
+                        guard !text.isEmpty else { addFocused = false; return }
+                        addedCount += 1
+                        if section.kind == "shopping" { addFocused = true }
+                        Task { await home.addTask(title: text, section: section, isNote: notesStyle, parseDates: true) }
+                    }
                     .sensoryFeedback(.impact(weight: .light), trigger: addedCount)
                     .accessibilityIdentifier("quick-add-field-\(section.id)")
             }.padding(.horizontal, 10).frame(minHeight: 44).background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.wellnessHairline))
+            let suggestions = home.shoppingSuggestions(for: draft, in: section)
+            if !suggestions.isEmpty {
+                // Past items that match what is being typed: one tap adds it and the keyboard stays open.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(suggestions, id: \.self) { title in
+                            Button {
+                                draft = ""; addedCount += 1; addFocused = true
+                                Task { await home.addTask(title: title, section: section) }
+                            } label: {
+                                Label(title, systemImage: "arrow.counterclockwise").font(.hb(.subheadline, .semibold)).lineLimit(1)
+                                    .padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessPrimary)
+                                    .background(Color.wellnessPrimary.opacity(0.12), in: Capsule())
+                            }.buttonStyle(PressableStyle()).accessibilityIdentifier("shopping-suggestion-\(title)")
+                        }
+                    }.padding(.vertical, 2)
+                }.transition(.opacity)
+            }
             if !chatTipSeen, !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-test") }), !notesStyle, section.kind != "shopping", !open.isEmpty {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(Color.proteinBlue).font(.system(size: 18))
@@ -503,7 +576,9 @@ struct TaskPanelBody: View {
                 }.buttonStyle(.plain)
                 if showDone { ForEach(done) { row($0, depth: 0) } }
             }
-        }.sheet(item: $editing) { TaskEditorSheet(task: $0, section: section).environmentObject(home) }
+        }.animation(.snappy, value: draft.isEmpty)
+        .task(id: section.id) { await home.loadShoppingHistory(for: section) }
+        .sheet(item: $editing) { TaskEditorSheet(task: $0, section: section).environmentObject(home) }
         .sheet(item: $chatTask) { ChatSheet(target: .task($0)).environmentObject(home).presentationDragIndicator(.visible) }
     }
     private func subtaskField(_ parent: HTask) -> some View {
@@ -539,7 +614,7 @@ struct TaskPanelBody: View {
                     if !targets.isEmpty {
                         Menu {
                             ForEach(targets) { target in Button((target.emoji.map { $0 + " " } ?? "") + target.name) { Task { await home.moveToSection(task.id, section: target) } } }
-                        } label: { Label("העבר למדור…", systemImage: "arrow.right.doc.on.clipboard") }
+                        } label: { Label("העברה לקטגוריה…", systemImage: "arrow.right.doc.on.clipboard") }
                     }
                 }
                 Button(role: .destructive) { Task { await home.delete(task) } } label: { Label("מחיקה", systemImage: "trash") }

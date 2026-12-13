@@ -49,7 +49,7 @@ struct RootShell: View {
         // First launch: notifications and Apple Health, explained, once.
         // Then, once per install, whether personal data may go to the third-party AI services.
         .onAppear { if PermissionsOnboarding.shouldShow { onboarding = true } else if AIConsentPrompt.shouldShow { aiPrompt = true } }
-        .sheet(isPresented: $onboarding, onDismiss: { if AIConsentPrompt.shouldShow { aiPrompt = true } }) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
+        .sheet(isPresented: $onboarding, onDismiss: { Task { await PushManager.shared.refresh() }; if AIConsentPrompt.shouldShow { aiPrompt = true } }) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
         .sheet(isPresented: $aiPrompt, onDismiss: offerHealthSetup) { AIConsentPrompt().environmentObject(store).presentationDetents([.large]) }
         // The first visit to the health area, with no goals yet: a short goal setup, offered once.
         .onChange(of: tab) { _, _ in offerHealthSetup() }
@@ -61,7 +61,7 @@ struct RootShell: View {
             switch url.host { case "health": tab = .health; case "home": tab = .home; default: break }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active, started { home.startRealtime(); Task { await home.refreshIfLive() }; analysis.resumeIfNeeded(store: store) }
+            if phase == .active, started { home.startRealtime(); Task { await home.refreshIfLive(); await PushManager.shared.refresh() }; analysis.resumeIfNeeded(store: store) }
             if phase == .background { home.stopRealtime() }
         }
         // Other household members' changes arrive over the realtime channel (like the web app). This poll is the
@@ -74,6 +74,7 @@ struct RootShell: View {
             VStack(spacing: 0) {
                 if !network.online { OfflineBanner(pending: home.pendingWrites.count).transition(.move(edge: .top).combined(with: .opacity)) }
                 if !home.refusedWrites.isEmpty { RefusedWritesBanner() }
+                NotificationsOffBanner()
             }
         }
         .animation(.snappy, value: network.online)

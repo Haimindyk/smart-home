@@ -1,6 +1,6 @@
 "use client";
 
-import { forwardRef, useState } from "react";
+import { forwardRef, useRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { GripVertical, Lock, MoreVertical, NotebookPen, Pencil, Trash2 } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
@@ -53,6 +53,7 @@ export const SectionPanel = forwardRef<HTMLDivElement, { section: Section; dragH
     const stats = useSectionStats(section);
     const t = useT();
     const [renaming, setRenaming] = useState(false);
+    const cancelRename = useRef(false);
     const [name, setName] = useState(section.name);
     const [editingNote, setEditingNote] = useState(false);
     const [note, setNote] = useState(section.description ?? "");
@@ -112,15 +113,35 @@ export const SectionPanel = forwardRef<HTMLDivElement, { section: Section; dragH
               value={name}
               onChange={(e) => setName(e.target.value)}
               onBlur={() => {
-                if (name.trim()) void renameSection(section.id, name.trim(), section.emoji ?? undefined);
+                if (!cancelRename.current && name.trim() && name.trim() !== section.name) {
+                  void renameSection(section.id, name.trim(), section.emoji ?? undefined);
+                }
+                cancelRename.current = false;
                 setRenaming(false);
               }}
-              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") {
+                  cancelRename.current = true;
+                  e.currentTarget.blur();
+                }
+              }}
               className="h-8 flex-1 text-base font-semibold"
             />
           ) : (
-            <h2 dir="auto" className="flex flex-1 items-center gap-1.5 truncate text-xl font-bold tracking-tight">
-              <span className="truncate">{section.name}</span>
+            <h2 dir="auto" className="flex min-w-0 flex-1 items-center gap-1.5 text-xl font-bold tracking-tight">
+              {/* Clicking the name renames the category in place; Enter or clicking away saves, Escape cancels. */}
+              <button
+                type="button"
+                onClick={() => {
+                  setName(section.name);
+                  setRenaming(true);
+                }}
+                title={t("rename")}
+                className="-mx-1.5 min-w-0 truncate rounded-lg px-1.5 text-start transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+              >
+                {section.name}
+              </button>
               {section.board_id && (
                 <Lock className="size-4 shrink-0 text-muted-foreground" aria-label={t("personalSectionBadge")}>
                   <title>{t("personalSectionBadge")}</title>

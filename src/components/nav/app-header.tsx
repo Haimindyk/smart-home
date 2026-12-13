@@ -23,7 +23,6 @@ import {
   Megaphone,
   ScanBarcode,
   Bot,
-  MoreHorizontal,
   HeartPulse,
   LogOut,
   Smartphone,
@@ -36,6 +35,7 @@ import { useAssistantOpen } from "@/lib/assistant-ui-state";
 import { useLocaleStore, useT } from "@/lib/i18n/store";
 import { Button } from "@/components/ui/button";
 import { OfflineBanner } from "@/components/common/offline-banner";
+import { NotificationsOffBanner } from "@/components/push/notifications-off-banner";
 import { ProfileEditDialog } from "@/components/identity/profile-edit-dialog";
 import { HistoryDialog } from "@/components/history/history-dialog";
 import { NotificationSettingsDialog } from "@/components/push/notification-settings-dialog";
@@ -116,6 +116,7 @@ export function AppHeader() {
           instead of disappearing after the first swipe — exactly when a
           stalled write is most likely to be on someone's mind. */}
         <OfflineBanner />
+        <NotificationsOffBanner />
         <div className="mx-auto flex w-full max-w-3xl items-center gap-3 px-4 pt-2 pb-2">
           <Link href="/" aria-label={t("appName")} className="flex items-center gap-2 text-lg font-bold">
             <span className="flex size-9 items-center justify-center rounded-xl bg-amber-100 text-amber-700"><House size={20}/></span>
@@ -159,39 +160,6 @@ export function AppHeader() {
                 render={
                   <Button
                     variant="ghost"
-                    size="icon"
-                    aria-label={t("more")}
-                    title={t("more")}
-                  />
-                }
-              >
-                <MoreHorizontal className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={() => setScannerOpen(true)}>
-                  <ScanBarcode className="size-4" /> {t("scanBarcode")}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setNotificationsOpen(true)}>
-                  <Bell className="size-4" /> {t("notifications")}
-                </DropdownMenuItem>
-                {canBroadcast && (
-                  <DropdownMenuItem onClick={() => setBroadcastOpen(true)}>
-                    <Megaphone className="size-4" /> {t("sendMessage")}
-                  </DropdownMenuItem>
-                )}
-                {canBroadcast && (
-                  <DropdownMenuItem onClick={() => router.push("/install")}>
-                    <Smartphone className="size-4" /> {t("installTestBuild")}
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="ghost"
                     className="h-auto gap-1.5 px-2 py-1"
                     aria-label={me?.display_name ?? t("settings")}
                   />
@@ -218,16 +186,28 @@ export function AppHeader() {
                     <HeartPulse className="size-4" />{" "}
                     {healthText("הבריאות שלי", "My health")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => void switchUser()}>
-                    <LogOut className="size-4" />{" "}
-                    {healthText("החלפת משתמש", "Switch user")}
-                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => setMembersOpen(true)}>
                     <Users className="size-4" /> {t("householdMembers")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => setHistoryOpen(true)}>
                     <History className="size-4" /> {t("history")}
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setNotificationsOpen(true)}>
+                    <Bell className="size-4" /> {t("notifications")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setScannerOpen(true)}>
+                    <ScanBarcode className="size-4" /> {t("scanBarcode")}
+                  </DropdownMenuItem>
+                  {canBroadcast && (
+                    <DropdownMenuItem onClick={() => setBroadcastOpen(true)}>
+                      <Megaphone className="size-4" /> {t("sendMessage")}
+                    </DropdownMenuItem>
+                  )}
+                  {canBroadcast && (
+                    <DropdownMenuItem onClick={() => router.push("/install")}>
+                      <Smartphone className="size-4" /> {t("installTestBuild")}
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
@@ -276,6 +256,10 @@ export function AppHeader() {
                     {theme === "system" && <Check className="size-3.5" />}
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => void switchUser()}>
+                  <LogOut className="size-4" /> {healthText("החלפת משתמש", "Switch user")}
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

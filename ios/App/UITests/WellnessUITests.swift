@@ -2,8 +2,8 @@ import XCTest
 
 final class WellnessUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
-    private func launch(_ scenario: String) -> XCUIApplication {
-        let app = XCUIApplication(); app.launchArguments = ["--ui-test-\(scenario)"]
+    private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-test-\(scenario)"] + extra
         // Unrelated simulator system dialogs (Apple ID verification) can appear at any moment; dismiss them on the next interaction.
         addUIInterruptionMonitor(withDescription: "system alerts") { alert in
             for label in ["לא כעת", "Not Now", "אל תאפשר", "Don’t Allow", "אישור", "OK"] where alert.buttons[label].exists { alert.buttons[label].tap(); return true }
@@ -183,6 +183,70 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["שכיבות סמיכה"].exists)
         capture(app, name: "native-trainer-proposal")
     }
+    func testShoppingDeleteCanBeUndoneAndRepeatsAreNotAddedTwice() {
+        let app = launch("home")
+        let shopping = app.buttons["section-a0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(shopping.waitForExistence(timeout: 15)); shopping.tap()
+        let bread = app.buttons["task-open-b0000000-0000-4000-8000-000000000005"]
+        var scrolls = 0
+        while !bread.isHittable && scrolls < 6 { app.swipeUp(); scrolls += 1 }
+        bread.press(forDuration: 1.2)
+        let delete = app.buttons["מחיקה"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5)); delete.tap()
+        let undo = app.buttons["undo-delete"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "A deletion can be undone for a few seconds")
+        capture(app, name: "native-undo-delete")
+        undo.tap()
+        XCTAssertTrue(bread.waitForExistence(timeout: 5), "Undo brings the item back")
+
+        let field = app.textFields["quick-add-field-a0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("חלב\n")
+        XCTAssertTrue(app.staticTexts["list-notice"].waitForExistence(timeout: 5), "An item already on the list is not added again")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'task-open-' AND label CONTAINS 'חלב'")).count, 1)
+        // Typing the start of an item bought before offers it; one tap brings it back to the list.
+        field.typeText("בי")
+        let suggestion = app.buttons["shopping-suggestion-ביצים"]
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5), "Past items are suggested while typing")
+        capture(app, name: "native-shopping-suggestions")
+        suggestion.tap()
+        XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000007"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["סמן ביצים כבוצע"].waitForExistence(timeout: 5), "A bought item picked again comes back to the list")
+    }
+    /// A category is edited by tapping its name; its other actions are in its own ⋯ menu.
+    func testTappingACategoryNameOpensItsSettings() {
+        let app = launch("home")
+        let header = app.buttons["section-header-a0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(header.waitForExistence(timeout: 15))
+        var scrolls = 0
+        while !header.isHittable && scrolls < 6 { app.swipeUp(); scrolls += 1 }
+        header.tap()
+        let name = app.textFields["section-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "Tapping the name opens the category's settings")
+        XCTAssertFalse((name.value as? String ?? "").isEmpty, "The settings are of this category")
+        capture(app, name: "native-edit-category")
+        app.buttons["ביטול"].tap()
+        let menu = app.buttons["section-menu-a0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5)); menu.tap()
+        XCTAssertTrue(app.buttons["שיחה על הקטגוריה"].waitForExistence(timeout: 5), "The category's own menu has its other actions")
+    }
+    func testNotificationsOffBannerOffersToEnableOrStopReminding() {
+        let app = launch("home", extra: ["--ui-test-push-banner"])
+        let banner = app.otherElements["push-banner"]
+        XCTAssertTrue(app.buttons["push-banner-enable"].waitForExistence(timeout: 10), "Notifications are off, so the banner offers to turn them on")
+        capture(app, name: "native-notifications-off-banner")
+        app.buttons["push-banner-close"].tap()
+        // A confirmation dialog's buttons can appear twice in the accessibility tree (the sheet and its content),
+        // so the first match is the one tapped.
+        let never = app.buttons["push-banner-never"].firstMatch
+        XCTAssertTrue(never.waitForExistence(timeout: 5), "Closing offers \"remind me later\" and \"don't remind me again\"")
+        XCTAssertTrue(app.buttons["push-banner-later"].firstMatch.exists)
+        never.tap()
+        let ok = app.buttons["push-banner-never-ok"].firstMatch
+        XCTAssertTrue(ok.waitForExistence(timeout: 5), "Choosing never explains where to turn notifications on later")
+        ok.tap()
+        XCTAssertFalse(app.buttons["push-banner-enable"].waitForExistence(timeout: 2), "The banner is gone for good")
+        _ = banner
+    }
     func testHouseholdHomeShoppingChoresAndCalendar() {
         let app = launch("home")
         let tasksChip = app.buttons["section-a0000000-0000-4000-8000-000000000001"]
@@ -224,9 +288,8 @@ final class WellnessUITests: XCTestCase {
     /// An appointments category shared with one member: an appointment with who, where and when shows as a card.
     func testSharedAppointmentsCategoryShowsANewAppointment() {
         let app = launch("home")
-        XCTAssertTrue(app.buttons["home-menu"].waitForExistence(timeout: 15))
-        app.buttons["home-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["מדור חדש"].tap()
+        XCTAssertTrue(app.buttons["hero-new-section"].waitForExistence(timeout: 15))
+        app.buttons["hero-new-section"].tap()
         XCTAssertTrue(app.buttons["section-kind-medical"].waitForExistence(timeout: 5)); app.buttons["section-kind-medical"].tap()
         XCTAssertEqual(app.textFields["section-name"].value as? String, "תורים וטיפולים", "The kind suggests a name")
         app.segmentedControls["section-audience"].buttons["חלק מהבית"].tap()
@@ -247,14 +310,13 @@ final class WellnessUITests: XCTestCase {
     }
     func testHouseholdMenuCreatesSectionSearchesAndListsMembers() {
         let app = launch("home")
-        XCTAssertTrue(app.buttons["home-menu"].waitForExistence(timeout: 15))
-        app.buttons["home-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["מדור חדש"].tap()
+        XCTAssertTrue(app.buttons["hero-new-section"].waitForExistence(timeout: 15))
+        app.buttons["hero-new-section"].tap()
         let name = app.textFields["section-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("מוצרי ניקיון")
         app.buttons["section-save"].tap()
         XCTAssertTrue(app.buttons["מוצרי ניקיון"].waitForExistence(timeout: 5), "A new section appears as a chip and is selected")
-        app.buttons["home-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["home-account"].tap()
         app.buttons["בני הבית"].tap()
         XCTAssertTrue(app.staticTexts["נועה"].waitForExistence(timeout: 5))
         capture(app, name: "native-home-members")
@@ -419,7 +481,7 @@ final class WellnessUITests: XCTestCase {
     }
     func testAddingMemberShowsInvitationWithPin() {
         let app = launch("home")
-        XCTAssertTrue(app.buttons["home-menu"].waitForExistence(timeout: 15)); app.buttons["home-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["home-account"].waitForExistence(timeout: 15)); app.buttons["home-account"].tap()
         app.buttons["בני הבית"].tap()
         let add = app.buttons["add-member"]
         XCTAssertTrue(add.waitForExistence(timeout: 8)); add.tap()

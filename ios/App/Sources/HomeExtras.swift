@@ -26,7 +26,7 @@ struct SectionEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section { TextField("שם המדור", text: $name).accessibilityIdentifier("section-name"); TextField("אימוג׳י (לא חובה)", text: $emoji) }
+                Section { TextField("שם הקטגוריה", text: $name).accessibilityIdentifier("section-name"); TextField("אימוג׳י (לא חובה)", text: $emoji) }
                 if section == nil {
                     Section("סוג") { kindGrid }
                     if kind == "tasks" || kind == "shopping" { toolsSection }
@@ -38,10 +38,10 @@ struct SectionEditorSheet: View {
                     case .shared?: Section { memberPicker } header: { Text("משותפת עם") } footer: { Text("רק מי שבחרת רואה את הקטגוריה ואת מה שבתוכה, כולל קבצים מצורפים.") }
                     default: EmptyView()
                     }
-                    Section { Button("מחיקת המדור", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity) } footer: { Text("המשימות והמטלות שבמדור יימחקו איתו.") }
+                    Section { Button("מחיקת הקטגוריה", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity) } footer: { Text("המשימות והמטלות שבקטגוריה יימחקו איתה.") }
                 }
             }
-            .wellnessList().navigationTitle(section == nil ? "מדור חדש" : "עריכת מדור").navigationBarTitleDisplayMode(.inline)
+            .wellnessList().navigationTitle(section == nil ? "קטגוריה חדשה" : "עריכת קטגוריה").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -49,7 +49,7 @@ struct SectionEditorSheet: View {
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || (section == nil && audience == .shared && sharedWith.isEmpty)).accessibilityIdentifier("section-save")
                 }
             }
-            .confirmationDialog("למחוק את המדור?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { if let section { Task { await home.delete(section); dismiss() } } } }
+            .confirmationDialog("למחוק את הקטגוריה?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { if let section { Task { await home.delete(section); dismiss() } } } }
             .onAppear {
                 if let section {
                     name = section.name; emoji = section.emoji ?? ""; kind = section.kind
@@ -130,7 +130,7 @@ extension SectionEditorSheet {
                     Label(tool.1, systemImage: tool.2)
                 }.tint(Color.wellnessPrimary).accessibilityIdentifier("section-tool-\(tool.0)")
             }
-        } header: { Text("כלים במדור") } footer: { Text("אפשר לשנות בכל עת בעריכת המדור.") }
+        } header: { Text("כלים בקטגוריה") } footer: { Text("אפשר לשנות בכל עת בעריכת הקטגוריה.") }
     }
 }
 
@@ -153,7 +153,7 @@ struct ArrangeSectionsSheet: View {
                 .onMove { source, destination in Task { await home.moveSections(from: source, to: destination) } }
             }
             .environment(\.editMode, .constant(.active))
-            .wellnessList().navigationTitle("סידור מדורים").navigationBarTitleDisplayMode(.inline)
+            .wellnessList().navigationTitle("סידור הקטגוריות").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("סיום") { dismiss() } } }
         }
     }

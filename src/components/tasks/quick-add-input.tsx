@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
-import { Plus, ScanBarcode, Search, StickyNote } from "lucide-react";
+import { useMemo, useState } from "react";
+import { History, Plus, ScanBarcode, Search, StickyNote } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
 import { useT } from "@/lib/i18n/store";
 import { parseQuickAdd } from "@/lib/nlp/quick-add-parse";
 import { useProductSearch } from "@/lib/hooks/use-product-search";
 import { BarcodeScannerDialog } from "@/components/shopping/barcode-scanner-dialog";
+import { pastItemSuggestions, sameItemKey } from "@/lib/shopping/past-items";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import type { SectionKind } from "@/types/domain";
 
 export function QuickAddInput({
@@ -23,6 +25,7 @@ export function QuickAddInput({
   createdBy: string | null;
 }) {
   const createTask = useAppStore((s) => s.createTask);
+  const toggleTaskCompleted = useAppStore((s) => s.toggleTaskCompleted);
   const t = useT();
   const [value, setValue] = useState("");
   const [asNote, setAsNote] = useState(false);
@@ -33,18 +36,47 @@ export function QuickAddInput({
   const isShoppingSection = sectionKind === "shopping";
 
   const suggestions = useProductSearch(value, isShoppingSection && !asNote && suggestionsOpen);
+  const tasks = useAppStore((s) => s.tasks);
+  // Items bought on this list before, offered while typing; one click adds it again.
+  const pastItems = useMemo(
+    () =>
+      isShoppingSection && !asNote && suggestionsOpen && !selectedBarcode
+        ? pastItemSuggestions(Object.values(tasks), sectionId, value)
+        : [],
+    [tasks, sectionId, value, isShoppingSection, asNote, suggestionsOpen, selectedBarcode],
+  );
+  const pastKeys = new Set(pastItems.map(sameItemKey));
+  const products = suggestions.filter((p) => !pastKeys.has(sameItemKey(p.product_name)));
 
-  function submit() {
-    if (!value.trim()) return;
+  function submit(text = value) {
+    if (!text.trim()) return;
     if (asNote || isInfoSection) {
       void createTask({
         sectionId,
-        title: value.trim(),
+        title: text.trim(),
         createdBy,
         extra: { is_note: true },
       });
     } else {
-      const { title, dueAt } = parseQuickAdd(value);
+      const { title, dueAt } = parseQuickAdd(text);
+      // A shopping item already on this list isn't added twice: one still to buy stays, one already bought comes back.
+      if (isShoppingSection && !selectedBarcode && !dueAt) {
+        const key = sameItemKey(title);
+        const existing = Object.values(useAppStore.getState().tasks).find(
+          (task) =>
+            task.section_id === sectionId && !task.parent_task_id && !task.deleted_at && !task.is_note && sameItemKey(task.title) === key,
+        );
+        if (existing) {
+          if (existing.is_completed) {
+            void toggleTaskCompleted(existing.id, createdBy ?? "");
+            toast(t("itemBackOnList").replace("{item}", existing.title));
+          } else {
+            toast(t("itemAlreadyOnList").replace("{item}", existing.title));
+          }
+          setValue("");
+          return;
+        }
+      }
       void createTask({
         sectionId,
         title,
@@ -134,9 +166,28 @@ export function QuickAddInput({
         )}
       </form>
 
-      {suggestions.length > 0 && (
+      {(pastItems.length > 0 || products.length > 0) && (
         <div className="surface-shadow absolute inset-x-0 top-[calc(100%+4px)] z-20 overflow-hidden rounded-2xl bg-popover ring-1 ring-border/60">
-          {suggestions.map((product) => (
+          {pastItems.map((title) => (
+            <button
+              key={`past-${title}`}
+              type="button"
+              // mousedown (not click) fires before the input's blur; the input keeps focus for the next item.
+              onMouseDown={(e) => {
+                e.preventDefault();
+                submit(title);
+                setSuggestionsOpen(true);
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-start text-sm font-medium transition-colors hover:bg-accent/60"
+              title={t("addPastItem")}
+            >
+              <History className="size-3.5 shrink-0 text-primary" />
+              <span dir="auto" className="truncate">
+                {title}
+              </span>
+            </button>
+          ))}
+          {products.map((product) => (
             <button
               key={product.barcode}
               type="button"

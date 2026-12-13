@@ -235,3 +235,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261213120000','single_sign_in',array['Applied from reviewed Git merge; see repository migration 20261213120000_single_sign_in.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261213130000') as security_round_2_applied \gset
+\if :security_round_2_applied
+\echo 'Security round 2 already applied.'
+\else
+\ir ../supabase/migrations/20261213130000_security_round_2.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261213130000','security_round_2',array['Applied from reviewed Git merge; see repository migration 20261213130000_security_round_2.sql']);
+\endif
