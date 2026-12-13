@@ -23,7 +23,6 @@ import {
   Megaphone,
   ScanBarcode,
   Bot,
-  MoreHorizontal,
   HeartPulse,
   LogOut,
   Smartphone,
@@ -159,39 +158,6 @@ export function AppHeader() {
                 render={
                   <Button
                     variant="ghost"
-                    size="icon"
-                    aria-label={t("more")}
-                    title={t("more")}
-                  />
-                }
-              >
-                <MoreHorizontal className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={() => setScannerOpen(true)}>
-                  <ScanBarcode className="size-4" /> {t("scanBarcode")}
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setNotificationsOpen(true)}>
-                  <Bell className="size-4" /> {t("notifications")}
-                </DropdownMenuItem>
-                {canBroadcast && (
-                  <DropdownMenuItem onClick={() => setBroadcastOpen(true)}>
-                    <Megaphone className="size-4" /> {t("sendMessage")}
-                  </DropdownMenuItem>
-                )}
-                {canBroadcast && (
-                  <DropdownMenuItem onClick={() => router.push("/install")}>
-                    <Smartphone className="size-4" /> {t("installTestBuild")}
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="ghost"
                     className="h-auto gap-1.5 px-2 py-1"
                     aria-label={me?.display_name ?? t("settings")}
                   />
@@ -218,16 +184,28 @@ export function AppHeader() {
                     <HeartPulse className="size-4" />{" "}
                     {healthText("הבריאות שלי", "My health")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => void switchUser()}>
-                    <LogOut className="size-4" />{" "}
-                    {healthText("החלפת משתמש", "Switch user")}
-                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => setMembersOpen(true)}>
                     <Users className="size-4" /> {t("householdMembers")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => setHistoryOpen(true)}>
                     <History className="size-4" /> {t("history")}
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setNotificationsOpen(true)}>
+                    <Bell className="size-4" /> {t("notifications")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => setScannerOpen(true)}>
+                    <ScanBarcode className="size-4" /> {t("scanBarcode")}
+                  </DropdownMenuItem>
+                  {canBroadcast && (
+                    <DropdownMenuItem onClick={() => setBroadcastOpen(true)}>
+                      <Megaphone className="size-4" /> {t("sendMessage")}
+                    </DropdownMenuItem>
+                  )}
+                  {canBroadcast && (
+                    <DropdownMenuItem onClick={() => router.push("/install")}>
+                      <Smartphone className="size-4" /> {t("installTestBuild")}
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
@@ -276,6 +254,10 @@ export function AppHeader() {
                     {theme === "system" && <Check className="size-3.5" />}
                   </DropdownMenuItem>
                 </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => void switchUser()}>
+                  <LogOut className="size-4" /> {healthText("החלפת משתמש", "Switch user")}
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

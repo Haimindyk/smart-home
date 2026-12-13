@@ -212,6 +212,23 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000007"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["סמן ביצים כבוצע"].waitForExistence(timeout: 5), "A bought item picked again comes back to the list")
     }
+    /// A category is edited by tapping its name; its other actions are in its own ⋯ menu.
+    func testTappingACategoryNameOpensItsSettings() {
+        let app = launch("home")
+        let header = app.buttons["section-header-a0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(header.waitForExistence(timeout: 15))
+        var scrolls = 0
+        while !header.isHittable && scrolls < 6 { app.swipeUp(); scrolls += 1 }
+        header.tap()
+        let name = app.textFields["section-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5), "Tapping the name opens the category's settings")
+        XCTAssertFalse((name.value as? String ?? "").isEmpty, "The settings are of this category")
+        capture(app, name: "native-edit-category")
+        app.buttons["ביטול"].tap()
+        let menu = app.buttons["section-menu-a0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5)); menu.tap()
+        XCTAssertTrue(app.buttons["שיחה על הקטגוריה"].waitForExistence(timeout: 5), "The category's own menu has its other actions")
+    }
     func testHouseholdHomeShoppingChoresAndCalendar() {
         let app = launch("home")
         let tasksChip = app.buttons["section-a0000000-0000-4000-8000-000000000001"]
@@ -253,9 +270,8 @@ final class WellnessUITests: XCTestCase {
     /// An appointments category shared with one member: an appointment with who, where and when shows as a card.
     func testSharedAppointmentsCategoryShowsANewAppointment() {
         let app = launch("home")
-        XCTAssertTrue(app.buttons["home-menu"].waitForExistence(timeout: 15))
-        app.buttons["home-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["מדור חדש"].tap()
+        XCTAssertTrue(app.buttons["hero-new-section"].waitForExistence(timeout: 15))
+        app.buttons["hero-new-section"].tap()
         XCTAssertTrue(app.buttons["section-kind-medical"].waitForExistence(timeout: 5)); app.buttons["section-kind-medical"].tap()
         XCTAssertEqual(app.textFields["section-name"].value as? String, "תורים וטיפולים", "The kind suggests a name")
         app.segmentedControls["section-audience"].buttons["חלק מהבית"].tap()
@@ -276,14 +292,13 @@ final class WellnessUITests: XCTestCase {
     }
     func testHouseholdMenuCreatesSectionSearchesAndListsMembers() {
         let app = launch("home")
-        XCTAssertTrue(app.buttons["home-menu"].waitForExistence(timeout: 15))
-        app.buttons["home-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["מדור חדש"].tap()
+        XCTAssertTrue(app.buttons["hero-new-section"].waitForExistence(timeout: 15))
+        app.buttons["hero-new-section"].tap()
         let name = app.textFields["section-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("מוצרי ניקיון")
         app.buttons["section-save"].tap()
         XCTAssertTrue(app.buttons["מוצרי ניקיון"].waitForExistence(timeout: 5), "A new section appears as a chip and is selected")
-        app.buttons["home-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.buttons["home-account"].tap()
         app.buttons["בני הבית"].tap()
         XCTAssertTrue(app.staticTexts["נועה"].waitForExistence(timeout: 5))
         capture(app, name: "native-home-members")
@@ -448,7 +463,7 @@ final class WellnessUITests: XCTestCase {
     }
     func testAddingMemberShowsInvitationWithPin() {
         let app = launch("home")
-        XCTAssertTrue(app.buttons["home-menu"].waitForExistence(timeout: 15)); app.buttons["home-menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["home-account"].waitForExistence(timeout: 15)); app.buttons["home-account"].tap()
         app.buttons["בני הבית"].tap()
         let add = app.buttons["add-member"]
         XCTAssertTrue(add.waitForExistence(timeout: 8)); add.tap()

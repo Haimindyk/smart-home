@@ -364,7 +364,7 @@ final class HomeStore: ObservableObject {
         }
         let backup = recentlyDeleted
         recentlyDeleted.removeAll { $0.id == item.id }
-        let result = await write(item.kind == .task ? "לא הצלחנו לשחזר את המשימה." : "לא הצלחנו לשחזר את המדור.", rollback: { [weak self] in self?.recentlyDeleted = backup }, writes)
+        let result = await write(item.kind == .task ? "לא הצלחנו לשחזר את המשימה." : "לא הצלחנו לשחזר את הקטגוריה.", rollback: { [weak self] in self?.recentlyDeleted = backup }, writes)
         if result == .applied { await refresh() }
     }
     func undo(_ action: HistoryUndo) async {
@@ -412,7 +412,7 @@ final class HomeStore: ObservableObject {
         let backup = sections
         sections[index].position = position; sections.sort { $0.position < $1.position }
         var fields: [String: JSONValue] = ["position": .string(position)]; if let me { fields["updated_by"] = .string(me.id) }
-        _ = await write("לא הצלחנו לשנות את סדר המדורים.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: sectionID, fields: fields)])
+        _ = await write("לא הצלחנו לשנות את סדר הקטגוריות.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: sectionID, fields: fields)])
     }
     /// Drag a category tab onto another: it takes that place (after it when dragged forward, before it when dragged back).
     func reorderSection(_ sectionID: String, onto targetID: String) async {
@@ -488,10 +488,10 @@ final class HomeStore: ObservableObject {
     func describe(_ a: JSONValue) -> String {
         let section = sections.first { $0.id == a.str("sectionId") }?.name
         switch a.str("type") ?? "" {
-        case "create_task": return "להוסיף משימה: \(a.str("title") ?? "")" + (section.map { " (במדור \($0))" } ?? "")
-        case "create_chore": return "להוסיף מטלה חוזרת: \(a.str("title") ?? "")" + (section.map { " (במדור \($0))" } ?? "")
+        case "create_task": return "להוסיף משימה: \(a.str("title") ?? "")" + (section.map { " (בקטגוריה \($0))" } ?? "")
+        case "create_chore": return "להוסיף מטלה חוזרת: \(a.str("title") ?? "")" + (section.map { " (בקטגוריה \($0))" } ?? "")
         case "create_family_event": return "להוסיף אירוע: \(a.str("title") ?? "") ב־\(a.str("eventDate") ?? "")"
-        case "create_section": return "ליצור מדור חדש: \(a.str("name") ?? "")"
+        case "create_section": return "ליצור קטגוריה חדשה: \(a.str("name") ?? "")"
         case "complete_chore": return "לסמן כבוצעה: \(chores.first { $0.id == a.str("choreId") }?.title ?? "מטלה")"
         case "toggle_task_completed": return "לשנות סימון של: \(tasks.first { $0.id == a.str("taskId") }?.title ?? "משימה")"
         default: return "פעולה לא נתמכת"
@@ -583,14 +583,14 @@ final class HomeStore: ObservableObject {
         if let me { fields["created_by"] = .string(me.id) }
         guard let section = HSection(.object(fields)) else { return }
         let backup = sections; sections.append(section); selectedSectionID = id
-        _ = await write("לא הצלחנו ליצור את המדור.", rollback: { [weak self] in self?.sections = backup; self?.selectedSectionID = backup.first?.id }, [.insert(table: "sections", fields: fields)])
+        _ = await write("לא הצלחנו ליצור את הקטגוריה.", rollback: { [weak self] in self?.sections = backup; self?.selectedSectionID = backup.first?.id }, [.insert(table: "sections", fields: fields)])
     }
     /// Which tools (scan, share, prices) the category shows.
     func setTools(_ section: HSection, _ tools: [String]) async {
         guard let index = sections.firstIndex(where: { $0.id == section.id }) else { return }
         let backup = sections; sections[index].tools = tools
         var fields: [String: JSONValue] = ["tools": .array(tools.map { .string($0) })]; if let me { fields["updated_by"] = .string(me.id) }
-        _ = await write("לא הצלחנו לשמור את כלי המדור.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: section.id, fields: fields)])
+        _ = await write("לא הצלחנו לשמור את כלי הקטגוריה.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: section.id, fields: fields)])
     }
     func rename(_ section: HSection, name: String, emoji: String) async {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -598,13 +598,13 @@ final class HomeStore: ObservableObject {
         let backup = sections; sections[index].name = clean; sections[index].emoji = emoji.isEmpty ? nil : emoji
         var fields: [String: JSONValue] = ["name": .string(clean), "emoji": emoji.isEmpty ? .null : .string(String(emoji.prefix(8)))]
         if let me { fields["updated_by"] = .string(me.id) }
-        _ = await write("לא הצלחנו לשמור את שם המדור.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: section.id, fields: fields)])
+        _ = await write("לא הצלחנו לשמור את שם הקטגוריה.", rollback: { [weak self] in self?.sections = backup }, [.update(table: "sections", id: section.id, fields: fields)])
     }
     func delete(_ section: HSection) async {
         let backup = sections; let tasksBackup = tasks; let choresBackup = chores
         sections.removeAll { $0.id == section.id }; tasks.removeAll { $0.sectionID == section.id }; chores.removeAll { $0.sectionID == section.id }
         if selectedSectionID == section.id { selectedSectionID = sections.first?.id }
-        _ = await write("לא הצלחנו למחוק את המדור.", rollback: { [weak self] in self?.sections = backup; self?.tasks = tasksBackup; self?.chores = choresBackup }, [.update(table: "sections", id: section.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])])
+        _ = await write("לא הצלחנו למחוק את הקטגוריה.", rollback: { [weak self] in self?.sections = backup; self?.tasks = tasksBackup; self?.chores = choresBackup }, [.update(table: "sections", id: section.id, fields: ["deleted_at": .string(DateParsing.iso(Date()))])])
     }
 
     // MARK: Writes

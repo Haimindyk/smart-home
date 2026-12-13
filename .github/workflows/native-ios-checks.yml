@@ -66,6 +66,7 @@ jobs:
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHousehold
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHealth
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testShoppingDeleteCanBeUndoneAndRepeatsAreNotAddedTwice
+          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testTappingACategoryNameOpensItsSettings
           -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
       - name: Collect the screenshots
         if: always()
