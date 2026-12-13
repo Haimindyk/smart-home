@@ -770,6 +770,19 @@ final class HomeStore: ObservableObject {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return nil }
         return try? await PriceComparison.compare(items, excluding: excluded, source: BackendPriceSource(backend: backend, owner: owner))
     }
+    /// For the household admin only: member id → where that member is signed in ("ios", "web"). Nil for everyone else.
+    @Published private(set) var signIns: [String: Set<String>]?
+    func loadSignIns() async {
+        guard let app, let backend = app.backend, let owner = app.session?.owner else { signIns = nil; return }
+        do { let status = try await backend.signInStatus(owner: owner); if app.session?.owner == owner { signIns = status } }
+        catch { if case BackendError.forbidden = error { signIns = nil } }
+    }
+    /// Ends a member's sign-ins on every device, so their code can be used on a new one (admin only).
+    func disconnect(_ member: HMember) async -> Bool {
+        guard let app, let backend = app.backend, let owner = app.session?.owner else { return false }
+        do { try await backend.disconnectMember(member.id, owner: owner); await loadSignIns(); return true }
+        catch { self.error = "לא הצלחנו לנתק את \(member.name). אפשר לנסות שוב."; return false }
+    }
     enum AddMemberResult { case added(HMember), pinTaken, adminOnly, failed }
     /// Registers a new household member with a 4-digit PIN.
     func addMember(name: String, pin: String, emoji: String, color: String) async -> AddMemberResult {

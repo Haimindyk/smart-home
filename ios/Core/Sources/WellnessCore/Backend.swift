@@ -20,7 +20,7 @@ public protocol SessionVault: Sendable {
 }
 
 public enum BackendError: Error, Equatable {
-    case configuration, invalidPIN, rateLimited, sessionRequired, sessionChanged, connection, server(Int), invalidResponse, conflict, forbidden
+    case configuration, invalidPIN, alreadySignedIn, rateLimited, sessionRequired, sessionChanged, connection, server(Int), invalidResponse, conflict, forbidden
 }
 
 public actor Backend {
@@ -82,9 +82,11 @@ public actor Backend {
         generation += 1; let attempt = generation
         refreshTask?.cancel(); refreshTask = nil; refreshAttempt = nil; current = nil
         try vault.clear()
-        let (data, status) = try await raw("/functions/v1/pin-login", method: "POST", body: .object(["pin": .string(pin)]))
+        let (data, status) = try await raw("/functions/v1/pin-login", method: "POST", body: .object(["pin": .string(pin), "client": .string("ios")]))
         let result = try json(data)
         if status == 429 || result["error"] == .string("rate_limited") { throw BackendError.rateLimited }
+        // The code is already signed in on another iPhone; only the household admin can end that sign-in.
+        if result["error"] == .string("already_signed_in") { throw BackendError.alreadySignedIn }
         guard status == 200 else { throw BackendError.server(status) }
         if let error = result["error"].stringValue, error != "invalid_pin" { throw BackendError.invalidResponse }
         guard status == 200, result["error"] == .null,
@@ -442,6 +444,25 @@ public actor Backend {
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
         guard let url = URL(string: "/storage/v1/object/public/avatars/\(path)", relativeTo: root)?.absoluteURL, url.scheme == "https", url.host == root.host else { throw BackendError.invalidResponse }
         return url.absoluteString
+    }
+    /// Who is signed in where (admin only): member id → the clients ("ios", "web") with a live sign-in.
+    public func signInStatus(owner: String) async throws -> [String: Set<String>] {
+        let (data, status) = try await authorized("/functions/v1/health-account", method: "POST", expectedOwner: owner, body: .object(["action": .string("sign_in_status")]))
+        if status == 403 { throw BackendError.forbidden }
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+        var result: [String: Set<String>] = [:]
+        for row in try json(data)["signIns"].arrayValue {
+            if let member = row["member_id"].stringValue, let platform = row["platform"].stringValue { result[member, default: []].insert(platform) }
+        }
+        return result
+    }
+    /// Ends every sign-in of a member on all devices (admin only), so the code can be used again.
+    public func disconnectMember(_ memberID: String, owner: String) async throws {
+        guard UUID(uuidString: memberID) != nil else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/functions/v1/health-account", method: "POST", expectedOwner: owner,
+                                               body: .object(["action": .string("disconnect"), "memberId": .string(memberID.lowercased())]))
+        if status == 403 { throw BackendError.forbidden }
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
     /// Registers a new household member with a 4-digit PIN (edge function `health-account`, action `register`). A PIN that is already used throws `.conflict`.
     public func registerMember(name: String, pin: String, emoji: String, color: String, owner: String) async throws -> JSONValue {

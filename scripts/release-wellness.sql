@@ -226,3 +226,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261210120000','app_test_builds',array['Applied from reviewed Git merge; see repository migration 20261210120000_app_test_builds.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261213120000') as single_sign_in_applied \gset
+\if :single_sign_in_applied
+\echo 'Single sign-in per code already applied.'
+\else
+\ir ../supabase/migrations/20261213120000_single_sign_in.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261213120000','single_sign_in',array['Applied from reviewed Git merge; see repository migration 20261213120000_single_sign_in.sql']);
+\endif

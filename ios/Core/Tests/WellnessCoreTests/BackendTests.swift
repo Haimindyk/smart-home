@@ -240,6 +240,16 @@ final class BackendTests: XCTestCase {
         do { _ = try await api.login(pin: "0000"); XCTFail("Rate limit ignored") }
         catch { XCTAssertEqual(error as? BackendError, .rateLimited) }
     }
+    /// A code already signed in on another iPhone is refused with its own error, and the app says it is the iPhone app.
+    func testCodeSignedInElsewhereIsRefusedWithItsOwnError() async throws {
+        let api = try backend { request in
+            let body = try JSONDecoder().decode(JSONValue.self, from: requestBody(request))
+            XCTAssertEqual(body["client"], .string("ios"))
+            return (200, "{\"error\":\"already_signed_in\"}")
+        }
+        do { _ = try await api.login(pin: "1234"); XCTFail("A second sign-in was accepted") }
+        catch { XCTAssertEqual(error as? BackendError, .alreadySignedIn) }
+    }
     func testPrivilegedOrPlaceholderClientKeysAreRejected() {
         for key in ["sb_secret_test", "CONFIGURE_PUBLIC_KEY", "", "header.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.signature"] {
             XCTAssertThrowsError(try Backend(root: URL(string: "https://example.test")!, publicKey: key, vault: MemoryVault()))
