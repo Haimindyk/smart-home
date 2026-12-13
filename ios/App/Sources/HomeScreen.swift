@@ -519,24 +519,6 @@ struct TaskPanelBody: View {
                     .sensoryFeedback(.impact(weight: .light), trigger: addedCount)
                     .accessibilityIdentifier("quick-add-field-\(section.id)")
             }.padding(.horizontal, 10).frame(minHeight: 44).background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.wellnessHairline))
-            let suggestions = home.shoppingSuggestions(for: draft, in: section)
-            if !suggestions.isEmpty {
-                // Past items that match what is being typed: one tap adds it and the keyboard stays open.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(suggestions, id: \.self) { title in
-                            Button {
-                                draft = ""; addedCount += 1; addFocused = true
-                                Task { await home.addTask(title: title, section: section) }
-                            } label: {
-                                Label(title, systemImage: "arrow.counterclockwise").font(.hb(.subheadline, .semibold)).lineLimit(1)
-                                    .padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessPrimary)
-                                    .background(Color.wellnessPrimary.opacity(0.12), in: Capsule())
-                            }.buttonStyle(PressableStyle()).accessibilityIdentifier("shopping-suggestion-\(title)")
-                        }
-                    }.padding(.vertical, 2)
-                }.transition(.opacity)
-            }
             if !chatTipSeen, !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-test") }), !notesStyle, section.kind != "shopping", !open.isEmpty {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "bubble.left.and.bubble.right.fill").foregroundStyle(Color.proteinBlue).font(.system(size: 18))
@@ -576,7 +558,30 @@ struct TaskPanelBody: View {
                 }.buttonStyle(.plain)
                 if showDone { ForEach(done) { row($0, depth: 0) } }
             }
-        }.animation(.snappy, value: draft.isEmpty)
+        }
+        // Past items that match what is being typed, in the bar above the keyboard (where iOS shows its own
+        // suggestions), so the keyboard never hides them: one tap adds the item and the keyboard stays open.
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                let suggestions = addFocused ? home.shoppingSuggestions(for: draft, in: section) : []
+                if !suggestions.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(suggestions, id: \.self) { title in
+                                Button {
+                                    draft = ""; addedCount += 1; addFocused = true
+                                    Task { await home.addTask(title: title, section: section) }
+                                } label: {
+                                    Label(title, systemImage: "arrow.counterclockwise").font(.hb(.subheadline, .semibold)).lineLimit(1)
+                                        .padding(.horizontal, 12).frame(minHeight: 34).foregroundStyle(Color.wellnessPrimary)
+                                        .background(Color.wellnessPrimary.opacity(0.12), in: Capsule())
+                                }.buttonStyle(.plain).accessibilityIdentifier("shopping-suggestion-\(title)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         .task(id: section.id) { await home.loadShoppingHistory(for: section) }
         .sheet(item: $editing) { TaskEditorSheet(task: $0, section: section).environmentObject(home) }
         .sheet(item: $chatTask) { ChatSheet(target: .task($0)).environmentObject(home).presentationDragIndicator(.visible) }

@@ -210,18 +210,22 @@ final class WellnessUITests: XCTestCase {
         capture(app, name: "native-shopping-suggestions")
         suggestion.tap()
         XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000007"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["סמן ביצים כבוצע"].waitForExistence(timeout: 5), "A bought item picked again comes back to the list")
+        let back = app.buttons["סמן ביצים כבוצע"]
+        if !back.waitForExistence(timeout: 5) { print(app.debugDescription) }
+        XCTAssertTrue(back.exists, "A bought item picked again comes back to the list")
     }
     /// A category is edited by tapping its name; its other actions are in its own ⋯ menu.
     func testTappingACategoryNameOpensItsSettings() {
         let app = launch("home")
+        // Jump to the category with its tab first, so its header sits just below the top bar (not under it).
+        let tab = app.buttons["section-a0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
         let header = app.buttons["section-header-a0000000-0000-4000-8000-000000000002"]
-        XCTAssertTrue(header.waitForExistence(timeout: 15))
-        var scrolls = 0
-        while !header.isHittable && scrolls < 6 { app.swipeUp(); scrolls += 1 }
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
         header.tap()
         let name = app.textFields["section-name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5), "Tapping the name opens the category's settings")
+        if !name.waitForExistence(timeout: 5) { print(app.debugDescription) }
+        XCTAssertTrue(name.exists, "Tapping the name opens the category's settings")
         XCTAssertFalse((name.value as? String ?? "").isEmpty, "The settings are of this category")
         capture(app, name: "native-edit-category")
         app.buttons["ביטול"].tap()
