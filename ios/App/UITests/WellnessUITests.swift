@@ -2,8 +2,8 @@ import XCTest
 
 final class WellnessUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
-    private func launch(_ scenario: String) -> XCUIApplication {
-        let app = XCUIApplication(); app.launchArguments = ["--ui-test-\(scenario)"]
+    private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-test-\(scenario)"] + extra
         // Unrelated simulator system dialogs (Apple ID verification) can appear at any moment; dismiss them on the next interaction.
         addUIInterruptionMonitor(withDescription: "system alerts") { alert in
             for label in ["לא כעת", "Not Now", "אל תאפשר", "Don’t Allow", "אישור", "OK"] where alert.buttons[label].exists { alert.buttons[label].tap(); return true }
@@ -182,6 +182,15 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["trainer-apply"].waitForExistence(timeout: 5), "The proposal must be shown for approval before anything is saved")
         XCTAssertTrue(app.staticTexts["שכיבות סמיכה"].exists)
         capture(app, name: "native-trainer-proposal")
+    }
+    func testNotificationsOffBannerOffersToEnableAndCanWait() {
+        let app = launch("home", extra: ["--ui-test-push-banner"])
+        let banner = app.otherElements["push-banner"]
+        XCTAssertTrue(app.buttons["push-banner-enable"].waitForExistence(timeout: 10), "Notifications are off, so the banner offers to turn them on")
+        capture(app, name: "native-notifications-off-banner")
+        app.buttons["push-banner-later"].tap()
+        XCTAssertFalse(app.buttons["push-banner-enable"].waitForExistence(timeout: 2), "\"Later\" hides the banner")
+        _ = banner
     }
     func testHouseholdHomeShoppingChoresAndCalendar() {
         let app = launch("home")
