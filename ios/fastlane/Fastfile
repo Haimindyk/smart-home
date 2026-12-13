@@ -142,7 +142,7 @@ platform :ios do
         overwrite_screenshots: has_screenshots,
         app_review_information: contact.merge(demo_user: "Demo code (no username)", demo_password: DEMO_CODE, notes: REVIEW_NOTES),
         submit_for_review: false,
-        automatic_release: false,
+        automatic_release: true,
         run_precheck_before_submit: false,
         force: true
       )
@@ -176,7 +176,7 @@ platform :ios do
     UI.success(page_locked ? "TestFlight test information updated (App Store #{version} page left as it is while #{store_state})" : "App Store #{version} and TestFlight test information updated#{has_screenshots ? ' with screenshots' : ''}")
   end
 
-  desc "Submit the newest processed TestFlight build of the current version for App Review. Texts and screenshots are not changed here."
+  desc "Submit the newest processed TestFlight build of the current version for App Review; it goes on sale automatically once approved. Screenshots are not changed here."
   lane :submit_review do
     api_key = app_store_connect_api_key(
       key_id: ENV["APP_STORE_CONNECT_API_KEY_ID"],
@@ -196,12 +196,14 @@ platform :ios do
       app_version: version,
       build_number: build.version,
       skip_binary_upload: true,
-      skip_metadata: true,
+      # Texts are re-sent from the repository: that is the step that saves the release type below, once the waiting
+      # submission has been cancelled (deliver cancels it before it uploads texts).
+      metadata_path: File.expand_path("metadata", Dir.pwd),
       skip_screenshots: true,
       skip_app_version_update: true,
       submit_for_review: true,
       reject_if_possible: true,
-      automatic_release: false,
+      automatic_release: true,
       run_precheck_before_submit: false,
       force: true,
       submission_information: {
