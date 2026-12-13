@@ -1,7 +1,8 @@
 "use client";
 
 import { BROADCAST_SENDER_EMAIL } from "@/components/push/broadcast-message-dialog";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { healthFunction } from "@/lib/health/api";
 import { Pencil, Plus, Share2, Copy } from "lucide-react";
 import { useIdentity } from "@/lib/identity";
 import { useAppStore } from "@/lib/store/app-store";
@@ -35,6 +36,46 @@ export function MembersDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const [color, setColor] = useState(COLOR_OPTIONS[0]);
   const [pinError, setPinError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Admin only: where each member is signed in, and disconnecting them (20261213120000_single_sign_in.sql).
+  const [signIns, setSignIns] = useState<Record<string, string[]> | null>(null);
+  const [statusVersion, setStatusVersion] = useState(0);
+  useEffect(() => {
+    if (!open || !isAdmin) return;
+    let live = true;
+    healthFunction<{ signIns: { member_id: string; platform: string }[] }>("health-account", { action: "sign_in_status" })
+      .then((result) => {
+        if (!live) return;
+        const next: Record<string, string[]> = {};
+        for (const row of result.signIns) (next[row.member_id] ??= []).push(row.platform);
+        setSignIns(next);
+      })
+      .catch(() => {
+        if (live) setSignIns(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [open, isAdmin, statusVersion]);
+
+  function signInLabel(memberId: string) {
+    const places = signIns?.[memberId] ?? [];
+    if (places.includes("ios") && places.includes("web")) return t("signedInBoth");
+    if (places.includes("ios")) return t("signedInIphone");
+    if (places.includes("web")) return t("signedInWeb");
+    return t("signedOutStatus");
+  }
+
+  async function disconnect(member: Member) {
+    if (!window.confirm(t("disconnectConfirm").replace("{name}", member.display_name))) return;
+    try {
+      await healthFunction("health-account", { action: "disconnect", memberId: member.id });
+      toast.success(t("disconnected").replace("{name}", member.display_name));
+    } catch {
+      toast.error(t("disconnectFailed"));
+    }
+    setStatusVersion((v) => v + 1);
+  }
 
   const memberList = Object.values(members).sort((a, b) => a.display_name.localeCompare(b.display_name));
 
@@ -112,14 +153,28 @@ export function MembersDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                 {memberList.map((m) => (
                   <div key={m.id} className="flex items-center gap-3 rounded-lg border p-2.5">
                     <MemberAvatar member={m} className="size-10" emojiClassName="text-2xl" />
-                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                      <span dir="auto" className="truncate text-sm font-medium">
-                        {m.display_name}
-                      </span>
-                      {m.id === actingMemberId && (
-                        <span className="shrink-0 text-xs text-muted-foreground">{t("youLabel")}</span>
-                      )}
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span dir="auto" className="truncate text-sm font-medium">
+                          {m.display_name}
+                        </span>
+                        {m.id === actingMemberId && (
+                          <span className="shrink-0 text-xs text-muted-foreground">{t("youLabel")}</span>
+                        )}
+                      </div>
+                      {signIns && <span className="text-xs text-muted-foreground">{signInLabel(m.id)}</span>}
                     </div>
+                    {signIns && (signIns[m.id]?.length ?? 0) > 0 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="shrink-0 text-destructive"
+                        onClick={() => void disconnect(m)}
+                      >
+                        {t("disconnectMember")}
+                      </Button>
+                    )}
                     {m.id === actingMemberId && (
                       <Button
                         type="button"

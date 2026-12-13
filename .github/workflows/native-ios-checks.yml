@@ -65,6 +65,7 @@ jobs:
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testDemoReportBlockAndDeleteAccount
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHousehold
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHealth
+          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testFirstHealthVisitSetsUpGoals
           -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
       - name: Collect the screenshots
         if: always()

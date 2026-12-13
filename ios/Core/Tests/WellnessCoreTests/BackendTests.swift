@@ -12,6 +12,18 @@ private final class MemoryVault: SessionVault, @unchecked Sendable {
     func save(_ session: Session) throws { lock.lock(); defer { lock.unlock() }; value = session }
     func clear() throws { lock.lock(); defer { lock.unlock() }; value = nil }
 }
+private final class ReadOnlyVault: SessionVault, @unchecked Sendable {
+    private let value: Session
+    init(_ value: Session) { self.value = value }
+    func load() throws -> Session? { value }
+    func save(_ session: Session) throws { throw BackendError.invalidResponse }
+    func clear() throws {}
+}
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock(); private var count = 0
+    func increment() { lock.lock(); count += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+}
 private final class MockProtocol: URLProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (Int, String)
     private static let lock = NSLock()
@@ -43,7 +55,7 @@ private func requestBody(_ request: URLRequest) throws -> Data {
 final class BackendTests: XCTestCase {
     private let owner = "11111111-1111-4111-8111-111111111111"
     private let member = "member-one"
-    private func backend(vault: MemoryVault = MemoryVault(), handler: @escaping MockProtocol.Handler) throws -> Backend {
+    private func backend(vault: any SessionVault = MemoryVault(), handler: @escaping MockProtocol.Handler) throws -> Backend {
         let host = UUID().uuidString.lowercased() + ".example.test"
         MockProtocol.install(host: host, handler: handler)
         addTeardownBlock { MockProtocol.remove(host: host) }
@@ -90,6 +102,30 @@ final class BackendTests: XCTestCase {
         let rows = try await api.rows(table: "meals", owner: owner)
         XCTAssertTrue(rows.isEmpty)
         XCTAssertEqual(try vault.load()?.refreshToken, "rotated")
+    }
+    /// The app opens with the saved sign-in before the server answers; a token rotated meanwhile must survive the
+    /// later `restore()`, even when the Keychain refused to save it (the stored refresh token is then revoked).
+    func testStoredSessionOpensWithoutTheNetworkAndRestoreKeepsRotatedTokens() async throws {
+        let owner = owner, vault = ReadOnlyVault(Session(accessToken: "expired", refreshToken: "old", owner: owner, member: member))
+        let requests = Counter(), renewals = Counter()
+        let api = try backend(vault: vault) { request in
+            requests.increment()
+            if request.url!.path == "/auth/v1/token" {
+                renewals.increment()
+                return (200, "{\"access_token\":\"fresh\",\"refresh_token\":\"rotated\"}")
+            }
+            if request.value(forHTTPHeaderField: "Authorization") == "Bearer expired" { return (401, "{}") }
+            if request.url!.path == "/auth/v1/user" { return (200, "{\"id\":\"\(owner)\"}") }
+            return (200, "[]")
+        }
+        let opened = await api.storedSession()
+        XCTAssertEqual(opened?.owner, owner)
+        XCTAssertEqual(requests.value, 0)
+        _ = try await api.rows(table: "meals", owner: owner)
+        let restored = try await api.restore()
+        XCTAssertEqual(restored?.accessToken, "fresh")
+        XCTAssertEqual(restored?.refreshToken, "rotated")
+        XCTAssertEqual(renewals.value, 1, "restore went back to the stored, already revoked refresh token")
     }
     /// The auth API answers an expired token with 403 (bad_jwt), not 401: reopening the app after hours must renew, not sign out.
     func testExpiredTokenRejectedWith403ByAuthIsRenewedOnRestore() async throws {
@@ -239,6 +275,16 @@ final class BackendTests: XCTestCase {
         let api = try backend { _ in (200, "{\"error\":\"rate_limited\"}") }
         do { _ = try await api.login(pin: "0000"); XCTFail("Rate limit ignored") }
         catch { XCTAssertEqual(error as? BackendError, .rateLimited) }
+    }
+    /// A code already signed in on another iPhone is refused with its own error, and the app says it is the iPhone app.
+    func testCodeSignedInElsewhereIsRefusedWithItsOwnError() async throws {
+        let api = try backend { request in
+            let body = try JSONDecoder().decode(JSONValue.self, from: requestBody(request))
+            XCTAssertEqual(body["client"], .string("ios"))
+            return (200, "{\"error\":\"already_signed_in\"}")
+        }
+        do { _ = try await api.login(pin: "1234"); XCTFail("A second sign-in was accepted") }
+        catch { XCTAssertEqual(error as? BackendError, .alreadySignedIn) }
     }
     func testPrivilegedOrPlaceholderClientKeysAreRejected() {
         for key in ["sb_secret_test", "CONFIGURE_PUBLIC_KEY", "", "header.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.signature"] {
