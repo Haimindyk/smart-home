@@ -8,7 +8,13 @@ import { parseQuickAdd } from "@/lib/nlp/quick-add-parse";
 import { useProductSearch } from "@/lib/hooks/use-product-search";
 import { BarcodeScannerDialog } from "@/components/shopping/barcode-scanner-dialog";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import type { SectionKind } from "@/types/domain";
+
+/** Shopping items compare without case, accents or surrounding spaces ("Milk" and "milk " are the same item). */
+function sameItemKey(title: string): string {
+  return title.trim().normalize("NFKD").replace(/[\u0300-\u036f\u0591-\u05c7]/g, "").toLocaleLowerCase();
+}
 
 export function QuickAddInput({
   sectionId,
@@ -23,6 +29,7 @@ export function QuickAddInput({
   createdBy: string | null;
 }) {
   const createTask = useAppStore((s) => s.createTask);
+  const toggleTaskCompleted = useAppStore((s) => s.toggleTaskCompleted);
   const t = useT();
   const [value, setValue] = useState("");
   const [asNote, setAsNote] = useState(false);
@@ -45,6 +52,24 @@ export function QuickAddInput({
       });
     } else {
       const { title, dueAt } = parseQuickAdd(value);
+      // A shopping item already on this list isn't added twice: one still to buy stays, one already bought comes back.
+      if (isShoppingSection && !selectedBarcode && !dueAt) {
+        const key = sameItemKey(title);
+        const existing = Object.values(useAppStore.getState().tasks).find(
+          (task) =>
+            task.section_id === sectionId && !task.parent_task_id && !task.deleted_at && !task.is_note && sameItemKey(task.title) === key,
+        );
+        if (existing) {
+          if (existing.is_completed) {
+            void toggleTaskCompleted(existing.id, createdBy ?? "");
+            toast(t("itemBackOnList").replace("{item}", existing.title));
+          } else {
+            toast(t("itemAlreadyOnList").replace("{item}", existing.title));
+          }
+          setValue("");
+          return;
+        }
+      }
       void createTask({
         sectionId,
         title,

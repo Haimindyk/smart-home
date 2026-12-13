@@ -134,6 +134,9 @@ struct HomeScreen: View {
                 .refreshable { await Task { await home.refresh(userInitiated: true) }.value }
             }
             .wellnessScreen().toolbar(.hidden, for: .navigationBar)
+            .overlay(alignment: .bottom) { listToast }
+            .animation(.snappy, value: home.lastDeleted)
+            .animation(.snappy, value: home.notice)
             .sheet(isPresented: $showSettings) { SettingsScreen(isSheet: true).environmentObject(store) }
             .alert("הודעה לכל הבית", isPresented: $broadcasting) {
                 TextField("מה לכתוב?", text: $broadcastText)
@@ -196,6 +199,30 @@ struct HomeScreen: View {
                 .overlay(RadialGradient(colors: [Color.wellnessPrimary.opacity(0.09), .clear], center: UnitPoint(x: 1, y: -0.1), startRadius: 0, endRadius: 260).clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous)))
                 .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.wellnessHairline))
                 .shadow(color: .black.opacity(0.05), radius: 1, y: 1).shadow(color: .black.opacity(0.08), radius: 10, y: 5)
+        }
+    }
+
+    // MARK: Undo and notes after list changes
+    /// "Deleted · Undo" for six seconds after a deletion; otherwise a short note (an item already on the list).
+    @ViewBuilder private var listToast: some View {
+        if let batch = home.lastDeleted {
+            HStack(spacing: 12) {
+                Text(batch.label).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessOnPrimary).lineLimit(1)
+                Spacer(minLength: 8)
+                Button { Task { await home.undoLastDelete() } } label: {
+                    Text("ביטול").font(.hb(.subheadline, .bold)).foregroundStyle(Color.wellnessOnPrimary).padding(.horizontal, 14).frame(minHeight: 36).background(.white.opacity(0.18), in: Capsule())
+                }.accessibilityIdentifier("undo-delete")
+            }
+            .padding(.horizontal, 18).padding(.vertical, 8).background(Color.wellnessPrimary, in: Capsule())
+            .shadow(color: .black.opacity(0.2), radius: 12, y: 4).padding(.horizontal, 16).padding(.bottom, 112)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .task(id: batch.id) { try? await Task.sleep(for: .seconds(6)); home.dismissUndo(batch) }
+        } else if let notice = home.notice {
+            Text(notice).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessOnPrimary).lineLimit(2)
+                .padding(.horizontal, 18).padding(.vertical, 12).background(Color.wellnessPrimary, in: Capsule())
+                .shadow(color: .black.opacity(0.2), radius: 12, y: 4).padding(.horizontal, 16).padding(.bottom, 112)
+                .transition(.move(edge: .bottom).combined(with: .opacity)).accessibilityIdentifier("list-notice")
+                .task(id: notice) { try? await Task.sleep(for: .seconds(2.5)); if home.notice == notice { home.notice = nil } }
         }
     }
 
@@ -352,6 +379,13 @@ struct SectionPanel: View {
                 VStack { Spacer(); Text("כוון את הברקוד למרכז המסגרת").font(.hb(.headline)).padding(14).background(.ultraThinMaterial, in: Capsule()).padding(.bottom, 60) }.frame(maxWidth: .infinity)
             }
         }
+        .overlay {
+            if lookingUp {
+                Label { Text("מחפש את המוצר…") } icon: { ProgressView() }
+                    .font(.hb(.subheadline, .semibold)).padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule()).accessibilityIdentifier("barcode-looking-up")
+            }
+        }
         .alert("מוצר לא מוכר", isPresented: Binding(get: { unknownCode != nil }, set: { if !$0 { unknownCode = nil } })) {
             TextField("שם המוצר", text: $typedName)
             Button("הוספה") { let name = typedName; typedName = ""; unknownCode = nil; Task { await home.addTask(title: name, section: section) } }
@@ -444,6 +478,7 @@ struct TaskPanelBody: View {
     let section: HSection
     let notesStyle: Bool
     @State private var draft = ""
+    @FocusState private var addFocused: Bool
     @State private var editing: HTask?
     @State private var chatTask: HTask?
     @AppStorage("tip.taskChat.v1") private var chatTipSeen = false
@@ -459,8 +494,17 @@ struct TaskPanelBody: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 Image(systemName: "plus").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.wellnessOnPrimary).frame(width: 26, height: 26).background(Color.wellnessPrimary.opacity(0.9), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                TextField(section.kind == "shopping" ? "מה צריך לקנות?" : notesStyle ? "הערה חדשה…" : "משימה חדשה…", text: $draft).font(.hb(.subheadline)).submitLabel(.done)
-                    .onSubmit { let text = draft.trimmingCharacters(in: .whitespacesAndNewlines); draft = ""; guard !text.isEmpty else { return }; addedCount += 1; Task { await home.addTask(title: text, section: section, isNote: notesStyle, parseDates: true) } }
+                // On a shopping list the keyboard stays open after each item, so a whole list can be typed in a row;
+                // "return" on an empty field closes it.
+                TextField(section.kind == "shopping" ? "מה צריך לקנות?" : notesStyle ? "הערה חדשה…" : "משימה חדשה…", text: $draft).font(.hb(.subheadline))
+                    .submitLabel(section.kind == "shopping" ? .next : .done).focused($addFocused)
+                    .onSubmit {
+                        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines); draft = ""
+                        guard !text.isEmpty else { addFocused = false; return }
+                        addedCount += 1
+                        if section.kind == "shopping" { addFocused = true }
+                        Task { await home.addTask(title: text, section: section, isNote: notesStyle, parseDates: true) }
+                    }
                     .sensoryFeedback(.impact(weight: .light), trigger: addedCount)
                     .accessibilityIdentifier("quick-add-field-\(section.id)")
             }.padding(.horizontal, 10).frame(minHeight: 44).background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.wellnessHairline))

@@ -120,7 +120,7 @@ final class HomeStore: ObservableObject {
     }
     private var retryingQuietly = false
     func reset() {
-        revision += 1; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
+        revision += 1; lastDeleted = nil; notice = nil; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
         stopRealtime(); realtime = nil; reminders = [:]
         snapshotFile.remove()   // household data does not stay on the phone after signing out
     }
@@ -619,10 +619,22 @@ final class HomeStore: ObservableObject {
 
     /// Adds a task. With `parseDates`, phrases like "מחר" or "25/1" set the due date and are removed from the title.
     @discardableResult
+    static func sameItem(_ a: String, _ b: String) -> Bool {
+        let fold = { (s: String) in s.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil) }
+        return fold(a) == fold(b)
+    }
     func addTask(title: String, section: HSection, parent: HTask? = nil, isNote: Bool = false, quantity: Double? = nil, parseDates: Bool = false, extra: [String: JSONValue] = [:]) async -> String? {
         var due: Date?
         var clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if parseDates, !isNote, section.kind != "info" { let parsed = QuickAdd.parse(clean, calendar: { var c = Calendar(identifier: .gregorian); c.timeZone = timeZone; return c }()); clean = parsed.title; due = parsed.due }
+        // A shopping item that is already on the list isn't added twice: one still to buy stays as it is, and one
+        // already bought comes back to the list.
+        if section.kind == "shopping", parent == nil, !isNote, quantity == nil, extra.isEmpty, !clean.isEmpty,
+           let existing = tasks.first(where: { $0.sectionID == section.id && $0.parentID == nil && Self.sameItem($0.title, clean) }) {
+            if existing.isCompleted { await toggle(existing); notice = "״\(existing.title)״ חזר לרשימה" }
+            else { notice = "״\(existing.title)״ כבר ברשימה" }
+            return existing.id
+        }
         guard !clean.isEmpty, clean.count <= 500, let position = try? FractionalIndex.atEnd(tasks.filter { $0.sectionID == section.id && $0.parentID == parent?.id }.map(\.position).max()) else { return nil }
         let id = UUID().uuidString.lowercased()
         var fields: [String: JSONValue] = ["id": .string(id), "section_id": .string(section.id), "parent_task_id": parent.map { .string($0.id) } ?? .null, "position": .string(position), "title": .string(clean)]
@@ -655,13 +667,40 @@ final class HomeStore: ObservableObject {
         _ = await write("לא הצלחנו לשמור את השינויים.", rollback: { [weak self] in if let i = self?.tasks.firstIndex(where: { $0.id == old.id }) { self?.tasks[i] = old } }, [.update(table: "tasks", id: task.id, fields: payload)])
     }
     func delete(_ task: HTask) async {
-        let removed = tasks.filter { $0.id == task.id || $0.parentID == task.id }
-        tasks.removeAll { $0.id == task.id || $0.parentID == task.id }
-        var fields: [String: JSONValue] = ["deleted_at": .string(now())]; if let me { fields["updated_by"] = .string(me.id) }
-        _ = await write("לא הצלחנו למחוק את המשימה.", rollback: { [weak self] in self?.tasks.append(contentsOf: removed) }, removed.map { .update(table: "tasks", id: $0.id, fields: fields) })
+        await deleteTasks(tasks.filter { $0.id == task.id || $0.parentID == task.id }, label: "״\(task.title)״ נמחק")
     }
     /// Clears bought items; regulars stay (as bought) so they can come back with one tap.
-    func clearCompleted(in section: HSection) async { for task in tasks.filter({ $0.sectionID == section.id && $0.isCompleted && $0.parentID == nil && !$0.isStaple }) { await delete(task) } }
+    func clearCompleted(in section: HSection) async {
+        let bought = tasks.filter { $0.sectionID == section.id && $0.isCompleted && $0.parentID == nil && !$0.isStaple }
+        let ids = Set(bought.map(\.id))
+        guard !bought.isEmpty else { return }
+        await deleteTasks(tasks.filter { ids.contains($0.id) || ($0.parentID.map(ids.contains) ?? false) }, label: bought.count == 1 ? "פריט אחד נוקה" : "\(bought.count) פריטים נוקו")
+    }
+    /// The last deletion from the lists, which the home screen offers back for a few seconds.
+    struct DeletedBatch: Equatable { let id = UUID(); let label: String; let tasks: [HTask] }
+    @Published private(set) var lastDeleted: DeletedBatch?
+    /// A short note on the home screen (an item that was already on the list, or came back to it).
+    @Published var notice: String?
+    private func deleteTasks(_ removed: [HTask], label: String) async {
+        guard !removed.isEmpty else { return }
+        let ids = Set(removed.map(\.id))
+        tasks.removeAll { ids.contains($0.id) }
+        let batch = DeletedBatch(label: label, tasks: removed)
+        lastDeleted = batch
+        var fields: [String: JSONValue] = ["deleted_at": .string(now())]; if let me { fields["updated_by"] = .string(me.id) }
+        let result = await write("לא הצלחנו למחוק.", rollback: { [weak self] in self?.tasks.append(contentsOf: removed) }, removed.map { .update(table: "tasks", id: $0.id, fields: fields) })
+        if result == .failed, lastDeleted == batch { lastDeleted = nil }
+    }
+    /// Puts back what the last deletion removed (the toast's "ביטול").
+    func undoLastDelete() async {
+        guard let batch = lastDeleted else { return }
+        lastDeleted = nil
+        let ids = Set(batch.tasks.map(\.id))
+        tasks.removeAll { ids.contains($0.id) }; tasks.append(contentsOf: batch.tasks)
+        var fields: [String: JSONValue] = ["deleted_at": .null]; if let me { fields["updated_by"] = .string(me.id) }
+        _ = await write("לא הצלחנו לשחזר.", rollback: { [weak self] in self?.tasks.removeAll { ids.contains($0.id) } }, batch.tasks.map { .update(table: "tasks", id: $0.id, fields: fields) })
+    }
+    func dismissUndo(_ batch: DeletedBatch) { if lastDeleted == batch { lastDeleted = nil } }
     /// Regular shopping items (milk, bread…): tagged, kept after they are bought, and put back on the list together.
     func setStaple(_ task: HTask, _ on: Bool) async {
         var tags = task.tags.filter { $0 != HTask.stapleTag }; if on { tags.append(HTask.stapleTag) }

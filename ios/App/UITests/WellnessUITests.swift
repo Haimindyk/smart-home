@@ -183,6 +183,30 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["שכיבות סמיכה"].exists)
         capture(app, name: "native-trainer-proposal")
     }
+    func testShoppingDeleteCanBeUndoneAndRepeatsAreNotAddedTwice() {
+        let app = launch("home")
+        let shopping = app.buttons["section-a0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(shopping.waitForExistence(timeout: 15)); shopping.tap()
+        let bread = app.buttons["task-open-b0000000-0000-4000-8000-000000000005"]
+        var scrolls = 0
+        while !bread.isHittable && scrolls < 6 { app.swipeUp(); scrolls += 1 }
+        bread.press(forDuration: 1.2)
+        let delete = app.buttons["מחיקה"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5)); delete.tap()
+        let undo = app.buttons["undo-delete"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "A deletion can be undone for a few seconds")
+        capture(app, name: "native-undo-delete")
+        undo.tap()
+        XCTAssertTrue(bread.waitForExistence(timeout: 5), "Undo brings the item back")
+
+        let field = app.textFields["quick-add-field-a0000000-0000-4000-8000-000000000002"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("חלב\n")
+        XCTAssertTrue(app.staticTexts["list-notice"].waitForExistence(timeout: 5), "An item already on the list is not added again")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'task-open-' AND label CONTAINS 'חלב'")).count, 1)
+        field.typeText("ביצים\n")
+        XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000007"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["סמן ביצים כבוצע"].waitForExistence(timeout: 5), "A bought item typed again comes back to the list")
+    }
     func testHouseholdHomeShoppingChoresAndCalendar() {
         let app = launch("home")
         let tasksChip = app.buttons["section-a0000000-0000-4000-8000-000000000001"]
