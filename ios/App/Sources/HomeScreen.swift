@@ -236,7 +236,7 @@ struct HomeScreen: View {
                     Button { sheet = .members } label: { Label("בני הבית", systemImage: "person.2") }
                     Button { sheet = .history } label: { Label("היסטוריה", systemImage: "clock.arrow.circlepath") }
                     Button { sheet = .arrange } label: { Label("סידור הקטגוריות", systemImage: "arrow.up.arrow.down") }.disabled(home.sections.count < 2)
-                    Button { broadcasting = true } label: { Label("הודעה לכל הבית", systemImage: "megaphone") }
+                    if home.isAdmin { Button { broadcasting = true } label: { Label("הודעה לכל הבית", systemImage: "megaphone") } }
                     Divider()
                     Button { showSettings = true } label: { Label("הגדרות", systemImage: "gearshape") }
                 } label: {

@@ -2,8 +2,8 @@ import XCTest
 
 final class WellnessUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
-    private func launch(_ scenario: String) -> XCUIApplication {
-        let app = XCUIApplication(); app.launchArguments = ["--ui-test-\(scenario)"]
+    private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication(); app.launchArguments = ["--ui-test-\(scenario)"] + extra
         // Unrelated simulator system dialogs (Apple ID verification) can appear at any moment; dismiss them on the next interaction.
         addUIInterruptionMonitor(withDescription: "system alerts") { alert in
             for label in ["לא כעת", "Not Now", "אל תאפשר", "Don’t Allow", "אישור", "OK"] where alert.buttons[label].exists { alert.buttons[label].tap(); return true }
@@ -228,6 +228,24 @@ final class WellnessUITests: XCTestCase {
         let menu = app.buttons["section-menu-a0000000-0000-4000-8000-000000000002"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5)); menu.tap()
         XCTAssertTrue(app.buttons["שיחה על הקטגוריה"].waitForExistence(timeout: 5), "The category's own menu has its other actions")
+    }
+    func testNotificationsOffBannerOffersToEnableOrStopReminding() {
+        let app = launch("home", extra: ["--ui-test-push-banner"])
+        let banner = app.otherElements["push-banner"]
+        XCTAssertTrue(app.buttons["push-banner-enable"].waitForExistence(timeout: 10), "Notifications are off, so the banner offers to turn them on")
+        capture(app, name: "native-notifications-off-banner")
+        app.buttons["push-banner-close"].tap()
+        // A confirmation dialog's buttons can appear twice in the accessibility tree (the sheet and its content),
+        // so the first match is the one tapped.
+        let never = app.buttons["push-banner-never"].firstMatch
+        XCTAssertTrue(never.waitForExistence(timeout: 5), "Closing offers \"remind me later\" and \"don't remind me again\"")
+        XCTAssertTrue(app.buttons["push-banner-later"].firstMatch.exists)
+        never.tap()
+        let ok = app.buttons["push-banner-never-ok"].firstMatch
+        XCTAssertTrue(ok.waitForExistence(timeout: 5), "Choosing never explains where to turn notifications on later")
+        ok.tap()
+        XCTAssertFalse(app.buttons["push-banner-enable"].waitForExistence(timeout: 2), "The banner is gone for good")
+        _ = banner
     }
     func testHouseholdHomeShoppingChoresAndCalendar() {
         let app = launch("home")
@@ -506,6 +524,27 @@ final class WellnessUITests: XCTestCase {
         let weight = app.textFields["profile-weight"]; weight.tap(); weight.typeText("80")
         app.buttons["choice-male"].tap()
         capture(app, name: "native-profile-journey")
+    }
+    /// The first visit to the health area with no goals: welcome, the three steps, then the new daily plan.
+    func testFirstHealthVisitSetsUpGoals() {
+        let app = launch("health-setup")
+        XCTAssertTrue(app.staticTexts["health-setup-title"].waitForExistence(timeout: 15), "The goal setup opens on the first health visit")
+        capture(app, name: "native-health-setup-welcome")
+        app.buttons["health-setup-start"].tap()
+        XCTAssertTrue(app.buttons["choice-maintain"].waitForExistence(timeout: 8)); app.buttons["choice-maintain"].tap()
+        app.buttons["profile-goals-next"].tap()
+        let height = app.textFields["profile-height"]
+        XCTAssertTrue(height.waitForExistence(timeout: 5)); height.tap(); height.typeText("175")
+        let weight = app.textFields["profile-weight"]; weight.tap(); weight.typeText("70")
+        app.buttons["choice-female"].tap()
+        app.swipeUp()   // scrolling puts the number pad away
+        app.buttons["profile-goals-next"].tap()
+        XCTAssertTrue(app.staticTexts["suggested-kcal"].waitForExistence(timeout: 8), "A daily target is calculated")
+        app.buttons["profile-goals-next"].tap()
+        XCTAssertTrue(app.staticTexts["health-setup-ready"].waitForExistence(timeout: 8), "The saved plan is shown")
+        capture(app, name: "native-health-setup-ready")
+        app.buttons["health-setup-done"].tap()
+        XCTAssertFalse(app.staticTexts["health-setup-ready"].waitForExistence(timeout: 2))
     }
     func testManualFoodEntryLeadsToPortionPicker() {
         let app = launch("meal")

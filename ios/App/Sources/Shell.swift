@@ -29,6 +29,7 @@ struct RootShell: View {
     @State private var addingTask = false
     @State private var addingEvent = false
     @State private var aiPrompt = false
+    @State private var healthSetup = false
     @StateObject private var network = NetworkMonitor()
     @ObservedObject private var analysis = MealAnalysisCenter.shared
     @Namespace private var pill
@@ -48,15 +49,19 @@ struct RootShell: View {
         // First launch: notifications and Apple Health, explained, once.
         // Then, once per install, whether personal data may go to the third-party AI services.
         .onAppear { if PermissionsOnboarding.shouldShow { onboarding = true } else if AIConsentPrompt.shouldShow { aiPrompt = true } }
-        .sheet(isPresented: $onboarding, onDismiss: { if AIConsentPrompt.shouldShow { aiPrompt = true } }) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
-        .sheet(isPresented: $aiPrompt) { AIConsentPrompt().environmentObject(store).presentationDetents([.large]) }
+        .sheet(isPresented: $onboarding, onDismiss: { Task { await PushManager.shared.refresh() }; if AIConsentPrompt.shouldShow { aiPrompt = true } }) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
+        .sheet(isPresented: $aiPrompt, onDismiss: offerHealthSetup) { AIConsentPrompt().environmentObject(store).presentationDetents([.large]) }
+        // The first visit to the health area, with no goals yet: a short goal setup, offered once.
+        .onChange(of: tab) { _, _ in offerHealthSetup() }
+        .onChange(of: store.diaryLoaded) { _, _ in offerHealthSetup() }
+        .fullScreenCover(isPresented: $healthSetup) { ProfileGoalsSheet(firstRun: true).environmentObject(store) }
         // Widgets and the workout Live Activity open the matching tab.
         .onOpenURL { url in
             guard url.scheme == "khome" else { return }
             switch url.host { case "health": tab = .health; case "home": tab = .home; default: break }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active, started { home.startRealtime(); Task { await home.refreshIfLive() }; analysis.resumeIfNeeded(store: store) }
+            if phase == .active, started { home.startRealtime(); Task { await home.refreshIfLive(); await PushManager.shared.refresh() }; analysis.resumeIfNeeded(store: store) }
             if phase == .background { home.stopRealtime() }
         }
         // Other household members' changes arrive over the realtime channel (like the web app). This poll is the
@@ -69,6 +74,7 @@ struct RootShell: View {
             VStack(spacing: 0) {
                 if !network.online { OfflineBanner(pending: home.pendingWrites.count).transition(.move(edge: .top).combined(with: .opacity)) }
                 if !home.refusedWrites.isEmpty { RefusedWritesBanner() }
+                NotificationsOffBanner()
             }
         }
         .animation(.snappy, value: network.online)
@@ -122,6 +128,10 @@ struct RootShell: View {
         router.route = nil
         tab = .home
         shellSheet = .chat(target)
+    }
+    private func offerHealthSetup() {
+        guard tab == .health, !onboarding, !aiPrompt, !healthSetup, store.needsHealthSetup else { return }
+        store.markHealthSetupOffered(); healthSetup = true
     }
     private var bar: some View {
         HStack(spacing: 12) {

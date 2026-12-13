@@ -2,9 +2,14 @@ import SwiftUI
 import WellnessCore
 
 /// Profile and daily targets in three steps (the web app's profile journey): goal, personal details, activity and targets.
+/// `firstRun`: the first visit to the health area, with a welcome before the steps and the new plan at the end.
 struct ProfileGoalsSheet: View {
+    var firstRun = false
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var welcomed = false
+    @State private var saved: (kcal: Int, protein: Int, carbs: Int, fat: Int)?
     @State private var step = 0
     @State private var objective = "maintain"
     @State private var birth = Calendar.current.date(byAdding: .year, value: -30, to: Date()) ?? Date()
@@ -28,6 +33,17 @@ struct ProfileGoalsSheet: View {
     private var titles: [String] { ["מה המטרה שלך?", "נכיר אותך קצת", "התכנית שמתאימה לך"] }
     var body: some View {
         NavigationStack {
+            Group {
+                if firstRun && !welcomed { welcome }
+                else if let saved { ready(saved) }
+                else { steps }
+            }
+            .wellnessScreen().navigationTitle(firstRun ? "הגדרת יעדים" : "הפרופיל והיעדים שלי").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { if saved == nil { Button(firstRun ? "אחר כך" : "סגור") { dismiss() }.accessibilityIdentifier("health-setup-close") } } }
+            .onAppear(perform: load)
+        }
+    }
+    private var steps: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 6) { ForEach(0..<3, id: \.self) { Capsule().fill($0 <= step ? Color.wellnessPrimary : Color.wellnessChip).frame(height: 5) } }.accessibilityLabel("שלב \(step + 1) מתוך 3")
@@ -41,13 +57,56 @@ struct ProfileGoalsSheet: View {
                         Button { Task { await advance() } } label: { Text(saving ? "שומר…" : step < 2 ? "ממשיכים" : "שמירת הפרופיל והיעדים") }.buttonStyle(PrimaryButton()).disabled(saving).accessibilityIdentifier("profile-goals-next")
                     }
                     Text("החישוב למבוגרים לפי Mifflin–St Jeor הוא נקודת התחלה שאפשר לשנות, לא הנחיה רפואית. אימונים אינם מוסיפים קלוריות ליעד.").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
-                    history
+                    if !firstRun { history }
                 }.padding(20)
+            }.scrollDismissesKeyboard(.immediately)
+    }
+    private var welcome: some View {
+        VStack(spacing: 22) {
+            Spacer(minLength: 12)
+            Image(systemName: "target").font(.system(size: 44, weight: .semibold)).foregroundStyle(Color.wellnessPrimary)
+                .frame(width: 104, height: 104).background(Color.wellnessChip, in: Circle()).accessibilityHidden(true)
+            VStack(spacing: 8) {
+                Text("ברוכים הבאים לבריאות שלך").font(.hb(.largeTitle, .bold)).multilineTextAlignment(.center).accessibilityIdentifier("health-setup-title")
+                Text("דקה אחת של הגדרה, וכל המסכים מתאימים את עצמם אליך.").font(.hb(.body)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center)
             }
-            .wellnessScreen().navigationTitle("הפרופיל והיעדים שלי").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
-            .onAppear(perform: load)
-        }
+            VStack(spacing: 10) {
+                welcomeRow("flag.checkered", "המטרה שלך", "לרדת, לשמור או להתחזק")
+                welcomeRow("flame.fill", "יעד יומי", "קלוריות, חלבון, פחמימות ושומן")
+                welcomeRow("chart.line.uptrend.xyaxis", "תובנות שמבינות אותך", "ההתקדמות נמדדת מול היעדים שלך")
+            }
+            Spacer(minLength: 12)
+            VStack(spacing: 10) {
+                Button { withAnimation(reduceMotion ? nil : .snappy) { welcomed = true } } label: { Text("בואו נגדיר יעדים") }.buttonStyle(PrimaryButton()).accessibilityIdentifier("health-setup-start")
+                Button("אחר כך, אפשר גם מההגדרות") { dismiss() }.font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessSecondary).frame(minHeight: 44).accessibilityIdentifier("health-setup-later")
+            }
+        }.padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
+    }
+    private func welcomeRow(_ icon: String, _ title: String, _ detail: String) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: icon).font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessPrimary).frame(width: 42, height: 42).background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) { Text(title).font(.hb(.headline, .semibold)); Text(detail).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) }
+            Spacer(minLength: 0)
+        }.padding(14).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.wellnessHairline)).accessibilityElement(children: .combine)
+    }
+    private func ready(_ goal: (kcal: Int, protein: Int, carbs: Int, fat: Int)) -> some View {
+        VStack(spacing: 22) {
+            Spacer(minLength: 12)
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 64, weight: .semibold)).foregroundStyle(Color.wellnessPrimary).symbolEffect(.bounce, value: saved != nil).accessibilityHidden(true)
+            VStack(spacing: 8) {
+                Text("היעדים שלך מוכנים").font(.hb(.largeTitle, .bold)).multilineTextAlignment(.center).accessibilityIdentifier("health-setup-ready")
+                Text("מעכשיו כל ארוחה ואימון נמדדים מול התכנית שלך.").font(.hb(.body)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("היעד היומי").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                Text("\(goal.kcal.formatted()) קק״ל").font(.hb(.largeTitle, .heavy))
+                HStack { macro("חלבון", goal.protein); macro("פחמימות", goal.carbs); macro("שומן", goal.fat) }
+            }.frame(maxWidth: .infinity, alignment: .leading).wellnessCard()
+            Text("אפשר לשנות בכל זמן בהגדרות › הפרופיל והיעדים שלי.").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center)
+            Spacer(minLength: 12)
+            Button { dismiss() } label: { Text("מתחילים") }.buttonStyle(PrimaryButton()).accessibilityIdentifier("health-setup-done")
+        }.padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
+        .sensoryFeedback(.success, trigger: saved != nil)
     }
     private func choice(_ key: String, _ title: String, subtitle: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -139,7 +198,9 @@ struct ProfileGoalsSheet: View {
         else if let g = suggested { goal = (g.date, g.kcal, g.protein, g.carbs, g.fat, "calculated") }
         else { message = "השלמת הפרופיל תפתח חישוב אוטומטי. אפשר גם לבחור יעדים ידניים."; return }
         saving = true; defer { saving = false }
-        if await store.saveProfileAndGoal(birthDate: hasBirth ? day(birth) : nil, height: number(height), weight: number(weight), physiology: physiology, activity: activity, objective: objective, goal: goal) { dismiss() }
+        if await store.saveProfileAndGoal(birthDate: hasBirth ? day(birth) : nil, height: number(height), weight: number(weight), physiology: physiology, activity: activity, objective: objective, goal: goal) {
+            if firstRun { withAnimation(reduceMotion ? nil : .snappy) { saved = (goal.kcal, goal.protein, goal.carbs, goal.fat) } } else { dismiss() }
+        }
         else { message = store.error ?? "לא הצלחנו לשמור." }
     }
 }

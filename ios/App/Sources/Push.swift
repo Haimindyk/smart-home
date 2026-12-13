@@ -117,3 +117,92 @@ struct NotificationSettingsScreen: View {
     }
     private func save(_ change: [String: Bool]) { Task { _ = await store.saveNotificationPrefs(change) } }
 }
+
+/// Shown while notifications are off on this device (never asked, or turned off in Settings), with a button that turns
+/// them on: the system prompt if it was never answered, otherwise the app's page in Settings. ✕ offers "remind me in
+/// three days" or "don't remind me again"; after the second, a note says notifications can still be turned on from
+/// Settings ← Notifications. Otherwise it returns by itself whenever notifications are off again.
+struct NotificationsOffBanner: View {
+    static let snoozeKey = "notificationsBanner.snoozedUntil"
+    static let neverKey = "notificationsBanner.never"
+    static let snoozeDays = 3
+    @ObservedObject private var push = PushManager.shared
+    @Environment(\.openURL) private var openURL
+    @State private var snoozedUntil: Double
+    @State private var never: Bool
+    @State private var choosing = false
+    @State private var showSettingsNote = false
+    /// A UI test that asks for the banner starts from a clean slate, whatever an earlier run chose.
+    private static let uiTestReset: Void = {
+        guard ProcessInfo.processInfo.arguments.contains("--ui-test-push-banner") else { return }
+        UserDefaults.standard.removeObject(forKey: snoozeKey); UserDefaults.standard.removeObject(forKey: neverKey)
+    }()
+    init() {
+        _ = Self.uiTestReset
+        _snoozedUntil = State(initialValue: UserDefaults.standard.double(forKey: Self.snoozeKey))
+        _never = State(initialValue: UserDefaults.standard.bool(forKey: Self.neverKey))
+    }
+
+    /// UI tests only see it when they ask for it, so other screenshots and taps are unaffected.
+    private static var allowed: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        return !args.contains { $0.hasPrefix("--ui-test-") } || args.contains("--ui-test-push-banner")
+    }
+    private var off: Bool { push.authorization == .notDetermined || push.authorization == .denied }
+    private var visible: Bool {
+        Self.allowed && off && !never && !PermissionsOnboarding.shouldShow && Date().timeIntervalSince1970 >= snoozedUntil
+    }
+
+    var body: some View {
+        if visible {
+            HStack(spacing: 10) {
+                Image(systemName: "bell.slash.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.fatCoral)
+                    .frame(width: 32, height: 32).background(Color.fatCoral.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("ההתראות כבויות").font(.hb(.subheadline, .semibold)).foregroundStyle(.primary)
+                    Text("בלי התראות לא תדע על משימות, תזכורות והודעות מבני הבית.").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                Button(push.authorization == .denied ? "להגדרות" : "הפעלה") {
+                    if push.authorization == .denied {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } else {
+                        Task { await push.enable() }
+                    }
+                }
+                .font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessOnPrimary)
+                .padding(.horizontal, 14).frame(minHeight: 36).background(Color.wellnessPrimary, in: Capsule()).buttonStyle(.plain)
+                .accessibilityIdentifier("push-banner-enable")
+                Button { choosing = true } label: {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Color.wellnessSecondary).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain).accessibilityLabel("סגירה").accessibilityIdentifier("push-banner-close")
+                .confirmationDialog("להסתיר את התזכורת?", isPresented: $choosing, titleVisibility: .visible) {
+                    Button("תזכיר לי בעוד \(Self.snoozeDays) ימים") {
+                        let until = Date().addingTimeInterval(Double(Self.snoozeDays) * 86_400).timeIntervalSince1970
+                        UserDefaults.standard.set(until, forKey: Self.snoozeKey)
+                        withAnimation(.snappy) { snoozedUntil = until }
+                    }.accessibilityIdentifier("push-banner-later")
+                    Button("אל תזכיר לי יותר") { showSettingsNote = true }.accessibilityIdentifier("push-banner-never")
+                    Button("ביטול", role: .cancel) {}
+                }
+                .alert("לא נזכיר לך יותר", isPresented: $showSettingsNote) {
+                    Button("הבנתי") {
+                        UserDefaults.standard.set(true, forKey: Self.neverKey)
+                        withAnimation(.snappy) { never = true }
+                    }.accessibilityIdentifier("push-banner-never-ok")
+                } message: {
+                    Text("אם תתחרט, אפשר להפעיל התראות בכל זמן מתפריט החשבון ← הגדרות ← התראות.")
+                }
+            }
+            .padding(.leading, 12).padding(.vertical, 6)
+            .background(Color.wellnessCard)
+            .overlay(alignment: .bottom) { Divider() }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("push-banner")
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+}
