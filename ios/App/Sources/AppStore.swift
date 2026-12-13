@@ -124,16 +124,27 @@ final class AppStore: ObservableObject {
         guard phase == .starting || phase == .retry else { return }
         guard let backend else { error = "צריך להגדיר את חיבור האפליקציה לפני הבנייה. ההוראות נמצאות ב־ios/README.md."; phase = .retry; return }
         error = nil
+        // Open at once with the sign-in and household data kept on this phone; the server confirms the sign-in
+        // meanwhile. Waiting for it first cost one to three round trips (more when the access token had expired).
+        if phase == .starting, let stored = await backend.storedSession() {
+            session = stored; phase = .signedIn
+        }
         do {
-            session = try await backend.restore()
-            phase = session == nil ? .signedOut : .signedIn
-            if session != nil { await refresh() }
+            let restored = try await backend.restore()
+            session = restored
+            phase = restored == nil ? .signedOut : .signedIn
+            if restored != nil { await refresh() }
         } catch {
             if let e = error as? BackendError, e == .sessionRequired || e == .sessionChanged {
-                await backend.signOut(); phase = .signedOut
+                await backend.signOut(); session = nil; phase = .signedOut
+            } else if phase == .signedIn {
+                await refresh()   // offline or a busy server: the saved data stays on screen and the load says what failed
             } else { self.error = Self.message(error); phase = .retry }
         }
     }
+    /// True right after a load started, so coming to the foreground at launch does not load everything a second time.
+    var refreshedRecently: Bool { lastRefreshAt.map { Date().timeIntervalSince($0) < 15 } ?? false }
+    private var lastRefreshAt: Date?
     func login(_ pin: String) async {
         if pin == Self.demoCode, !busy { error = nil; openDemo(); return }
         guard !busy, let backend else { return }
@@ -144,7 +155,7 @@ final class AppStore: ObservableObject {
     }
     func refresh() async {
         guard let owner = session?.owner, let backend else { return }
-        revision += 1; let request = revision; loading = true
+        revision += 1; let request = revision; loading = true; lastRefreshAt = Date()
         defer { if request == revision { loading = false } }
         do {
             async let m = backend.rows(table: "meals", owner: owner)

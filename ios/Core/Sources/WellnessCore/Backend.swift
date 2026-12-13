@@ -98,9 +98,18 @@ public actor Backend {
         let session = Session(accessToken: token, refreshToken: refresh, owner: owner, member: member)
         try vault.save(session); current = session; return session
     }
+    /// The sign-in saved on this phone, read without the network, so the app can open with its last data at once.
+    /// `restore()` then confirms it with the server.
+    public func storedSession() -> Session? {
+        guard let stored = try? vault.load() else { return nil }
+        if current?.owner != stored.owner { current = stored }
+        return current
+    }
     public func restore() async throws -> Session? {
         guard let stored = try vault.load() else { return nil }
-        current = stored
+        // A refresh may already have rotated the tokens of this same sign-in (the app opened with `storedSession()`):
+        // keep those, the stored copy can hold a refresh token the server has revoked.
+        if current?.owner != stored.owner { current = stored }
         let (data, status) = try await authorized("/auth/v1/user", expectedOwner: stored.owner)
         // Only a verified different user means the sign-in changed; a busy or failing server is not a reason to sign out.
         guard status == 200 else { throw Self.isAuthRejection(status) ? BackendError.sessionRequired : BackendError.server(status) }
