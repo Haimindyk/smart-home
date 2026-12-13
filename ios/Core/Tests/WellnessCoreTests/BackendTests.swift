@@ -55,7 +55,7 @@ private func requestBody(_ request: URLRequest) throws -> Data {
 final class BackendTests: XCTestCase {
     private let owner = "11111111-1111-4111-8111-111111111111"
     private let member = "member-one"
-    private func backend(vault: MemoryVault = MemoryVault(), handler: @escaping MockProtocol.Handler) throws -> Backend {
+    private func backend(vault: any SessionVault = MemoryVault(), handler: @escaping MockProtocol.Handler) throws -> Backend {
         let host = UUID().uuidString.lowercased() + ".example.test"
         MockProtocol.install(host: host, handler: handler)
         addTeardownBlock { MockProtocol.remove(host: host) }
