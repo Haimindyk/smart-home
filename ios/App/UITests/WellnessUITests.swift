@@ -183,13 +183,20 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["שכיבות סמיכה"].exists)
         capture(app, name: "native-trainer-proposal")
     }
-    func testNotificationsOffBannerOffersToEnableAndCanWait() {
+    func testNotificationsOffBannerOffersToEnableOrStopReminding() {
         let app = launch("home", extra: ["--ui-test-push-banner"])
         let banner = app.otherElements["push-banner"]
         XCTAssertTrue(app.buttons["push-banner-enable"].waitForExistence(timeout: 10), "Notifications are off, so the banner offers to turn them on")
         capture(app, name: "native-notifications-off-banner")
-        app.buttons["push-banner-later"].tap()
-        XCTAssertFalse(app.buttons["push-banner-enable"].waitForExistence(timeout: 2), "\"Later\" hides the banner")
+        app.buttons["push-banner-close"].tap()
+        let never = app.buttons["push-banner-never"]
+        XCTAssertTrue(never.waitForExistence(timeout: 5), "Closing offers \"remind me later\" and \"don't remind me again\"")
+        XCTAssertTrue(app.buttons["push-banner-later"].exists)
+        never.tap()
+        let ok = app.buttons["push-banner-never-ok"]
+        XCTAssertTrue(ok.waitForExistence(timeout: 5), "Choosing never explains where to turn notifications on later")
+        ok.tap()
+        XCTAssertFalse(app.buttons["push-banner-enable"].waitForExistence(timeout: 2), "The banner is gone for good")
         _ = banner
     }
     func testHouseholdHomeShoppingChoresAndCalendar() {

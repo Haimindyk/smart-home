@@ -7,13 +7,16 @@ import { useIdentity } from "@/lib/identity";
 import { usePush } from "@/lib/push/use-push";
 import { useStandalone } from "@/lib/pwa/use-standalone";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 
 const SNOOZE_KEY = "notificationsBanner.snoozedUntil";
+const NEVER_KEY = "notificationsBanner.never";
 const SNOOZE_DAYS = 3;
 
 function snoozedUntil(): number {
   try {
+    if (window.localStorage.getItem(NEVER_KEY) === "1") return Number.POSITIVE_INFINITY;
     return Number(window.localStorage.getItem(SNOOZE_KEY)) || 0;
   } catch {
     return 0;
@@ -21,7 +24,8 @@ function snoozedUntil(): number {
 }
 
 /** Shown while this browser doesn't get the household's notifications (never turned on, or blocked), with a button
- * that turns them on. "Later" hides it for three days; it comes back whenever notifications are off again. An iPhone
+ * that turns them on. "Later" hides it for three days; "Don't remind me" hides it for good and says where to turn
+ * notifications on later (the account menu's Notifications). Otherwise it comes back whenever they are off. An iPhone
  * browser tab can't receive notifications at all, so there the install guide is the way in and this stays hidden. */
 export function NotificationsOffBanner() {
   const t = useT();
@@ -47,6 +51,16 @@ export function NotificationsOffBanner() {
     setHiddenUntil(until);
   }
 
+  function never() {
+    try {
+      window.localStorage.setItem(NEVER_KEY, "1");
+    } catch {
+      // Private mode or blocked storage: it just hides for this visit.
+    }
+    setHiddenUntil(Number.POSITIVE_INFINITY);
+    toast(t("notificationsNeverTitle"), { description: t("notificationsNeverBody"), duration: 8000 });
+  }
+
   async function enable() {
     if (await subscribe()) toast.success(t("notificationsOnNow"));
     else if (Notification.permission === "denied") toast.error(t("notificationsBlocked"));
@@ -66,9 +80,18 @@ export function NotificationsOffBanner() {
           {t("notificationsTurnOn")}
         </Button>
       )}
-      <Button variant="ghost" size="icon-sm" onClick={later} aria-label={t("notificationsLater")}>
-        <X className="size-4" />
+      <Button variant="ghost" size="sm" className="hidden text-muted-foreground sm:inline-flex" onClick={never}>
+        {t("notificationsNever")}
       </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("notificationsHide")} />}>
+          <X className="size-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onClick={later}>{t("notificationsLater")}</DropdownMenuItem>
+          <DropdownMenuItem onClick={never}>{t("notificationsNever")}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
