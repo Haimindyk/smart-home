@@ -200,6 +200,7 @@ struct HomeScreen: View {
     }
 
     // MARK: Undo and notes after list changes
+    private static let undoSeconds: Double = ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-test") }) ? 150 : 6
     /// "Deleted · Undo" for six seconds after a deletion; otherwise a short note (an item already on the list).
     @ViewBuilder private var listToast: some View {
         if let batch = home.lastDeleted {
@@ -213,7 +214,9 @@ struct HomeScreen: View {
             .padding(.horizontal, 18).padding(.vertical, 8).background(Color.wellnessPrimary, in: Capsule())
             .shadow(color: .black.opacity(0.2), radius: 12, y: 4).padding(.horizontal, 16).padding(.bottom, 112)
             .transition(.move(edge: .bottom).combined(with: .opacity))
-            .task(id: batch.id) { try? await Task.sleep(for: .seconds(6)); home.dismissUndo(batch) }
+            // Six seconds for people; UI tests keep it longer, since XCUITest may wait up to a minute for the
+            // context menu's animations to settle before it looks for the button.
+            .task(id: batch.id) { try? await Task.sleep(for: .seconds(Self.undoSeconds)); home.dismissUndo(batch) }
         } else if let notice = home.notice {
             Text(notice).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessOnPrimary).lineLimit(2)
                 .padding(.horizontal, 18).padding(.vertical, 12).background(Color.wellnessPrimary, in: Capsule())
