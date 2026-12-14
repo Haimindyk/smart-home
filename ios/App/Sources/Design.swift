@@ -261,11 +261,13 @@ struct SwipeToConfirmDelete: ViewModifier {
                 DragGesture(minimumDistance: 18)
                     .onChanged { value in
                         guard abs(value.translation.width) > abs(value.translation.height) * 1.3 else { return }
+                        SwipeGuard.mark()
                         offset = max(-170, min(170, value.translation.width))
                         let now = abs(offset) >= threshold
                         if now != armed { armed = now }
                     }
                     .onEnded { _ in
+                        if offset != 0 { SwipeGuard.mark() }
                         let fire = armed
                         if fire && slideOut {
                             // Slide the card away, then remove it; if it is still here a moment later (the delete was refused) bring it back.

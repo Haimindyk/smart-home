@@ -47,7 +47,7 @@ struct AppointmentsPanelBody: View {
         .sheet(item: $chatTask) { ChatSheet(target: .task($0)).environmentObject(home).presentationDragIndicator(.visible) }
     }
     private func card(_ task: HTask) -> some View {
-        AppointmentCard(task: task, onChat: { chatTask = task }) { editing = task }
+        AppointmentCard(task: task, onChat: SwipeGuard.tap { chatTask = task }, onOpen: SwipeGuard.tap { editing = task })
             .swipeToDelete { Task { await home.delete(task) } }
             .contextMenu {
                 Button { Task { await home.toggle(task) } } label: { Label(task.isCompleted ? "סימון כלא בוצע" : "סימון כבוצע", systemImage: "checkmark.circle") }
@@ -238,7 +238,7 @@ struct DocumentsPanelBody: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 14)
             }
             ForEach(documents) { doc in
-                DocumentRow(task: doc, onView: { if let first = home.attachments(task: doc.id).first { viewer.open(first) } }) { editing = doc }
+                DocumentRow(task: doc, onView: SwipeGuard.tap { if let first = home.attachments(task: doc.id).first { viewer.open(first) } }, onOpen: SwipeGuard.tap { editing = doc })
                     .swipeToDelete { Task { await home.delete(doc) } }
                     .contextMenu {
                         Button { editing = doc } label: { Label("פרטים וקבצים", systemImage: "doc.text.magnifyingglass") }

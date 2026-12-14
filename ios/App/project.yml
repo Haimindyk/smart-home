@@ -72,7 +72,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness
-        MARKETING_VERSION: '1.1.1'
+        MARKETING_VERSION: '1.1.2'
         CURRENT_PROJECT_VERSION: '1'
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
@@ -109,7 +109,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness.widgets
-        MARKETING_VERSION: '1.1.1'
+        MARKETING_VERSION: '1.1.2'
         CURRENT_PROJECT_VERSION: '1'
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
@@ -149,7 +149,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness.watchkitapp
-        MARKETING_VERSION: '1.1.1'
+        MARKETING_VERSION: '1.1.2'
         CURRENT_PROJECT_VERSION: '1'
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
