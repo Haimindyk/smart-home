@@ -138,7 +138,7 @@ export function MealCamera({
           {
             date,
             kind: "snack",
-            name: mealTitle(job.result.items),
+            name: job.result.mealName || mealTitle(job.result.items),
             items: job.result.items,
             imagePath: job.path,
             aiEstimate: { analysisId: job.id },

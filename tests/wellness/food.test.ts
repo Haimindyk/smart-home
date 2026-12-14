@@ -9,6 +9,9 @@ import {
   textMealPrompt,
   textMealRetrySchema,
   genericMealEstimate,
+  withMealName,
+  mealNameFrom,
+  fallbackMealName,
 } from "../../supabase/functions/_shared/wellness-food";
 import { openFoodFactsProduct } from "../../supabase/functions/_shared/food-product";
 import { foodFromPrintedLabel } from "../../src/lib/health/product-label";
@@ -418,5 +421,22 @@ describe("typed meal descriptions", () => {
     expect(textMealPrompt).toContain("200 g cooked patty");
     expect(textMealPrompt).toContain("Never ask how much oil");
     expect(textMealPrompt).toContain("kept exactly as written");
+  });
+});
+describe("meal name chosen by the AI", () => {
+  it("adds a required mealName to the analysis schema", () => {
+    const schema = withMealName(textMealRetrySchema());
+    expect(schema.required).toContain("mealName");
+    expect(schema.properties.mealName).toEqual({ type: "string", maxLength: 60 });
+  });
+  it("keeps a Hebrew name from the model and rejects an empty or non-Hebrew one", () => {
+    expect(mealNameFrom({ mealName: '  "כריך נקניק עם מיונז"\n' })).toBe("כריך נקניק עם מיונז");
+    expect(mealNameFrom({ mealName: "Sandwich" })).toBeNull();
+    expect(mealNameFrom({})).toBeNull();
+  });
+  it("falls back to a short description, then to the foods", () => {
+    expect(fallbackMealName("טוסט עם גבינה", [])).toBe("טוסט עם גבינה");
+    expect(fallbackMealName("x".repeat(80), ["אורז", "עוף", "סלט", "לחם"])).toBe("אורז, עוף וסלט");
+    expect(fallbackMealName("", ["ארוחה מהתמונה"])).toBe("ארוחה מהתמונה");
   });
 });

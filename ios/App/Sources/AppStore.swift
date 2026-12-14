@@ -793,7 +793,11 @@ final class AppStore: ObservableObject {
         }
     }
     // MARK: - AI meal analysis (same gating and edge function as the web app)
-    struct MealAnalysis { let items: [JSONValue]; let needsClarification: Bool; let question: String; let analysisId: String; let imagePath: String }
+    struct MealAnalysis {
+        let items: [JSONValue]; let needsClarification: Bool; let question: String; let analysisId: String; let imagePath: String
+        /// The meal's title, chosen by the AI that analysed it (empty for older answers).
+        var mealName: String = ""
+    }
     /// AI is for adults only; the web app derives this from the profile's birth date.
     var aiEligible: Bool {
         guard let birth = profile["birthDate"].stringValue else { return false }
@@ -919,7 +923,7 @@ final class AppStore: ObservableObject {
                 guard let analysisId = raw["analysisId"].stringValue, !items.isEmpty else {
                     return .failed(imagePath == nil ? "לא הצלחנו לזהות מה אכלת מהתיאור. אפשר לפרט יותר (מה, כמה ואיך הוכן) או להוסיף ידנית." : "לא הצלחנו לזהות את הארוחה. אפשר לנסות תמונה אחרת או להוסיף ידנית.")
                 }
-                return .ready(MealAnalysis(items: items, needsClarification: imagePath != nil && raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? ""))
+                return .ready(MealAnalysis(items: items, needsClarification: imagePath != nil && raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? "", mealName: String((raw["mealName"].stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))))
             } catch let error as BackendError {
                 if case .server(409) = error, busyWaits < 40 { busyWaits += 1; try? await Task.sleep(for: .seconds(3)); continue }
                 switch error {
@@ -958,7 +962,7 @@ final class AppStore: ObservableObject {
             item("חזה עוף בגריל", 200, ["kcal": 153, "protein": 30, "carbs": 0, "fat": 3.5], note: "הנחה: חזה עוף. אפשר לתקן."),
             item("אורז לבן מבושל", 180, ["kcal": 126, "protein": 2.7, "carbs": 28, "fat": 0.3]),
             item("שמן בישול — הערכת מתכון", 8, ["kcal": 900, "protein": 0, "carbs": 0, "fat": 100], note: "שמן משוער למנה שנאכלה. ניתן לתקן.")],
-            needsClarification: false, question: "", analysisId: "fixture-analysis", imagePath: imagePath)
+            needsClarification: false, question: "", analysisId: "fixture-analysis", imagePath: imagePath, mealName: "חזה עוף עם אורז")
     }
     /// "Fix with AI": sends the user's correction ("this is rice, not pasta") to the server, which re-estimates the saved meal's items.
     func correctMeal(_ staleRow: HealthRow, text: String) async -> Bool {
@@ -1002,7 +1006,7 @@ final class AppStore: ObservableObject {
     /// Saves an analyzed meal and returns the stored row. `date`/`time` are when the meal was entered (default: the shown day, now).
     func saveAnalyzedMealRow(_ analysis: MealAnalysis, items: [JSONValue], kind: String, date: String?, time: String?) async -> HealthRow? {
         guard !items.isEmpty else { return nil }
-        let name = items.first?["food"]["name"].stringValue ?? ""
+        let name = analysis.mealName.isEmpty ? (items.first?["food"]["name"].stringValue ?? "") : analysis.mealName
         var fields: [String: JSONValue] = ["date": .string(date ?? dateKey), "kind": .string(kind), "name": .string(name), "time": .string(time ?? Self.timeKey(Date(), zone: timeZone)), "items": .array(items), "aiEstimate": .object(["analysisId": .string(analysis.analysisId)])]
         if !analysis.imagePath.isEmpty { fields["imagePath"] = .string(analysis.imagePath) }
         let payload: JSONValue = .object(fields)

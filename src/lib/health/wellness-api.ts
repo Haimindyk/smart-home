@@ -29,11 +29,13 @@ export async function estimateMeal(input: {
   automatic?: boolean;
 }) {
   const response = await wellnessRequest<
-    NutritionEstimate & { analysisId: string }
+    NutritionEstimate & { analysisId: string; mealName?: unknown }
   >({ action: "nutrition", ...input });
   const estimate = parseNutrition(response);
   return {
     ...estimate,
+    // The meal's title, chosen by the AI that analysed it (older answers have none).
+    mealName: typeof response.mealName === "string" ? response.mealName.trim().slice(0, 160) : "",
     items: estimate.items.map((i, index) =>
       mealItemSchema.parse({
         id: crypto.randomUUID(),

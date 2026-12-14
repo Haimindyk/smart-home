@@ -262,6 +262,33 @@ This request is a typed description without a photo. It overrides the instructio
 /** Second pass for a typed meal that came back empty: it must be estimated, never answered with a question. */
 export const textMealRetryInstruction = `The previous attempt returned no foods. The description DOES name something the person ate or drank. Return at least one item with a best-guess estimate for each food or drink it names, using the closest common food when a name is unfamiliar. needsClarification must be false and question must be empty.`;
 
+/** Every analysis also names the whole meal, as the person would call it, for the diary title. */
+export const mealNameInstruction = `Also return mealName: a short, natural Hebrew name for the whole meal as a person would write it in a food diary (for example "כריך נקניק עם מיונז", "שניצל עם אורז וסלט", "קפה הפוך", "סלט יווני"). Name the dish, not a list of every ingredient; at most 40 characters; Hebrew only.`;
+/** The same schema with a required mealName. */
+export function withMealName<T extends { properties: Record<string, unknown>; required: string[] }>(
+  schema: T,
+): T & { properties: T["properties"] & { mealName: { type: string; maxLength: number } } } {
+  return {
+    ...schema,
+    properties: { ...schema.properties, mealName: { type: "string", maxLength: 60 } },
+    required: [...schema.required, "mealName"],
+  };
+}
+/** The model's meal name when it is a usable Hebrew title, otherwise null. */
+export function mealNameFrom(raw: unknown): string | null {
+  const value = (raw as { mealName?: unknown } | null)?.mealName;
+  if (typeof value !== "string") return null;
+  const name = value.replace(/[\s"'`]+/g, " ").trim().slice(0, 60).trim();
+  return (name.match(/[א-ת]/g)?.length ?? 0) >= 2 ? name : null;
+}
+/** When no model named the meal: its description, or its foods. */
+export function fallbackMealName(description: string, names: string[]) {
+  const words = description.replace(/\s+/g, " ").trim();
+  if (words && words.length <= 40) return words;
+  const foods = [...new Set(names.map((n) => n.replace(/^ארוחה:\s*/, "").trim()).filter(Boolean))].slice(0, 3);
+  return (foods.length < 2 ? foods[0] ?? "ארוחה" : `${foods.slice(0, -1).join(", ")} ו${foods.at(-1)}`).slice(0, 60);
+}
+
 /** For Gemini: every meal it is given must come back with at least one food, never a question. */
 export const geminiMealInstruction = `Return at least one item with a best-guess estimate for each food or drink the description names (or the photo shows), using the closest common food when a name is unfamiliar. needsClarification must be false and question must be empty.`;
 

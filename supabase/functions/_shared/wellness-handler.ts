@@ -44,6 +44,10 @@ import {
   textMealRetryInstruction,
   geminiPhotoInstruction,
   geminiMealInstruction,
+  mealNameInstruction,
+  withMealName,
+  mealNameFrom,
+  fallbackMealName,
   textMealRetrySchema,
   genericMealEstimate,
   nutritionSchema,
@@ -422,9 +426,9 @@ export async function handleWellness(req: Request, env: Environment) {
         geminiTried = true;
         try {
           const raw = await within(Math.min(geminiReserve, left() - 3000), provider.gemini(
-            `${textMealPrompt}\n${geminiMealInstruction}${photo ? `\n${geminiPhotoInstruction}` : ""}`,
+            `${textMealPrompt}\n${geminiMealInstruction}\n${mealNameInstruction}${photo ? `\n${geminiPhotoInstruction}` : ""}`,
             { mode: "text", description: text },
-            textMealRetrySchema(),
+            withMealName(textMealRetrySchema()),
             photo ?? undefined,
             Math.min(geminiReserve, left() - 3000),
           ));
@@ -437,9 +441,9 @@ export async function handleWellness(req: Request, env: Environment) {
       };
       const fromText = async (text: string) => {
         const attempts: [string, Record<string, unknown>, string | undefined][] = [
-          [textMealPrompt, nutritionSchema(), undefined],
-          [`${textMealPrompt}\n${textMealRetryInstruction}`, textMealRetrySchema(), undefined],
-          [`${textMealPrompt}\n${textMealRetryInstruction}`, textMealRetrySchema(), MODELS.mealText],
+          [`${textMealPrompt}\n${mealNameInstruction}`, withMealName(nutritionSchema()), undefined],
+          [`${textMealPrompt}\n${textMealRetryInstruction}\n${mealNameInstruction}`, withMealName(textMealRetrySchema()), undefined],
+          [`${textMealPrompt}\n${textMealRetryInstruction}\n${mealNameInstruction}`, withMealName(textMealRetrySchema()), MODELS.mealText],
         ];
         for (const [prompt, schema, model] of attempts) {
           const room = left() - 5000;
@@ -474,11 +478,11 @@ export async function handleWellness(req: Request, env: Environment) {
         if (imagePath && visualObservations) {
           try {
             const raw = await within(Math.max(5000, Math.min(45000, left() - 30000)), provider.structured(
-              recipeAwareMealPrompt + "\nSchema: " + JSON.stringify(compactMealSchema()),
+              recipeAwareMealPrompt + "\n" + mealNameInstruction + "\nSchema: " + JSON.stringify(withMealName(compactMealSchema())),
               { mode, description, visualObservations },
               1800,
               "nutrition_text",
-              compactMealSchema(),
+              withMealName(compactMealSchema()),
               true,
             ));
             const estimate = normalizeCompactMeal(raw, input.automatic === true, {
@@ -538,6 +542,8 @@ export async function handleWellness(req: Request, env: Environment) {
       }
       result = {
         ...estimate,
+        // The title for the diary, chosen by the model that analysed the meal.
+        mealName: mealNameFrom(raw) ?? fallbackMealName(description, estimate.items.map((i) => i.name)),
         analysisId: id,
         ...(photoPerformance
           ? { photoPerformance: photoPerformance.snapshot("complete") }
