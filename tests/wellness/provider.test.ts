@@ -118,3 +118,31 @@ describe("free-only provider adapter", () => {
     ).rejects.toThrow("invalid_output");
   });
 });
+
+describe("vision fallback", () => {
+  it("tries the other hosted vision model once when the first one fails, with the image as a chat message", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const request = vi.fn<typeof fetch>(async (url) =>
+      String(url).includes(MODELS.vision)
+        ? new Response(JSON.stringify({ success: false, errors: [{ code: 5007, message: "No such model" }] }), { status: 400 })
+        : new Response(JSON.stringify({ success: true, result: { response: "a plate of rice" } })),
+    );
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    expect(await createProvider(env, request).vision(jpeg, "Describe the food")).toBe("a plate of rice");
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(String(request.mock.calls[1][0])).toContain(MODELS.visionFallback);
+    const payload = JSON.parse(String(request.mock.calls[1][1]!.body));
+    expect(payload.messages[0].content[1].image_url.url.startsWith("data:image/jpeg;base64,")).toBe(true);
+    // The failure is logged with Cloudflare's code and message, never the request or the token.
+    const logged = errors.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(logged).toContain("5007");
+    expect(logged).not.toContain("test-only");
+    errors.mockRestore();
+  });
+  it("does not fall back on a rate limit", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const request = vi.fn<typeof fetch>(async () => new Response("{}", { status: 429 }));
+    await expect(createProvider(env, request).vision(new Uint8Array([0xff, 0xd8]), "x")).rejects.toThrow("rate_limited");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});

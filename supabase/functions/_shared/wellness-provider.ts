@@ -2,6 +2,8 @@ import { ownModel, type OwnedTask } from "./wellness-owned-routing.ts";
 import { parseModelJson } from "./wellness-core.ts";
 export const MODELS = {
   vision: "@cf/meta/llama-3.2-11b-vision-instruct",
+  // Tried when the vision model above fails (it takes the image as a chat message, not a raw field).
+  visionFallback: "@cf/meta/llama-4-scout-17b-16e-instruct",
   text: "@cf/qwen/qwen3-30b-a3b-fp8",
   mealText: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   image: "@cf/black-forest-labs/flux-1-schnell",
@@ -53,21 +55,33 @@ export function createProvider(
           signal: AbortSignal.timeout(timeout),
         },
       );
-    } catch {
+    } catch (error) {
+      console.error(JSON.stringify({ event: "ai_provider_unreachable", model, reason: (error as Error)?.name ?? "error" }));
       throw new Error("provider_failed");
     }
-    if (!response.ok)
+    // Which model failed and why (Cloudflare's own error codes and messages: no request content, no credentials), so a
+    // failing provider can be told apart from a retired model or a used-up allowance in the function logs.
+    const report = (status: number, detail: unknown) => {
+      const errors = Array.isArray((detail as { errors?: unknown })?.errors) ? (detail as { errors: { code?: unknown; message?: unknown }[] }).errors : [];
+      console.error(JSON.stringify({ event: "ai_provider_failed", model, status, errors: errors.slice(0, 3).map((e) => ({ code: e?.code, message: String(e?.message ?? "").slice(0, 200) })) }));
+    };
+    if (!response.ok) {
+      report(response.status, await response.json().catch(() => null));
       throw new Error(
         response.status === 429 ? "rate_limited" : "provider_failed",
       );
+    }
     let json;
     try {
       json = await response.json();
     } catch {
+      report(response.status, null);
       throw new Error("provider_failed");
     }
-    if (json.success === false || !json.result)
+    if (json.success === false || !json.result) {
+      report(response.status, json);
       throw new Error("provider_failed");
+    }
     return json.result;
   }
   const textOf = (r: Record<string, unknown>) => {
@@ -150,17 +164,43 @@ export function createProvider(
       for (let i = 0; i < image.length; i += 8192)
         encoded += String.fromCharCode(...image.subarray(i, i + 8192));
       const own = ownModel("nutrition_photo", env);
-      const r = await run(
-        own?.cloudflareModel ?? MODELS.vision,
-        {
-          ...(own ? { lora: own.lora } : {}),
-          image: btoa(encoded),
-          prompt,
-          temperature: 0.1,
-          max_tokens: 1400,
-        },
-        60000,
-      );
+      const base64 = btoa(encoded);
+      let r;
+      try {
+        r = await run(
+          own?.cloudflareModel ?? MODELS.vision,
+          {
+            ...(own ? { lora: own.lora } : {}),
+            image: base64,
+            prompt,
+            temperature: 0.1,
+            max_tokens: 1400,
+          },
+          60000,
+        );
+      } catch (error) {
+        // The hosted vision model can be unavailable or retired: try the other free hosted vision model once.
+        // Quota errors and owned adapters never fall back.
+        if (own || (error as Error).message !== "provider_failed") throw error;
+        const type = image[0] === 0x89 ? "image/png" : image[0] === 0x52 ? "image/webp" : "image/jpeg";
+        r = await run(
+          MODELS.visionFallback,
+          {
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: prompt },
+                  { type: "image_url", image_url: { url: `data:${type};base64,${base64}` } },
+                ],
+              },
+            ],
+            temperature: 0.1,
+            max_tokens: 1400,
+          },
+          60000,
+        );
+      }
       return textOf(r);
     },
     async illustration(prompt: string) {
