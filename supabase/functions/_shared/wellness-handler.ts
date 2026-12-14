@@ -43,6 +43,7 @@ import {
   settleTextEstimate,
   textMealRetryInstruction,
   geminiPhotoInstruction,
+  geminiMealInstruction,
   textMealRetrySchema,
   genericMealEstimate,
   nutritionSchema,
@@ -397,37 +398,29 @@ export async function handleWellness(req: Request, env: Environment) {
           return new Uint8Array(await file.arrayBuffer());
         });
         photo = image;
-        // A photo the vision models cannot read still ends in the diary (from the description, or as a general
-        // estimate below), so their failure is not the end of the analysis.
-        try {
-          visualObservations = await photoPerformance.measure(
-            "vision",
-            () => within(40000, provider.vision(image, observationPrompt)),
-          );
-        } catch (error) {
-          if ((error as Error).message === "not_configured") throw error;
-          visualObservations = "";
-        }
       }
       // Every typed meal and every photo ends with something in the diary. Each step that fails or finds nothing hands
-      // over to the next: the usual model, a second pass that must return a food, another free model, and finally a
-      // clearly marked general estimate that the person corrects. Only a missing configuration stops it.
+      // over to the next, all on free services: Google Gemini first (for a person who allowed it; it reads food photos
+      // far better than the free Cloudflare models), then the Cloudflare models, and finally a clearly marked general
+      // estimate that the person corrects. Only a missing configuration stops it.
       // The app waits up to 120 s for an answer: the whole chain stays inside about 100 s.
       const budgetEnds = analysisStarted + 100000;
       const left = () => budgetEnds - Date.now();
       const stopOn = (error: unknown) => {
         if ((error as Error).message === "not_configured") throw error;
       };
-      // Google Gemini is the backup: it gets the second turn, sees the photo itself when there is one, and always keeps
-      // enough of the budget to answer, so a slow or failing free model cannot use up its time.
-      const geminiReserve = 30000;
+      // Gemini sees the photo itself when there is one. It answers first; when it fails, the free Cloudflare models
+      // get the rest of the budget.
+      const geminiReserve = 35000;
+      let geminiTried = false;
       // Only for a person who allowed it: Google is a separate recipient with a consent of its own.
       const googleAllowed = profile?.aiGoogleMealConsent === true;
       const fromGemini = async (text: string) => {
-        if (!googleAllowed || left() < 8000) return null;
+        if (!googleAllowed || geminiTried || left() < 8000) return null;
+        geminiTried = true;
         try {
           const raw = await within(Math.min(geminiReserve, left() - 3000), provider.gemini(
-            `${textMealPrompt}\n${textMealRetryInstruction}${photo ? `\n${geminiPhotoInstruction}` : ""}`,
+            `${textMealPrompt}\n${geminiMealInstruction}${photo ? `\n${geminiPhotoInstruction}` : ""}`,
             { mode: "text", description: text },
             textMealRetrySchema(),
             photo ?? undefined,
@@ -441,22 +434,13 @@ export async function handleWellness(req: Request, env: Environment) {
         return null;
       };
       const fromText = async (text: string) => {
-        const attempts: [string, Record<string, unknown>, string | undefined | "gemini"][] = [
+        const attempts: [string, Record<string, unknown>, string | undefined][] = [
           [textMealPrompt, nutritionSchema(), undefined],
-          ["", {}, "gemini"],
           [`${textMealPrompt}\n${textMealRetryInstruction}`, textMealRetrySchema(), undefined],
           [`${textMealPrompt}\n${textMealRetryInstruction}`, textMealRetrySchema(), MODELS.mealText],
         ];
-        let geminiTried = false;
         for (const [prompt, schema, model] of attempts) {
-          if (model === "gemini") {
-            geminiTried = true;
-            const answer = await fromGemini(text);
-            if (answer) return answer;
-            continue;
-          }
-          // Before Gemini's turn, a free model may only use the time Gemini does not need.
-          const room = left() - (geminiTried || !googleAllowed ? 5000 : geminiReserve + 3000);
+          const room = left() - 5000;
           if (room < 5000) continue;
           try {
             const raw = await within(Math.min(35000, room), provider.structured(prompt, { mode: "text", description: text }, 2500, "nutrition_text", schema, false, model));
@@ -469,9 +453,25 @@ export async function handleWellness(req: Request, env: Environment) {
         return null;
       };
       const normalize = async () => {
+        const first = await fromGemini(description);
+        if (first) return first;
+        // A photo the vision models cannot read still ends in the diary (from the description, or as a general
+        // estimate below), so their failure is not the end of the analysis.
+        if (photo && photoPerformance && left() > 20000) {
+          const image = photo;
+          try {
+            visualObservations = await photoPerformance.measure(
+              "vision",
+              () => within(Math.min(40000, left() - 15000), provider.vision(image, observationPrompt)),
+            );
+          } catch (error) {
+            stopOn(error);
+            visualObservations = "";
+          }
+        }
         if (imagePath && visualObservations) {
           try {
-            const raw = await within(Math.max(5000, Math.min(45000, left() - (googleAllowed ? geminiReserve + 3000 : 30000))), provider.structured(
+            const raw = await within(Math.max(5000, Math.min(45000, left() - 30000)), provider.structured(
               recipeAwareMealPrompt + "\nSchema: " + JSON.stringify(compactMealSchema()),
               { mode, description, visualObservations },
               1800,
@@ -492,7 +492,7 @@ export async function handleWellness(req: Request, env: Environment) {
         const typed = imagePath
           ? [description.trim(), visualObservations ? `מה שנראה בתמונה: ${visualObservations.slice(0, 2000)}` : ""].filter(Boolean).join("\n")
           : description;
-        const estimated = typed.trim() ? await fromText(typed) : photo ? await fromGemini("") : null;
+        const estimated = typed.trim() ? await fromText(typed) : null;
         if (estimated) return estimated;
         return { raw: {} as unknown, estimate: genericMealEstimate(description, !!imagePath) };
       };

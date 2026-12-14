@@ -96,7 +96,7 @@ struct SettingsScreen: View {
                         }.disabled(store.busy).accessibilityIdentifier("ai-consent-wellness-toggle")
                         Toggle(isOn: Binding(get: { store.googleMealConsented }, set: { on in Task { _ = await store.setGoogleMealConsent(on) } })) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("גיבוי לניתוח ארוחות").font(.hb(.subheadline, .semibold))
+                                Text("ניתוח ארוחות ב־Google").font(.hb(.subheadline, .semibold))
                                 Text("נשלח ל־\(AIDisclosure.mealBackupRecipient): \(AIDisclosure.mealBackupData)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
                             }
                         }.disabled(store.busy || !store.aiConsented).accessibilityIdentifier("ai-consent-meal-backup-toggle")
