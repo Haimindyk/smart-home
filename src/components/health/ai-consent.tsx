@@ -147,8 +147,8 @@ export function AiConsent() {
     <div className="rounded-xl border bg-muted/30 p-4 text-sm">
       <p>
         {h(
-          "התכונה הזאת שולחת מידע לשירות AI חיצוני: Cloudflare, Inc. (שירות Cloudflare Workers AI). נשלח רק מה שנדרש לבקשה: תמונה או תיאור של ארוחה, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים (ארוחות, יעדים, אימונים, משקל, גיל ונתוני פעילות כמו צעדים, דופק ושינה). שום דבר לא נשלח לפני שתאשר.",
-          "This feature sends data to an outside AI service: Cloudflare, Inc. (Cloudflare Workers AI). Only what the request needs is sent: a meal photo or description, your messages to the coach, and for coach and plan requests the relevant diary data (meals, goals, workouts, weight, age and activity such as steps, heart rate and sleep). Nothing is sent until you agree.",
+          "התכונה הזאת שולחת מידע לשירות AI חיצוני: Cloudflare, Inc. (שירות Cloudflare Workers AI). נשלח רק מה שנדרש לבקשה: תמונה או תיאור של ארוחה, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים (ארוחות, יעדים, אימונים, משקל, גיל ונתוני פעילות כמו צעדים, דופק ושינה). כשהניתוח של ארוחה נכשל שם, נשלחים רק תמונת הארוחה או התיאור שלה גם ל־Google LLC (שירות Gemini API) כגיבוי; Google מעבדת אותם לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בהם גם לשיפור המוצרים שלה. שום דבר לא נשלח לפני שתאשר.",
+          "This feature sends data to an outside AI service: Cloudflare, Inc. (Cloudflare Workers AI). Only what the request needs is sent: a meal photo or description, your messages to the coach, and for coach and plan requests the relevant diary data (meals, goals, workouts, weight, age and activity such as steps, heart rate and sleep). When a meal cannot be analysed there, only its photo or description is also sent to Google LLC (Gemini API) as a backup; Google processes it under the Gemini API terms and, on the free tier, may use it to improve its products. Nothing is sent until you agree.",
         )}
       </p>
       <Disclosure
@@ -173,7 +173,7 @@ export function AiConsent() {
           try {
             await save(
               "health_profiles",
-              { ...profile.data, aiProviderConsent: true },
+              { ...profile.data, aiProviderConsent: true, aiGoogleMealConsent: true },
               profile,
             );
           } catch (e) {
@@ -183,7 +183,7 @@ export function AiConsent() {
           }
         }}
       >
-        {h("מאשר/ת שליחה ל־Cloudflare", "Allow sending to Cloudflare")}
+        {h("מאשר/ת שליחה ל־Cloudflare ול־Google", "Allow sending to Cloudflare and Google")}
       </Button>
     </div>
   );

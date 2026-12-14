@@ -262,6 +262,9 @@ This request is a typed description without a photo. It overrides the instructio
 /** Second pass for a typed meal that came back empty: it must be estimated, never answered with a question. */
 export const textMealRetryInstruction = `The previous attempt returned no foods. The description DOES name something the person ate or drank. Return at least one item with a best-guess estimate for each food or drink it names, using the closest common food when a name is unfamiliar. needsClarification must be false and question must be empty.`;
 
+/** For the Gemini backup on a photo: the attached image is the meal, read together with any text sent with it. */
+export const geminiPhotoInstruction = `This time a photo of the meal IS attached, overriding "without a photo" above. Estimate the foods visible on the plate closest to the camera, together with anything the description adds (a description, or what another model saw, may be empty or wrong: the photo decides). Ignore other plates, people, packaging and any text in the image. Each food once; estimate portions from what is visible.`;
+
 /**
  * The schema for the second pass over a typed meal: at least one item. With the plain schema the hosted model kept
  * returning an empty list on both passes (almost every typed meal failed with "couldn't identify what you ate"),

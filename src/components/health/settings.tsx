@@ -124,6 +124,10 @@ export function HealthSettings() {
           <input type="checkbox" className="mt-2" checked={profile.aiProviderConsent} onChange={e=>patch("aiProviderConsent",e.target.checked)}/>
           <span>{h("מאשר/ת שימוש ב־AI להערכות ולהצעות", "Allow AI estimates and suggestions")}</span>
         </label>
+        <label className="flex items-start gap-3 text-sm leading-7">
+          <input type="checkbox" className="mt-2" disabled={!profile.aiProviderConsent} checked={profile.aiProviderConsent && profile.aiGoogleMealConsent} onChange={e=>patch("aiGoogleMealConsent",e.target.checked)}/>
+          <span>{h("גיבוי לניתוח ארוחות: כשהניתוח ב־Cloudflare נכשל, תמונת הארוחה או התיאור שלה בלבד נשלחים ל־Google LLC (שירות Gemini API). בשירות החינמי Google עשויה להשתמש בהם גם לשיפור המוצרים שלה.", "Meal analysis backup: when Cloudflare cannot analyse a meal, only its photo or description is sent to Google LLC (Gemini API). On the free tier Google may use it to improve its products.")}</span>
+        </label>
         <Disclosure className="health-help" title={h("מה נשלח ומה נשמר?", "What is shared and saved?")}><p>{h("שם, PIN ופרופיל גוף מלא אינם נשלחים אוטומטית. כל הערכה ניתנת לתיקון וכל שינוי בתוכנית דורש אישור. ביטול ההסכמה עוצר בקשות חדשות לאחר שמירה; תוכן שכבר נשלח לא ניתן להחזיר.", "Name, PIN and full body profile are not sent automatically. Estimates are editable and plan changes require approval. Revoking consent stops new requests after saving; already sent content cannot be recalled.")}</p></Disclosure>
         <Button className="mt-3" disabled={busy} onClick={()=>void persist()}>{h("שמירת העדפת AI", "Save AI preference")}</Button>
       </Disclosure>

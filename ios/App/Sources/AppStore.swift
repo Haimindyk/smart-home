@@ -634,7 +634,7 @@ final class AppStore: ObservableObject {
               height.map({ (80...250).contains($0) }) ?? true, weight.map({ (20...400).contains($0) }) ?? true else { error = "בדוק את הערכים שהוזנו."; return false }
         var fields: [String: JSONValue]
         if let row = profileRow, case .object(let f) = row.data { fields = f } else {
-            fields = ["nutritionEnabled": .bool(true), "workoutsEnabled": .bool(true), "timezone": .string(TimeZone.current.identifier), "age": .null, "waterTarget": .number(2000), "aiConsent": .bool(false), "aiProviderConsent": .bool(UserDefaults.standard.bool(forKey: Self.pendingWellnessConsentKey))]
+            fields = ["nutritionEnabled": .bool(true), "workoutsEnabled": .bool(true), "timezone": .string(TimeZone.current.identifier), "age": .null, "waterTarget": .number(2000), "aiConsent": .bool(false), "aiProviderConsent": .bool(UserDefaults.standard.bool(forKey: Self.pendingWellnessConsentKey)), "aiGoogleMealConsent": .bool(UserDefaults.standard.bool(forKey: Self.pendingGoogleMealConsentKey))]
         }
         fields["nutritionEnabled"] = .bool(true)
         fields["birthDate"] = birthDate.map { .string($0) } ?? .null
@@ -803,13 +803,22 @@ final class AppStore: ObservableObject {
         return (calendar.dateComponents([.year], from: date, to: Date()).year ?? 0) >= 18
     }
     var aiConsented: Bool { profile["aiProviderConsent"].boolValue == true }
+    /// Whether a meal the free models could not analyse may go to Google Gemini as a backup (its own consent).
+    var googleMealConsented: Bool { profile["aiGoogleMealConsent"].boolValue == true }
     /// The wellness answer given before a health profile exists; the profile takes it when it is created.
     static let pendingWellnessConsentKey = "ai.pendingWellnessConsent"
-    func grantAIConsent() async -> Bool {
-        if isFixtureSession, case .object(var fields) = profile { fields["aiProviderConsent"] = .bool(true); profile = .object(fields); return true }
+    static let pendingGoogleMealConsentKey = "ai.pendingGoogleMealConsent"
+    /// Allows meal analysis and the coach; with `googleMeal`, also the Google backup for meal analysis.
+    func grantAIConsent(googleMeal: Bool = false) async -> Bool {
+        if isFixtureSession, case .object(var fields) = profile {
+            fields["aiProviderConsent"] = .bool(true); if googleMeal { fields["aiGoogleMealConsent"] = .bool(true) }
+            profile = .object(fields); return true
+        }
         UserDefaults.standard.set(true, forKey: Self.pendingWellnessConsentKey)
+        if googleMeal { UserDefaults.standard.set(true, forKey: Self.pendingGoogleMealConsentKey) }
         guard let row = profileRow, case .object(var fields) = row.data else { return false }
         fields["aiProviderConsent"] = .bool(true)
+        if googleMeal { fields["aiGoogleMealConsent"] = .bool(true) }
         return await write("לא הצלחנו לשמור את האישור.") { backend, owner in
             let saved = try await backend.save(table: "health_profiles", owner: owner, payload: .object(fields), existing: row)
             if session?.owner == owner { profileRow = saved; profile = saved.data }
@@ -817,11 +826,26 @@ final class AppStore: ObservableObject {
     }
     /// Withdraws the wellness AI consent; nothing is sent to the AI provider until it is given again.
     func revokeAIConsent() async -> Bool {
-        if isFixtureSession, case .object(var fields) = profile { fields["aiProviderConsent"] = .bool(false); profile = .object(fields); return true }
+        if isFixtureSession, case .object(var fields) = profile {
+            fields["aiProviderConsent"] = .bool(false); fields["aiGoogleMealConsent"] = .bool(false); profile = .object(fields); return true
+        }
         UserDefaults.standard.set(false, forKey: Self.pendingWellnessConsentKey)
+        UserDefaults.standard.set(false, forKey: Self.pendingGoogleMealConsentKey)
         guard let row = profileRow, case .object(var fields) = row.data else { return false }
         fields["aiProviderConsent"] = .bool(false)
+        fields["aiGoogleMealConsent"] = .bool(false)
         return await write("לא הצלחנו לשמור את הביטול.") { backend, owner in
+            let saved = try await backend.save(table: "health_profiles", owner: owner, payload: .object(fields), existing: row)
+            if session?.owner == owner { profileRow = saved; profile = saved.data }
+        }
+    }
+    /// Turns the Google backup for meal analysis on or off, leaving the main meal and coach consent as it is.
+    func setGoogleMealConsent(_ on: Bool) async -> Bool {
+        if isFixtureSession, case .object(var fields) = profile { fields["aiGoogleMealConsent"] = .bool(on); profile = .object(fields); return true }
+        UserDefaults.standard.set(on, forKey: Self.pendingGoogleMealConsentKey)
+        guard let row = profileRow, case .object(var fields) = row.data else { return false }
+        fields["aiGoogleMealConsent"] = .bool(on)
+        return await write("לא הצלחנו לשמור את הבחירה.") { backend, owner in
             let saved = try await backend.save(table: "health_profiles", owner: owner, payload: .object(fields), existing: row)
             if session?.owner == owner { profileRow = saved; profile = saved.data }
         }

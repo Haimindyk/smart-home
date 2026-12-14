@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import {
   createProvider,
   MODELS,
+  GEMINI_MODELS,
 } from "../../supabase/functions/_shared/wellness-provider";
 const settings: Record<string, string> = {
   WELLNESS_AI_ENABLED: "true",
@@ -159,5 +160,46 @@ describe("vision fallback", () => {
     const request = vi.fn<typeof fetch>(async () => new Response("{}", { status: 429 }));
     await expect(createProvider(env, request).vision(new Uint8Array([0xff, 0xd8]), "x")).rejects.toThrow("rate_limited");
     expect(request).toHaveBeenCalledTimes(1);
+  });
+});
+describe("Gemini backup for meal analysis", () => {
+  const answer = (text: string) =>
+    new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }));
+  it("sends the key in a header, never in the URL, and the photo inline", async () => {
+    const request = vi.fn<typeof fetch>(async () => answer('{"items":[]}'));
+    const provider = createProvider((k) => (k === "GEMINI_API_KEY" ? "g-test-key" : env(k)), request);
+    expect(await provider.gemini("Estimate", { description: "ביצה" }, { type: "object" }, new Uint8Array([0xff, 0xd8, 1]))).toEqual({ items: [] });
+    const [url, init] = request.mock.calls[0];
+    expect(String(url)).toContain(GEMINI_MODELS[0]);
+    expect(String(url)).not.toContain("g-test-key");
+    expect((init?.headers as Record<string, string>)["x-goog-api-key"]).toBe("g-test-key");
+    const body = JSON.parse(String(init?.body));
+    expect(body.contents[0].parts[1].inline_data.mime_type).toBe("image/jpeg");
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+  });
+  it("tries the next Gemini model when the first is out of quota, and logs without the key", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { status: "RESOURCE_EXHAUSTED", message: "quota" } }), { status: 429 }))
+      .mockResolvedValueOnce(answer('{"ok":true}'));
+    const provider = createProvider((k) => (k === "GEMINI_API_KEY" ? "g-test-key" : env(k)), request);
+    expect(await provider.gemini("Estimate", {}, {})).toEqual({ ok: true });
+    expect(String(request.mock.calls[1][0])).toContain(GEMINI_MODELS[1]);
+    expect(JSON.stringify(errors.mock.calls)).toContain("RESOURCE_EXHAUSTED");
+    expect(JSON.stringify(errors.mock.calls)).not.toContain("g-test-key");
+    errors.mockRestore();
+  });
+  it("says so when no key is set, without a request", async () => {
+    const request = vi.fn<typeof fetch>();
+    await expect(createProvider(env, request).gemini("Estimate", {}, {})).rejects.toThrow("gemini_unavailable");
+    expect(request).not.toHaveBeenCalled();
+  });
+  it("fails as a provider failure when every Gemini model failed", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const request = vi.fn<typeof fetch>(async () => new Response("{}", { status: 503 }));
+    await expect(createProvider((k) => (k === "GEMINI_API_KEY" ? "k" : env(k)), request).gemini("E", {}, {})).rejects.toThrow("provider_failed");
+    expect(request).toHaveBeenCalledTimes(GEMINI_MODELS.length);
+    errors.mockRestore();
   });
 });

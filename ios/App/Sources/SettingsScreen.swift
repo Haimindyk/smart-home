@@ -94,6 +94,12 @@ struct SettingsScreen: View {
                                 Text("נשלח ל־\(AIDisclosure.wellnessRecipient): \(AIDisclosure.wellnessData)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
                             }
                         }.disabled(store.busy).accessibilityIdentifier("ai-consent-wellness-toggle")
+                        Toggle(isOn: Binding(get: { store.googleMealConsented }, set: { on in Task { _ = await store.setGoogleMealConsent(on) } })) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("גיבוי לניתוח ארוחות").font(.hb(.subheadline, .semibold))
+                                Text("נשלח ל־\(AIDisclosure.mealBackupRecipient): \(AIDisclosure.mealBackupData)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                            }
+                        }.disabled(store.busy || !store.aiConsented).accessibilityIdentifier("ai-consent-meal-backup-toggle")
                         Toggle(isOn: Binding(get: { store.assistantConsented }, set: { store.setAssistantConsent($0) })) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("העוזר של הבית").font(.hb(.subheadline, .semibold))

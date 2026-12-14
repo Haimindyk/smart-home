@@ -58,6 +58,11 @@ export default function PrivacyPage() {
             משתמשת בו לאימון מודלים.
           </li>
           <li>
+            <strong>גיבוי לניתוח ארוחות: Google LLC (שירות Gemini API).</strong> רק אם אישרת את הגיבוי, וכשהניתוח ב־Cloudflare נכשל,
+            נשלחים ל־Google תמונת הארוחה או התיאור שכתבת לה, בלי נתוני יומן או פעילות. Google מעבדת אותם לפי תנאי Gemini API, ובשירות
+            החינמי עשויה להשתמש בהם גם לשיפור המוצרים שלה. אפשר לכבות את הגיבוי בהגדרות.
+          </li>
+          <li>
             <strong>העוזר של הבית: Google LLC (שירות Gemini API).</strong> נשלחים ההודעה שכתבת לעוזר ותמונה אם צירפת, יחד עם מידע
             הבית שהעוזר צריך כדי לענות: שמות בני הבית, משימות, רשימות קניות, מטלות, אירועים בלוח השנה והערות משפחתיות. Google מעבדת את
             המידע לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בו גם לשיפור המוצרים שלה.
@@ -94,7 +99,8 @@ export default function PrivacyPage() {
           Some features share personal data with third-party AI services, only after the app shows you what is sent and to whom and
           you agree: meal analysis and the coach send meal photos or descriptions, your coach messages and the relevant diary and
           activity data (meals, goals, workouts, weight, age, steps, heart rate, sleep) to Cloudflare, Inc. (Cloudflare Workers AI),
-          which does not use it to train models; the household assistant sends your message, any attached photo and the household
+          which does not use it to train models; if you allow the meal analysis backup and Cloudflare cannot analyse a meal, only
+          that meal&apos;s photo or description is also sent to Google LLC (Gemini API); the household assistant sends your message, any attached photo and the household
           context it needs (member names, tasks, lists, chores, events, family notes) to Google LLC (Gemini API), which processes it
           under the Gemini API terms and, on the free tier, may use it to improve its products. PINs, passwords and account details
           are never sent, and nothing is used for ads. You can withdraw either consent at any time in Settings. Barcode lookups send
