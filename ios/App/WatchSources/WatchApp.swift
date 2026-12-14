@@ -33,6 +33,9 @@ final class WatchModel: ObservableObject {
     @Published private(set) var added: [WatchHousehold.Item] = []
 
     private let backend: Backend?
+    /// The App Review demo (the same 8-digit code as on the iPhone): sample pages kept on the watch, nothing sent.
+    static let demoCode = "31415926"
+    private var demo = false
     private var session: Session?
     /// Top-level, non-note task rows (open and done): what the lists show and where a new item goes.
     private var taskRows: [JSONValue] = []
@@ -62,6 +65,8 @@ final class WatchModel: ObservableObject {
     }
     /// Signs in with the member's 4-digit code. Returns a message to show, or nil on success.
     func signIn(pin: String) async -> String? {
+        if pin == Self.demoCode { loadDemo(); return nil }
+        guard pin.count == 4 else { return "הקוד הוא 4 ספרות." }
         guard let backend else { return "האפליקציה לא מוגדרת לחיבור לשרת." }
         do {
             let new = try await backend.login(pin: pin, client: "watch")
@@ -83,7 +88,7 @@ final class WatchModel: ObservableObject {
         endSession()
     }
     private func endSession() {
-        session = nil; summary = nil; household = nil; taskRows = []; ticked = []; added = []; pendingWater = 0; error = nil
+        demo = false; session = nil; summary = nil; household = nil; taskRows = []; ticked = []; added = []; pendingWater = 0; error = nil
         try? FileManager.default.removeItem(at: cacheURL)
         phase = .signedOut
     }
@@ -142,10 +147,12 @@ final class WatchModel: ObservableObject {
 
     func tick(_ item: WatchHousehold.Item) {
         ticked.insert(item.id); feedback += 1
+        if demo { return }
         Task { if await !setDone(item.id, true) { ticked.remove(item.id) } }
     }
     func undoTick(_ item: WatchHousehold.Item) {
         ticked.remove(item.id)
+        if demo { return }
         Task { if await !setDone(item.id, false) { ticked.insert(item.id) } }
     }
     private func setDone(_ id: String, _ done: Bool) async -> Bool {
@@ -162,6 +169,7 @@ final class WatchModel: ObservableObject {
     }
     func add(_ title: String, to sectionID: String) {
         guard let clean = WatchHousehold.validTitle(title), let section = household?.sections.first(where: { $0.id == sectionID }) else { return }
+        if demo { added.append(.init(id: UUID().uuidString.lowercased(), sectionID: sectionID, title: clean, mine: true)); feedback += 1; return }
         let inSection = taskRows.filter { $0["section_id"].stringValue == sectionID }
         // As on the iPhone: a shopping item already on the list isn't added twice, and one already bought comes back.
         if section.kind == "shopping", let existing = inSection.first(where: { Self.fold($0["title"].stringValue ?? "") == Self.fold(clean) }),
@@ -196,6 +204,7 @@ final class WatchModel: ObservableObject {
         }
     }
     func addWater(_ ml: Int) {
+        if demo { pendingWater += ml; feedback += 1; return }
         guard let backend, let session, WatchSummary.validWater(ml) != nil else { return }
         let date = Self.dateKey(Date(), zone: timeZone)
         pendingWater += ml; feedback += 1
@@ -296,9 +305,8 @@ final class WatchModel: ObservableObject {
         if cache.summary?.date == Self.dateKey(Date(), zone: timeZone) { summary = cache.summary }
     }
 
-#if DEBUG
     private func loadDemo() {
-        phase = .signedIn
+        demo = true; phase = .signedIn; error = nil
         summary = WatchSummary(date: "2026-11-17", kcalConsumed: 1240, kcalTarget: 1800, waterML: 750, waterTarget: 2000, steps: 6420, updatedAt: Date())
         household = WatchHousehold(
             sections: [.init(id: "a0000000-0000-4000-8000-000000000001", name: "משימות בית", emoji: "🏠", kind: "tasks"), .init(id: "a0000000-0000-4000-8000-000000000002", name: "קניות", emoji: "🛒", kind: "shopping")],
@@ -308,5 +316,4 @@ final class WatchModel: ObservableObject {
             protein: 69, proteinTarget: 130,
             workouts: [.init(id: "w1", name: "אימון A – חזה וגב", date: "2026-11-16", minutes: 52, sets: 18, active: false)], updatedAt: Date())
     }
-#endif
 }
