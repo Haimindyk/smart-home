@@ -1,4 +1,5 @@
 require "base64"
+require "time"
 # App Store Connect API-key auth (no Apple ID/2FA in CI). Signing is automatic
 # (Xcode-managed). Same pattern as haimindyk/bruto-neto's ios-app/fastlane.
 default_platform(:ios)
@@ -187,17 +188,19 @@ platform :ios do
     version = File.read(File.expand_path("../App/project.yml", Dir.pwd))[/MARKETING_VERSION:\s*'([^']+)'/, 1]
     app = Spaceship::ConnectAPI::App.find(CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier))
     UI.user_error!("The app is not in App Store Connect yet") unless app
-    # A merge that raises the version uploads its first build in a parallel workflow, so wait for it to be processed.
+    # The merge that asks for the submission uploads its own build in a parallel workflow: wait for a build uploaded
+    # after that merge was made, so the submission carries every change merged so far, not an earlier build.
+    merged_at = Time.parse(sh("git log -1 --format=%cI", log: false).strip)
     build = nil
-    deadline = Time.now + 45 * 60
+    deadline = Time.now + 80 * 60
     loop do
       builds = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: version, sort: "-uploadedDate", limit: 20)
-      build = builds.find(&:processed?)
+      build = builds.find { |b| b.processed? && Time.parse(b.uploaded_date) >= merged_at }
       break if build || Time.now > deadline
-      UI.message("No processed build of #{version} yet; checking again in a minute")
+      UI.message("No processed build of #{version} from this merge yet; checking again in a minute")
       sleep(60)
     end
-    UI.user_error!("No processed build of #{version} in App Store Connect yet") unless build
+    UI.user_error!("No processed build of #{version} from this merge in App Store Connect yet") unless build
     UI.message("Submitting #{version} (#{build.version}) for App Review")
 
     upload_to_app_store(

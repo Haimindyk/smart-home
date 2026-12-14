@@ -128,7 +128,7 @@ jobs:
     if: needs.upload.outputs.submit == 'true'
     runs-on: macos-15
     environment: beta
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - uses: ruby/setup-ruby@v1
