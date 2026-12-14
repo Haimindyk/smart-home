@@ -78,9 +78,10 @@ Deno.serve(async (req) => {
       return json({ error: "not_configured" });
     }
     if (!member) return json({ error: "invalid_pin" });
-    // One sign-in per code on each kind of client (20261213120000_single_sign_in.sql): the iPhone app and the
-    // website. Apps that do not say which they are (earlier versions) are the iPhone app.
-    const platform = input.client === "web" ? "web" : "ios";
+    // One sign-in per code on each kind of client (20261213120000_single_sign_in.sql, 20261214120000_watch_sign_in.sql):
+    // the iPhone app, the Apple Watch app and the website. Apps that do not say which they are (earlier versions) are
+    // the iPhone app.
+    const platform = input.client === "web" ? "web" : input.client === "watch" ? "watch" : "ios";
     const { data: taken, error: takenError } = await admin.rpc("pin_login_slot_taken", {
       p_member: member.id,
       p_platform: platform,

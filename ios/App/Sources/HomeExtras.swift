@@ -223,11 +223,9 @@ struct MembersSheet: View {
         guard let signIns = home.signIns else { return nil }
         let places = signIns[m.id] ?? []
         if places.isEmpty { return "לא מחובר" }
-        switch (places.contains("ios"), places.contains("web")) {
-        case (true, true): return "מחובר באייפון ובאתר"
-        case (true, false): return "מחובר באייפון"
-        default: return "מחובר באתר"
-        }
+        let names = [("ios", "באייפון"), ("watch", "בשעון"), ("web", "באתר")].filter { places.contains($0.0) }.map(\.1)
+        guard let last = names.last else { return "לא מחובר" }
+        return "מחובר " + (names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " ו" + last)
     }
     var body: some View {
         NavigationStack {

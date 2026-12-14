@@ -1,9 +1,23 @@
 import SwiftUI
 
-/// Three pages, swiped sideways: the household lists (view, tick, add), health today (calories left, water, meals)
-/// and workouts.
-struct WatchHome: View {
+/// Sign-in first; then three pages, swiped sideways: the household lists (view, tick, add), health today (calories
+/// left, water, meals) and workouts.
+struct WatchRoot: View {
     @EnvironmentObject private var model: WatchModel
+    @Environment(\.scenePhase) private var scenePhase
+    var body: some View {
+        Group {
+            switch model.phase {
+            case .starting: ProgressView()
+            case .signedOut: WatchSignIn()
+            case .signedIn: WatchHome()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await model.refreshIfStale() } } }
+    }
+}
+
+struct WatchHome: View {
     var body: some View {
         TabView {
             WatchListsPage().tag(0)
@@ -14,12 +28,68 @@ struct WatchHome: View {
     }
 }
 
-/// Shown until the iPhone has sent its first update.
+/// The member's 4-digit code, as on the iPhone. The watch keeps its own sign-in.
+private struct WatchSignIn: View {
+    @EnvironmentObject private var model: WatchModel
+    @State private var pin = ""
+    @State private var message: String?
+    @State private var busy = false
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                Text("הקוד האישי שלך").font(.footnote.weight(.semibold))
+                HStack(spacing: 10) {
+                    ForEach(0..<4, id: \.self) { i in Circle().fill(i < pin.count ? Color.primary : Color.secondary.opacity(0.35)).frame(width: 9, height: 9) }
+                }
+                .environment(\.layoutDirection, .leftToRight)
+                .accessibilityElement().accessibilityLabel("הוקלדו \(pin.count) מתוך 4 ספרות")
+                if busy { ProgressView().frame(height: 20) }
+                if let message { Text(message).font(.caption2).foregroundStyle(.red).multilineTextAlignment(.center) }
+                Grid(horizontalSpacing: 4, verticalSpacing: 4) {
+                    ForEach([["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]], id: \.self) { row in
+                        GridRow { ForEach(row, id: \.self) { digit in key(digit) } }
+                    }
+                    GridRow {
+                        Color.clear.frame(height: 1)
+                        key("0")
+                        Button { if !pin.isEmpty { pin.removeLast() } } label: { Image(systemName: "delete.left") }
+                            .accessibilityLabel("מחיקה")
+                    }
+                }
+                .environment(\.layoutDirection, .leftToRight)
+                .buttonStyle(.bordered)
+                .disabled(busy)
+            }
+        }
+    }
+    private func key(_ digit: String) -> some View {
+        Button(digit) {
+            guard pin.count < 4 else { return }
+            pin += digit; message = nil
+            if pin.count == 4 { submit() }
+        }
+        .font(.body.monospacedDigit())
+        .accessibilityIdentifier("watch-pin-\(digit)")
+    }
+    private func submit() {
+        busy = true
+        Task {
+            let result = await model.signIn(pin: pin)
+            busy = false; pin = ""; message = result
+        }
+    }
+}
+
+/// Shown while the first load is on its way, or why it failed.
 private struct WatchWaiting: View {
+    @EnvironmentObject private var model: WatchModel
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: "iphone").font(.largeTitle).foregroundStyle(.secondary)
-            Text("פתח את האפליקציה באייפון כדי לסנכרן").multilineTextAlignment(.center).font(.footnote)
+            if let error = model.error {
+                Image(systemName: "wifi.exclamationmark").font(.title2).foregroundStyle(.secondary)
+                Text(error).multilineTextAlignment(.center).font(.footnote)
+                Button("נסו שוב") { Task { await model.refresh() } }
+            } else { ProgressView() }
         }.padding()
     }
 }
@@ -28,11 +98,13 @@ private struct WatchWaiting: View {
 
 private struct WatchListsPage: View {
     @EnvironmentObject private var model: WatchModel
+    @State private var confirmSignOut = false
     var body: some View {
         NavigationStack {
             Group {
                 if let household = model.household {
                     List {
+                        if let error = model.error { Text(error).font(.caption2).foregroundStyle(.orange) }
                         if household.sections.isEmpty { Text("אין רשימות").foregroundStyle(.secondary) }
                         ForEach(household.sections) { section in
                             NavigationLink(value: section.id) {
@@ -44,6 +116,13 @@ private struct WatchListsPage: View {
                                 }
                             }
                         }
+                        Section {
+                            Button("התנתקות", role: .destructive) { confirmSignOut = true }.font(.footnote)
+                        }
+                    }
+                    .refreshable { await model.refresh() }
+                    .confirmationDialog("להתנתק מהשעון?", isPresented: $confirmSignOut) {
+                        Button("התנתקות", role: .destructive) { Task { await model.signOut() } }
                     }
                     .navigationDestination(for: String.self) { id in
                         if let section = household.sections.first(where: { $0.id == id }) { WatchSectionScreen(section: section) }
@@ -118,7 +197,9 @@ private struct WatchHealthPage: View {
                         Text("עודכן " + s.updatedAt.formatted(.relative(presentation: .named))).font(.caption2).foregroundStyle(.secondary)
                     }.padding(.horizontal, 4)
                 } else { WatchWaiting() }
-            }.navigationTitle("בריאות")
+            }
+            .refreshable { await model.refresh() }
+            .navigationTitle("בריאות")
         }
     }
     private func calories(_ s: WatchSummary) -> some View {
@@ -189,6 +270,7 @@ private struct WatchWorkoutsPage: View {
                             }.padding(.vertical, 2)
                         }
                     }
+                    .refreshable { await model.refresh() }
                 } else { WatchWaiting() }
             }.navigationTitle("אימונים")
         }
