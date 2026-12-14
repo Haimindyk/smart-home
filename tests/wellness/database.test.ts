@@ -47,7 +47,7 @@ const claim = async (
   fp = fingerprint,
 ) =>
   (
-    await db.query<{ result: { state: string } }>(
+    await db.query<{ result: { state: string; cloudflare?: boolean } }>(
       "select public.wellness_claim_job($1,$2,$3,$4) result",
       [id, who, kind, fp],
     )
@@ -129,6 +129,15 @@ beforeAll(async () => {
       "utf8",
     ),
   );
+  await db.exec(
+    readFileSync(
+      new URL(
+        "../../supabase/migrations/20261214130000_meal_analysis_always.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
 }, 30000);
 afterAll(async () => db?.close());
 beforeEach(async () => {
@@ -165,19 +174,32 @@ describe("real Postgres quota, authorization and transactional proposals", () =>
       claim(id, owner, "nutrition_text", "b".repeat(64)),
     ).rejects.toThrow("request_conflict");
   });
-  it("enforces per-user and account-wide free compute reservations", async () => {
-    for (let i = 0; i < 20; i++) {
+  it("enforces the per-user daily limit for typed meals", async () => {
+    for (let i = 0; i < 60; i++) {
       const id = crypto.randomUUID();
       expect((await claim(id)).state).toBe("claimed");
       await complete(id);
     }
     expect((await claim(crypto.randomUUID())).state).toBe("quota");
+  });
+  it("goes on with meal analysis without Cloudflare once the shared allowance is used up", async () => {
+    expect((await claim(crypto.randomUUID())).cloudflare).toBe(true);
+    await db.exec("truncate public.wellness_ai_jobs cascade");
     await db.exec(
       "update private.wellness_ai_daily_usage set reserved_neurons=7900",
     );
-    expect((await claim(crypto.randomUUID(), other)).state).toBe("quota");
+    const meal = await claim(crypto.randomUUID(), other);
+    expect(meal.state).toBe("claimed");
+    expect(meal.cloudflare).toBe(false);
+    const usage = await db.query<{ total: number }>(
+      "select sum(reserved_neurons)::int total from private.wellness_ai_daily_usage",
+    );
+    expect(usage.rows[0].total).toBe(7900);
+    expect(
+      (await claim(crypto.randomUUID(), crypto.randomUUID(), "coach")).state,
+    ).toBe("quota");
   });
-  it("allows at most two active jobs globally and one per owner", async () => {
+  it("allows one active job per owner", async () => {
     await claim(crypto.randomUUID());
     expect((await claim(crypto.randomUUID())).state).toBe("busy");
     expect((await claim(crypto.randomUUID(), other)).state).toBe("claimed");

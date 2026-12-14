@@ -352,6 +352,8 @@ export async function handleWellness(req: Request, env: Environment) {
       });
     if (claim?.state !== "claimed") throw new Error("failed");
     claimed = { admin, id, owner: user.id };
+    // The day's shared Cloudflare allowance is used up: a meal is still analysed, with Gemini only.
+    const cloudflareAllowed = claim?.cloudflare !== false;
     let result: Record<string, unknown>;
     if (input.action === "correct_meal") {
       const context = correctionContext(correctionMeal.data.items);
@@ -457,7 +459,7 @@ export async function handleWellness(req: Request, env: Environment) {
         if (first) return first;
         // A photo the vision models cannot read still ends in the diary (from the description, or as a general
         // estimate below), so their failure is not the end of the analysis.
-        if (photo && photoPerformance && left() > 20000) {
+        if (cloudflareAllowed && photo && photoPerformance && left() > 20000) {
           const image = photo;
           try {
             visualObservations = await photoPerformance.measure(
@@ -492,7 +494,7 @@ export async function handleWellness(req: Request, env: Environment) {
         const typed = imagePath
           ? [description.trim(), visualObservations ? `מה שנראה בתמונה: ${visualObservations.slice(0, 2000)}` : ""].filter(Boolean).join("\n")
           : description;
-        const estimated = typed.trim() ? await fromText(typed) : null;
+        const estimated = cloudflareAllowed && typed.trim() ? await fromText(typed) : null;
         if (estimated) return estimated;
         return { raw: {} as unknown, estimate: genericMealEstimate(description, !!imagePath) };
       };
