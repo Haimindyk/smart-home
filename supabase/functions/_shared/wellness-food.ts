@@ -272,6 +272,32 @@ export function textMealRetrySchema() {
   return { ...schema, properties: { ...schema.properties, items: { ...schema.properties.items, minItems: 1 } } };
 }
 
+/**
+ * The last resort when every model failed or found nothing: the meal is still logged, as one clearly marked general
+ * estimate of an average meal (about 600 kcal) that the person corrects in the diary. A failed analysis must never
+ * leave the person with nothing.
+ */
+export function genericMealEstimate(description: string, fromPhoto: boolean): NutritionEstimate {
+  const words = description.replace(/\s+/g, " ").trim().slice(0, 80);
+  return {
+    items: [
+      {
+        name: words ? `ארוחה: ${words}` : fromPhoto ? "ארוחה מהתמונה" : "ארוחה",
+        quantity: 400,
+        quantityLow: 250,
+        quantityHigh: 600,
+        basis: "g",
+        per100: { kcal: 150, protein: 8, carbs: 16, fat: 6, fiber: null, sugar: null, saturatedFat: null, sodium: null },
+        source: "ai",
+        assumption:
+          "לא הצלחנו לפרק את הארוחה לרכיבים, אז נרשמה הערכה כללית של ארוחה ממוצעת (כ־600 קלוריות). כדאי לתקן את הרכיבים והכמויות ביומן.",
+      },
+    ],
+    needsClarification: false,
+    question: "",
+  };
+}
+
 /** Text mode never blocks on a question once foods were estimated; the assumptions travel with the items. */
 export function settleTextEstimate(estimate: NutritionEstimate): NutritionEstimate {
   if (!estimate.items.length) return estimate;

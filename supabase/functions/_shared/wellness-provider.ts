@@ -4,6 +4,7 @@ export const MODELS = {
   vision: "@cf/meta/llama-3.2-11b-vision-instruct",
   // Tried when the vision model above fails (it takes the image as a chat message, not a raw field).
   visionFallback: "@cf/meta/llama-4-scout-17b-16e-instruct",
+  visionLast: "@cf/google/gemma-3-12b-it",
   text: "@cf/qwen/qwen3-30b-a3b-fp8",
   mealText: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   image: "@cf/black-forest-labs/flux-1-schnell",
@@ -123,6 +124,8 @@ export function createProvider(
       task: OwnedTask = "nutrition_text",
       schema?: Record<string, unknown>,
       mealNormalization = false,
+      /** Another free hosted model to use first (a later attempt after the usual one failed). */
+      model?: string,
     ) {
       const user = JSON.stringify(input);
       if (user.length > 24000) throw new Error("invalid_input");
@@ -131,6 +134,7 @@ export function createProvider(
       const own = ownModel(task, env);
       const primary =
         own?.cloudflareModel ??
+        model ??
         (mealNormalization ? MODELS.mealText : MODELS.text);
       const body = {
           ...(own ? { lora: own.lora } : {}),
@@ -183,23 +187,25 @@ export function createProvider(
         // Quota errors and owned adapters never fall back.
         if (own || (error as Error).message !== "provider_failed") throw error;
         const type = image[0] === 0x89 ? "image/png" : image[0] === 0x52 ? "image/webp" : "image/jpeg";
-        r = await run(
-          MODELS.visionFallback,
-          {
-            messages: [
-              {
-                role: "user",
-                content: [
-                  { type: "text", text: prompt },
-                  { type: "image_url", image_url: { url: `data:${type};base64,${base64}` } },
-                ],
-              },
-            ],
-            temperature: 0.1,
-            max_tokens: 1400,
-          },
-          60000,
-        );
+        const chat = {
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                { type: "image_url", image_url: { url: `data:${type};base64,${base64}` } },
+              ],
+            },
+          ],
+          temperature: 0.1,
+          max_tokens: 1400,
+        };
+        try {
+          r = await run(MODELS.visionFallback, chat, 60000);
+        } catch (second) {
+          if ((second as Error).message !== "provider_failed") throw second;
+          r = await run(MODELS.visionLast, chat, 60000);
+        }
       }
       return textOf(r);
     },

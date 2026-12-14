@@ -139,6 +139,21 @@ describe("vision fallback", () => {
     expect(logged).not.toContain("test-only");
     errors.mockRestore();
   });
+  it("tries a third vision model when the second fails too", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const request = vi.fn<typeof fetch>(async (url) =>
+      String(url).includes(MODELS.visionLast)
+        ? new Response(JSON.stringify({ success: true, result: { response: "soup" } }))
+        : new Response("{}", { status: 500 }),
+    );
+    expect(await createProvider(env, request).vision(new Uint8Array([0xff, 0xd8]), "x")).toBe("soup");
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+  it("uses a given model first for a later text attempt", async () => {
+    const request = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ success: true, result: { response: '{"items":[]}' } })));
+    await createProvider(env, request).structured("x", {}, 100, "nutrition_text", undefined, false, MODELS.mealText);
+    expect(String(request.mock.calls[0][0])).toContain(MODELS.mealText);
+  });
   it("does not fall back on a rate limit", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const request = vi.fn<typeof fetch>(async () => new Response("{}", { status: 429 }));

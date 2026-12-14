@@ -2,6 +2,7 @@ import { body, cors, failure, json, requireUser } from "./health-http.ts";
 import {
   createProvider,
   configured,
+  MODELS,
   type Environment,
 } from "./wellness-provider.ts";
 import {
@@ -42,6 +43,7 @@ import {
   settleTextEstimate,
   textMealRetryInstruction,
   textMealRetrySchema,
+  genericMealEstimate,
   nutritionSchema,
   observationPrompt,
   recipeAwareMealPrompt,
@@ -372,6 +374,7 @@ export async function handleWellness(req: Request, env: Environment) {
         analysisId: id,
       };
     } else if (input.action === "nutrition") {
+      const analysisStarted = Date.now();
       let visualObservations = "";
       if (imagePath) {
         photoProvenance = provider.provenance("nutrition_photo");
@@ -391,50 +394,72 @@ export async function handleWellness(req: Request, env: Environment) {
           }
           return new Uint8Array(await file.arrayBuffer());
         });
-        visualObservations = await photoPerformance.measure(
-          "vision",
-          () => provider.vision(image, observationPrompt),
-        );
-      }
-      const normalize = async () => {
-        let raw = await provider.structured(
-          imagePath
-            ? recipeAwareMealPrompt +
-              "\nSchema: " +
-              JSON.stringify(compactMealSchema())
-            : textMealPrompt,
-          { mode, description, ...(imagePath ? { visualObservations } : {}) },
-          imagePath ? 1800 : 2500,
-          "nutrition_text",
-          imagePath ? compactMealSchema() : nutritionSchema(),
-          !!imagePath,
-        );
-        if (imagePath) {
-          const estimate = normalizeCompactMeal(raw, input.automatic === true, {
-            visualObservations,
-            description,
-          });
-          return { raw, estimate };
-        }
-        // A typed meal is logged, not discussed: when the first pass found nothing to estimate, try once more with
-        // an explicit instruction to estimate, and never hand a question back to the person.
-        let estimate = settleTextEstimate(normalizeFoodEstimate(raw));
-        if (!estimate.items.length && description.trim()) {
-          raw = await provider.structured(
-            `${textMealPrompt}\n${textMealRetryInstruction}`,
-            { mode, description },
-            2500,
-            "nutrition_text",
-            textMealRetrySchema(),
-            false,
+        // A photo the vision models cannot read still ends in the diary (from the description, or as a general
+        // estimate below), so their failure is not the end of the analysis.
+        try {
+          visualObservations = await photoPerformance.measure(
+            "vision",
+            () => within(55000, provider.vision(image, observationPrompt)),
           );
-          estimate = settleTextEstimate(normalizeFoodEstimate(raw));
+        } catch (error) {
+          if ((error as Error).message === "not_configured") throw error;
+          visualObservations = "";
         }
-        if (!estimate.items.length) {
-          estimate = { ...estimate, needsClarification: false, question: "" };
-          if (raw && typeof raw === "object") Object.assign(raw as Record<string, unknown>, { needsClarification: false, question: "" });
+      }
+      // Every typed meal and every photo ends with something in the diary. Each step that fails or finds nothing hands
+      // over to the next: the usual model, a second pass that must return a food, another free model, and finally a
+      // clearly marked general estimate that the person corrects. Only a missing configuration stops it.
+      // The app waits up to 120 s for an answer: the whole chain stays inside about 100 s.
+      const budgetEnds = analysisStarted + 100000;
+      const left = () => budgetEnds - Date.now();
+      const stopOn = (error: unknown) => {
+        if ((error as Error).message === "not_configured") throw error;
+      };
+      const fromText = async (text: string) => {
+        const attempts: [string, Record<string, unknown>, string | undefined][] = [
+          [textMealPrompt, nutritionSchema(), undefined],
+          [`${textMealPrompt}\n${textMealRetryInstruction}`, textMealRetrySchema(), undefined],
+          [`${textMealPrompt}\n${textMealRetryInstruction}`, textMealRetrySchema(), MODELS.mealText],
+        ];
+        for (const [prompt, schema, model] of attempts) {
+          if (left() < 8000) break;
+          try {
+            const raw = await within(Math.min(35000, left() - 5000), provider.structured(prompt, { mode: "text", description: text }, 2500, "nutrition_text", schema, false, model));
+            const estimate = settleTextEstimate(normalizeFoodEstimate(raw));
+            if (estimate.items.length) return { raw: raw as unknown, estimate };
+          } catch (error) {
+            stopOn(error);
+          }
         }
-        return { raw, estimate };
+        return null;
+      };
+      const normalize = async () => {
+        if (imagePath && visualObservations) {
+          try {
+            const raw = await within(Math.max(5000, Math.min(45000, left() - 30000)), provider.structured(
+              recipeAwareMealPrompt + "\nSchema: " + JSON.stringify(compactMealSchema()),
+              { mode, description, visualObservations },
+              1800,
+              "nutrition_text",
+              compactMealSchema(),
+              true,
+            ));
+            const estimate = normalizeCompactMeal(raw, input.automatic === true, {
+              visualObservations,
+              description,
+            });
+            if (estimate.items.length) return { raw: raw as unknown, estimate };
+          } catch (error) {
+            stopOn(error);
+          }
+        }
+        // A photo whose foods could not be estimated: what the person wrote and what the vision model saw, as text.
+        const typed = imagePath
+          ? [description.trim(), visualObservations ? `מה שנראה בתמונה: ${visualObservations.slice(0, 2000)}` : ""].filter(Boolean).join("\n")
+          : description;
+        const estimated = typed.trim() ? await fromText(typed) : null;
+        if (estimated) return estimated;
+        return { raw: {} as unknown, estimate: genericMealEstimate(description, !!imagePath) };
       };
       const { raw, estimate } = photoPerformance
         ? await photoPerformance.measure("normalization", normalize)
@@ -707,4 +732,13 @@ export async function handleWellness(req: Request, env: Environment) {
       );
     return failure(e);
   }
+}
+
+/** Gives up on a model call after `ms` (as a provider failure), so a slow model cannot use up the whole wait. */
+function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("provider_failed")), Math.max(1000, ms));
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }

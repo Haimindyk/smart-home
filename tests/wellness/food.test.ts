@@ -8,6 +8,7 @@ import {
   settleTextEstimate,
   textMealPrompt,
   textMealRetrySchema,
+  genericMealEstimate,
 } from "../../supabase/functions/_shared/wellness-food";
 import { openFoodFactsProduct } from "../../supabase/functions/_shared/food-product";
 import { foodFromPrintedLabel } from "../../src/lib/health/product-label";
@@ -400,6 +401,16 @@ describe("typed meal descriptions", () => {
     expect(schema.properties.items.minItems).toBe(1);
     expect(schema.properties.items.maxItems).toBe(20);
     expect(schema.required).toContain("items");
+  });
+  it("falls back to a valid, clearly marked general estimate when nothing else worked", () => {
+    const typed = genericMealEstimate("  שתי פרוסות לחם עם נקניק  ", false);
+    const parsed = normalizeFoodEstimate({ ...typed, items: typed.items.map((i) => ({ ...i, quantityUnit: "g" })) });
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.items[0].name).toBe("ארוחה: שתי פרוסות לחם עם נקניק");
+    expect(parsed.items[0].quantity * parsed.items[0].per100.kcal / 100).toBe(600);
+    expect(parsed.items[0].assumption).toContain("הערכה כללית");
+    expect(typed.needsClarification).toBe(false);
+    expect(genericMealEstimate("", true).items[0].name).toBe("ארוחה מהתמונה");
   });
   it("tells the model to assume typical portions instead of asking", () => {
     expect(textMealPrompt).toContain("typical adult portion");
