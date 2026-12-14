@@ -57,11 +57,13 @@ struct RootShell: View {
         .onChange(of: tab) { _, _ in offerHealthSetup() }
         .onChange(of: store.diaryLoaded) { _, _ in offerHealthSetup() }
         .fullScreenCover(isPresented: $healthSetup, onDismiss: offerWatchInstall) { ProfileGoalsSheet(firstRun: true).environmentObject(store) }
-        // An Apple Watch is paired but the app isn't on it: after each update, once, point to where it is installed.
+        // An Apple Watch is paired but the app isn't on it: after each update, once, point to where it is installed
+        // (until the person asks not to be reminded again).
         .onChange(of: watch.link) { _, _ in offerWatchInstall() }
         .alert("להתקין את K&H בשעון?", isPresented: $watchInstall) {
             Button("לאפליקציית Watch") { if let url = URL(string: "itms-watchs://") { UIApplication.shared.open(url) } }
             Button("אחר כך", role: .cancel) {}
+            Button("אל תזכירו לי יותר") { UserDefaults.standard.set(true, forKey: Self.watchPromptNeverKey) }
         } message: {
             Text("האפליקציה בשעון מציגה את הרשימות, מים, ארוחות ואימונים, ועובדת גם בלי האייפון. באפליקציית Watch גוללים ל״אפליקציות זמינות״ ומקישים ״התקן״ ליד K&H.")
         }
@@ -140,10 +142,11 @@ struct RootShell: View {
         shellSheet = .chat(target)
     }
     private static let watchPromptKey = "watchInstallPromptVersion"
+    private static let watchPromptNeverKey = "watchInstallPromptNever"
     private func offerWatchInstall() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         guard watch.link == .paired, !onboarding, !aiPrompt, !healthSetup, !watchInstall,
-              UserDefaults.standard.string(forKey: Self.watchPromptKey) != version,
+              UserDefaults.standard.string(forKey: Self.watchPromptKey) != version, !UserDefaults.standard.bool(forKey: Self.watchPromptNeverKey),
               !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-test") }) else { return }
         UserDefaults.standard.set(version, forKey: Self.watchPromptKey)
         watchInstall = true
