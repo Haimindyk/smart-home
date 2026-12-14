@@ -4,3 +4,4 @@
 2026-12-08: resubmission of build 49 after Guidelines 5.1.1(i)/5.1.2(i) (AI consent at first launch, named recipients, privacy policy)
 2026-12-13: resubmission with the newest build (insights, automatic workout import, install page, shopping chat, fixes)
 2026-12-13: version 1.1 (1.0 approved and live), submitted with automatic release
+2026-12-14: version 1.1.1 (1.1 review finished), the newest build with automatic release
