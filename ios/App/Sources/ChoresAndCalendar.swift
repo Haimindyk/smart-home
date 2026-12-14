@@ -37,14 +37,14 @@ struct ChorePanelBody: View {
                 let s = status(chore)
                 let isDue = (chore.nextDue ?? .distantFuture) <= Date()
                 HStack(spacing: 8) {
-                    Button { Task { await home.complete(chore) } } label: {
+                    Button { guard !SwipeGuard.justSwiped else { return }; Task { await home.complete(chore) } } label: {
                         Image(systemName: "checkmark").font(.system(size: 15, weight: .bold)).frame(width: 36, height: 36)
                             .foregroundStyle(isDue ? Color.wellnessOnPrimary : Color.wellnessInk)
                             .background(isDue ? Color.wellnessPrimary : Color.clear, in: Circle())
                             .overlay(Circle().strokeBorder(isDue ? Color.clear : Color.wellnessHairline, lineWidth: 1.5))
                             .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(PressableStyle()).sensoryFeedback(.success, trigger: chore.nextDue).accessibilityLabel("סמן \(chore.title) כבוצע").accessibilityIdentifier("chore-complete-\(chore.id)")
-                    Button { editing = chore } label: {
+                    Button { guard !SwipeGuard.justSwiped else { return }; editing = chore } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 if let e = chore.emoji, !e.isEmpty { Text(e).font(.hb(.subheadline)) }

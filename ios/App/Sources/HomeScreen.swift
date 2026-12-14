@@ -460,6 +460,16 @@ struct ProgressBar: View {
     }
 }
 
+/// A sideways swipe on a row must not also count as a tap on it: the row's buttons (open, tick, chat) still receive the
+/// touch when the finger lifts. Swipe gestures mark the time here, and those buttons ignore a tap that ends a swipe.
+enum SwipeGuard {
+    private static var last = Date.distantPast
+    static func mark() { last = Date() }
+    static var justSwiped: Bool { Date().timeIntervalSince(last) < 0.5 }
+    /// Runs `action` only if it isn't the end of a swipe.
+    static func tap(_ action: @escaping () -> Void) -> () -> Void { { if !justSwiped { action() } } }
+}
+
 /// Swipe a row sideways to delete it (the web app's gesture). The row also exposes an accessibility action.
 struct SwipeToDelete: ViewModifier {
     let onDelete: () -> Void
@@ -474,8 +484,10 @@ struct SwipeToDelete: ViewModifier {
             content.background(Color.wellnessCard).offset(x: direction == .rightToLeft ? -dx : dx)
                 .simultaneousGesture(DragGesture(minimumDistance: 28).onChanged { v in
                     guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
+                    SwipeGuard.mark()
                     dx = max(-170, min(170, v.translation.width))
                 }.onEnded { v in
+                    if dx != 0 { SwipeGuard.mark() }
                     if abs(v.translation.width) > 110 { UINotificationFeedbackGenerator().notificationOccurred(.warning); withAnimation(.easeIn(duration: 0.18)) { dx = v.translation.width > 0 ? 500 : -500 }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { onDelete() } }
                     else { withAnimation(.snappy) { dx = 0 } }
                 })
@@ -596,7 +608,7 @@ struct TaskPanelBody: View {
         TaskRow(task: task, depth: depth, notesStyle: notesStyle, childCount: kids, expanded: !collapsed.contains(task.id),
                 onToggleExpand: { withAnimation(.snappy) { if collapsed.contains(task.id) { collapsed.remove(task.id) } else { collapsed.insert(task.id) } } },
                 onAddSubtask: { withAnimation(.snappy) { addingSubFor = addingSubFor == task.id ? nil : task.id; subDraft = "" } },
-                quiet: section.kind == "shopping", onChat: notesStyle ? nil : { chatTask = task }) { editing = task }
+                quiet: section.kind == "shopping", onChat: notesStyle ? nil : SwipeGuard.tap { chatTask = task }, onOpen: SwipeGuard.tap { editing = task })
             .swipeToDelete { Task { await home.delete(task) } }
             .modifier(ReorderDrag(task: task, enabled: depth == 0 && !task.isCompleted))
             .contextMenu {
@@ -664,7 +676,7 @@ struct TaskRow: View {
                             .buttonStyle(.plain).accessibilityLabel(expanded ? "כיווץ תתי־משימות" : "הרחבת תתי־משימות")
                     } else { Color.clear.frame(width: 6, height: 1) }
                 }
-                Button { Task { await home.toggle(task) } } label: { checkbox.frame(width: 40, height: 44).contentShape(Rectangle()) }
+                Button { guard !SwipeGuard.justSwiped else { return }; Task { await home.toggle(task) } } label: { checkbox.frame(width: 40, height: 44).contentShape(Rectangle()) }
                     .buttonStyle(.plain).accessibilityLabel(task.isCompleted ? "בטל סימון \(task.title)" : "סמן \(task.title) כבוצע").accessibilityIdentifier("task-toggle-\(task.id)")
                     .sensoryFeedback(.success, trigger: task.isCompleted) { _, done in done }
             }
