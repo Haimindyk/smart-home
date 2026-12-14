@@ -244,3 +244,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261213130000','security_round_2',array['Applied from reviewed Git merge; see repository migration 20261213130000_security_round_2.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261214120000') as watch_sign_in_applied \gset
+\if :watch_sign_in_applied
+\echo 'Watch sign-in slot already applied.'
+\else
+\ir ../supabase/migrations/20261214120000_watch_sign_in.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261214120000','watch_sign_in',array['Applied from reviewed Git merge; see repository migration 20261214120000_watch_sign_in.sql']);
+\endif

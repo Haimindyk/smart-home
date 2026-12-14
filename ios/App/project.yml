@@ -142,6 +142,10 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
         WKCompanionAppBundleIdentifier: com.haimindyk.smarthome.wellness
+        # The watch app signs in and syncs by itself, straight with the server, without the iPhone nearby.
+        WKRunsIndependentlyOfCompanionApp: true
+        SUPABASE_HOST: $(SUPABASE_HOST)
+        SUPABASE_PUBLIC_KEY: $(SUPABASE_PUBLIC_KEY)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness.watchkitapp
@@ -150,3 +154,5 @@ targets:
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - package: WellnessCore

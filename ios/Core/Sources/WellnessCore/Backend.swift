@@ -78,12 +78,13 @@ public actor Backend {
         catch { throw BackendError.connection }
     }
     private func json(_ data: Data) throws -> JSONValue { try JSONDecoder().decode(JSONValue.self, from: data) }
-    public func login(pin: String) async throws -> Session {
+    /// `client` is "ios" for the iPhone app and "watch" for the Apple Watch app: each has its own sign-in per code.
+    public func login(pin: String, client: String = "ios") async throws -> Session {
         guard pin.count == 4, pin.allSatisfy({ $0.isASCII && $0.isNumber }) else { throw BackendError.invalidPIN }
         generation += 1; let attempt = generation
         refreshTask?.cancel(); refreshTask = nil; refreshAttempt = nil; current = nil
         try vault.clear()
-        let (data, status) = try await raw("/functions/v1/pin-login", method: "POST", body: .object(["pin": .string(pin), "client": .string("ios")]))
+        let (data, status) = try await raw("/functions/v1/pin-login", method: "POST", body: .object(["pin": .string(pin), "client": .string(client == "watch" ? "watch" : "ios")]))
         let result = try json(data)
         if status == 429 || result["error"] == .string("rate_limited") { throw BackendError.rateLimited }
         // The code is already signed in on another iPhone; only the household admin can end that sign-in.

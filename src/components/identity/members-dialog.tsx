@@ -60,10 +60,19 @@ export function MembersDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 
   function signInLabel(memberId: string) {
     const places = signIns?.[memberId] ?? [];
-    if (places.includes("ios") && places.includes("web")) return t("signedInBoth");
-    if (places.includes("ios")) return t("signedInIphone");
-    if (places.includes("web")) return t("signedInWeb");
-    return t("signedOutStatus");
+    const names = (
+      [
+        ["ios", "signedInPlaceIphone"],
+        ["watch", "signedInPlaceWatch"],
+        ["web", "signedInPlaceWeb"],
+      ] as const
+    )
+      .filter(([platform]) => places.includes(platform))
+      .map(([, key]) => t(key));
+    if (names.length === 0) return t("signedOutStatus");
+    const last = names[names.length - 1];
+    const joined = names.length === 1 ? last : names.slice(0, -1).join(", ") + t("listLastJoin") + last;
+    return t("signedInOn").replace("{places}", joined);
   }
 
   async function disconnect(member: Member) {
