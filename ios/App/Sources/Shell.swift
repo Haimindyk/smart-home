@@ -30,6 +30,8 @@ struct RootShell: View {
     @State private var addingEvent = false
     @State private var aiPrompt = false
     @State private var healthSetup = false
+    @State private var watchInstall = false
+    @ObservedObject private var watch = PhoneConnectivity.shared
     @StateObject private var network = NetworkMonitor()
     @ObservedObject private var analysis = MealAnalysisCenter.shared
     @Namespace private var pill
@@ -50,11 +52,19 @@ struct RootShell: View {
         // Then, once per install, whether personal data may go to the third-party AI services.
         .onAppear { if PermissionsOnboarding.shouldShow { onboarding = true } else if AIConsentPrompt.shouldShow { aiPrompt = true } }
         .sheet(isPresented: $onboarding, onDismiss: { Task { await PushManager.shared.refresh() }; if AIConsentPrompt.shouldShow { aiPrompt = true } }) { PermissionsOnboarding().environmentObject(store).presentationDetents([.large]) }
-        .sheet(isPresented: $aiPrompt, onDismiss: offerHealthSetup) { AIConsentPrompt().environmentObject(store).presentationDetents([.large]) }
+        .sheet(isPresented: $aiPrompt, onDismiss: { offerHealthSetup(); offerWatchInstall() }) { AIConsentPrompt().environmentObject(store).presentationDetents([.large]) }
         // The first visit to the health area, with no goals yet: a short goal setup, offered once.
         .onChange(of: tab) { _, _ in offerHealthSetup() }
         .onChange(of: store.diaryLoaded) { _, _ in offerHealthSetup() }
-        .fullScreenCover(isPresented: $healthSetup) { ProfileGoalsSheet(firstRun: true).environmentObject(store) }
+        .fullScreenCover(isPresented: $healthSetup, onDismiss: offerWatchInstall) { ProfileGoalsSheet(firstRun: true).environmentObject(store) }
+        // An Apple Watch is paired but the app isn't on it: after each update, once, point to where it is installed.
+        .onChange(of: watch.link) { _, _ in offerWatchInstall() }
+        .alert("להתקין את K&H בשעון?", isPresented: $watchInstall) {
+            Button("לאפליקציית Watch") { if let url = URL(string: "itms-watchs://") { UIApplication.shared.open(url) } }
+            Button("אחר כך", role: .cancel) {}
+        } message: {
+            Text("האפליקציה בשעון מציגה את הרשימות, מים, ארוחות ואימונים, ועובדת גם בלי האייפון. באפליקציית Watch גוללים ל״אפליקציות זמינות״ ומקישים ״התקן״ ליד K&H.")
+        }
         // Widgets and the workout Live Activity open the matching tab.
         .onOpenURL { url in
             guard url.scheme == "khome" else { return }
@@ -68,7 +78,7 @@ struct RootShell: View {
         // fallback: every 25 s while the channel is down, every 2 minutes while it is up.
         .task(id: tab) { guard tab != .health else { return }; while !Task.isCancelled { try? await Task.sleep(for: .seconds(home.realtimeConnected ? 120 : 25)); if !Task.isCancelled, scenePhase == .active { await home.refreshIfLive() } } }
         .onChange(of: home.openHealthRequested) { _, requested in if requested { home.openHealthRequested = false; withAnimation(.snappy) { tab = .health } } }
-        .task { home.bind(store); if !started { started = true; tab = store.startsOnHealth ? .health : .home; analysis.resumeIfNeeded(store: store); await home.refresh(); home.startRealtime(); await PushManager.shared.refresh(); await PushManager.shared.uploadIfPossible() } }
+        .task { home.bind(store); if !started { started = true; offerWatchInstall(); tab = store.startsOnHealth ? .health : .home; analysis.resumeIfNeeded(store: store); await home.refresh(); home.startRealtime(); await PushManager.shared.refresh(); await PushManager.shared.uploadIfPossible() } }
         .safeAreaInset(edge: .bottom, spacing: 0) { bar }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
@@ -128,6 +138,15 @@ struct RootShell: View {
         router.route = nil
         tab = .home
         shellSheet = .chat(target)
+    }
+    private static let watchPromptKey = "watchInstallPromptVersion"
+    private func offerWatchInstall() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        guard watch.link == .paired, !onboarding, !aiPrompt, !healthSetup, !watchInstall,
+              UserDefaults.standard.string(forKey: Self.watchPromptKey) != version,
+              !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--ui-test") }) else { return }
+        UserDefaults.standard.set(version, forKey: Self.watchPromptKey)
+        watchInstall = true
     }
     private func offerHealthSetup() {
         guard tab == .health, !onboarding, !aiPrompt, !healthSetup, store.needsHealthSetup else { return }
