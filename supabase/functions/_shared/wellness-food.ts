@@ -262,6 +262,16 @@ This request is a typed description without a photo. It overrides the instructio
 /** Second pass for a typed meal that came back empty: it must be estimated, never answered with a question. */
 export const textMealRetryInstruction = `The previous attempt returned no foods. The description DOES name something the person ate or drank. Return at least one item with a best-guess estimate for each food or drink it names, using the closest common food when a name is unfamiliar. needsClarification must be false and question must be empty.`;
 
+/**
+ * The schema for the second pass over a typed meal: at least one item. With the plain schema the hosted model kept
+ * returning an empty list on both passes (almost every typed meal failed with "couldn't identify what you ate"),
+ * because an empty list is valid JSON for it; constrained decoding cannot produce that here.
+ */
+export function textMealRetrySchema() {
+  const schema = nutritionSchema();
+  return { ...schema, properties: { ...schema.properties, items: { ...schema.properties.items, minItems: 1 } } };
+}
+
 /** Text mode never blocks on a question once foods were estimated; the assumptions travel with the items. */
 export function settleTextEstimate(estimate: NutritionEstimate): NutritionEstimate {
   if (!estimate.items.length) return estimate;

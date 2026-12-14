@@ -7,6 +7,7 @@ import {
   parseObservations,
   settleTextEstimate,
   textMealPrompt,
+  textMealRetrySchema,
 } from "../../supabase/functions/_shared/wellness-food";
 import { openFoodFactsProduct } from "../../supabase/functions/_shared/food-product";
 import { foodFromPrintedLabel } from "../../src/lib/health/product-label";
@@ -393,6 +394,12 @@ describe("typed meal descriptions", () => {
   it("keeps the question when nothing was recognised as food", () => {
     const empty = { items: [], needsClarification: true, question: "מה אכלת?" };
     expect(settleTextEstimate(normalizeFoodEstimate(empty)).question).toBe("מה אכלת?");
+  });
+  it("requires at least one item on the second pass, so it cannot come back empty again", () => {
+    const schema = textMealRetrySchema();
+    expect(schema.properties.items.minItems).toBe(1);
+    expect(schema.properties.items.maxItems).toBe(20);
+    expect(schema.required).toContain("items");
   });
   it("tells the model to assume typical portions instead of asking", () => {
     expect(textMealPrompt).toContain("typical adult portion");

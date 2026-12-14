@@ -41,6 +41,7 @@ import {
   textMealPrompt,
   settleTextEstimate,
   textMealRetryInstruction,
+  textMealRetrySchema,
   nutritionSchema,
   observationPrompt,
   recipeAwareMealPrompt,
@@ -424,7 +425,7 @@ export async function handleWellness(req: Request, env: Environment) {
             { mode, description },
             2500,
             "nutrition_text",
-            nutritionSchema(),
+            textMealRetrySchema(),
             false,
           );
           estimate = settleTextEstimate(normalizeFoodEstimate(raw));
