@@ -39,10 +39,13 @@ private struct WatchSignIn: View {
             VStack(spacing: 6) {
                 Text("הקוד האישי שלך").font(.footnote.weight(.semibold))
                 HStack(spacing: 10) {
-                    ForEach(0..<4, id: \.self) { i in Circle().fill(i < pin.count ? Color.primary : Color.secondary.opacity(0.35)).frame(width: 9, height: 9) }
+                    ForEach(0..<max(4, pin.count), id: \.self) { i in Circle().fill(i < pin.count ? Color.primary : Color.secondary.opacity(0.35)).frame(width: 9, height: 9) }
                 }
                 .environment(\.layoutDirection, .leftToRight)
-                .accessibilityElement().accessibilityLabel("הוקלדו \(pin.count) מתוך 4 ספרות")
+                .accessibilityElement().accessibilityLabel("הוקלדו \(pin.count) ספרות")
+                Button("כניסה") { submit() }
+                    .disabled(busy || !(pin.count == 4 || pin == WatchModel.demoCode))
+                    .accessibilityIdentifier("watch-sign-in")
                 if busy { ProgressView().frame(height: 20) }
                 if let message { Text(message).font(.caption2).foregroundStyle(.red).multilineTextAlignment(.center) }
                 Grid(horizontalSpacing: 4, verticalSpacing: 4) {
@@ -64,9 +67,9 @@ private struct WatchSignIn: View {
     }
     private func key(_ digit: String) -> some View {
         Button(digit) {
-            guard pin.count < 4 else { return }
+            // Family codes are 4 digits; the App Review demo code is 8.
+            guard pin.count < 8 else { return }
             pin += digit; message = nil
-            if pin.count == 4 { submit() }
         }
         .font(.body.monospacedDigit())
         .accessibilityIdentifier("watch-pin-\(digit)")
