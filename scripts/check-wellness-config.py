@@ -15,13 +15,10 @@ def matches(value, expected):
 def summarize(rows):
     values = {row["name"]: row.get("value", "") for row in rows}
     report = {}
-    for name in ("WELLNESS_AI_ENABLED", "CLOUDFLARE_FREE_ONLY"):
+    for name in ("WELLNESS_AI_ENABLED",):
         value = values.get(name, "")
         report[name] = "true" if matches(value, "true") else "false" if matches(value, "false") else "missing" if not value else "set (masked or unrecognized)"
-    for name in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_AI_TOKEN"):
-        report[name] = "present" if values.get(name) else "missing"
-    value = values.get("WELLNESS_MODEL_SOURCE", "")
-    report["owned_model_mode"] = "enabled" if matches(value, "owned") else "default hosted" if not value else "set (masked or unrecognized)"
+    report["GEMINI_API_KEY"] = "present" if values.get("GEMINI_API_KEY") else "missing"
     return report
 
 

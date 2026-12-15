@@ -47,7 +47,7 @@ const claim = async (
   fp = fingerprint,
 ) =>
   (
-    await db.query<{ result: { state: string; cloudflare?: boolean } }>(
+    await db.query<{ result: { state: string } }>(
       "select public.wellness_claim_job($1,$2,$3,$4) result",
       [id, who, kind, fp],
     )
@@ -138,6 +138,15 @@ beforeAll(async () => {
       "utf8",
     ),
   );
+  await db.exec(
+    readFileSync(
+      new URL(
+        "../../supabase/migrations/20261215120000_gemini_only.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
 }, 30000);
 afterAll(async () => db?.close());
 beforeEach(async () => {
@@ -157,14 +166,15 @@ describe("real Postgres quota, authorization and transactional proposals", () =>
     );
     expect(usage.rows[0].calls.nutrition_text).toBe(1);
   });
-  it("reserves the larger photo model cost without changing shared free limits", async () => {
+  it("counts a photo against the person's photo limit, with no Cloudflare cost reserved", async () => {
     expect(
       (await claim(crypto.randomUUID(), owner, "nutrition_photo")).state,
     ).toBe("claimed");
-    const result = await db.query<{ reserved_neurons: number }>(
-      "select reserved_neurons from private.wellness_ai_daily_usage",
+    const result = await db.query<{ reserved_neurons: number; calls: Record<string, number> }>(
+      "select reserved_neurons,calls from private.wellness_ai_daily_usage",
     );
-    expect(result.rows[0].reserved_neurons).toBe(650);
+    expect(result.rows[0].reserved_neurons).toBe(0);
+    expect(result.rows[0].calls.nutrition_photo).toBe(1);
   });
   it("rejects reuse by another owner or with different content", async () => {
     const id = crypto.randomUUID();
@@ -182,22 +192,13 @@ describe("real Postgres quota, authorization and transactional proposals", () =>
     }
     expect((await claim(crypto.randomUUID())).state).toBe("quota");
   });
-  it("goes on with meal analysis without Cloudflare once the shared allowance is used up", async () => {
-    expect((await claim(crypto.randomUUID())).cloudflare).toBe(true);
-    await db.exec("truncate public.wellness_ai_jobs cascade");
-    await db.exec(
-      "update private.wellness_ai_daily_usage set reserved_neurons=7900",
+  it("no longer stops any AI kind at the old shared Cloudflare allowance", async () => {
+    await db.query(
+      "insert into private.wellness_ai_daily_usage(day,owner_user_id,reserved_neurons) values((now() at time zone 'UTC')::date,$1,7900)",
+      [owner],
     );
-    const meal = await claim(crypto.randomUUID(), other);
-    expect(meal.state).toBe("claimed");
-    expect(meal.cloudflare).toBe(false);
-    const usage = await db.query<{ total: number }>(
-      "select sum(reserved_neurons)::int total from private.wellness_ai_daily_usage",
-    );
-    expect(usage.rows[0].total).toBe(7900);
-    expect(
-      (await claim(crypto.randomUUID(), crypto.randomUUID(), "coach")).state,
-    ).toBe("quota");
+    expect((await claim(crypto.randomUUID(), other)).state).toBe("claimed");
+    expect((await claim(crypto.randomUUID(), owner, "coach")).state).toBe("claimed");
   });
   it("allows one active job per owner", async () => {
     await claim(crypto.randomUUID());
@@ -441,32 +442,6 @@ describe("real Postgres quota, authorization and transactional proposals", () =>
       (await db.query("select * from wellness_training_consents")).rows,
     ).toHaveLength(0);
   });
-  it("own adapters reserve a conservative budget and completed retries are free", async () => {
-    const job = crypto.randomUUID();
-    await db.query(
-      "select wellness_claim_owned_job($1,$2,'nutrition_text',$3)",
-      [job, owner, fingerprint],
-    );
-    expect(
-      (
-        await db.query<{ reserved_neurons: number }>(
-          "select reserved_neurons from private.wellness_ai_daily_usage",
-        )
-      ).rows[0].reserved_neurons,
-    ).toBe(1600);
-    await complete(job);
-    await db.query(
-      "select wellness_claim_owned_job($1,$2,'nutrition_text',$3)",
-      [job, owner, fingerprint],
-    );
-    expect(
-      (
-        await db.query<{ reserved_neurons: number }>(
-          "select reserved_neurons from private.wellness_ai_daily_usage",
-        )
-      ).rows[0].reserved_neurons,
-    ).toBe(1600);
-  });
   it("publishes a chat turn once with a consistent revision and private usage", async () => {
     const state = (
         await db.query<{ s: { generation: string; version: number } }>(
@@ -613,7 +588,7 @@ describe("real Postgres quota, authorization and transactional proposals", () =>
       (await db.query("select * from wellness_ai_jobs")).rows,
     ).toHaveLength(0);
   });
-  it("chat has its own free daily quota with the shared account budget intact", async () => {
+  it("chat has its own free daily quota", async () => {
     for (let i = 0; i < 40; i++) {
       const id = crypto.randomUUID();
       expect((await claim(id, owner, "chat")).state).toBe("claimed");
@@ -628,6 +603,6 @@ describe("real Postgres quota, authorization and transactional proposals", () =>
           "select reserved_neurons from private.wellness_ai_daily_usage",
         )
       ).rows[0].reserved_neurons,
-    ).toBe(8000);
+    ).toBe(0);
   });
 });

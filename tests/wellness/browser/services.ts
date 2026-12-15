@@ -22,6 +22,8 @@ const profile = {
       ? "2015-01-01"
       : "1990-01-01",
     aiProviderConsent: true,
+    aiGoogleMealConsent: true,
+    aiGoogleCoachConsent: true,
     nutritionEnabled: true,
     workoutsEnabled: true,
   }),

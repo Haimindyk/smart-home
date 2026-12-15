@@ -59,9 +59,8 @@ struct TodayScreen: View {
                                 .contextMenu { Button(role: .destructive) { Task { await store.removeMealWithUndo(meal) } } label: { Label("מחיקת הארוחה", systemImage: "trash") } }.accessibilityIdentifier("meal-\(meal.id)")
                         }
                     }
-                }.padding(16).shimmer(store.loading && store.meals.isEmpty && store.goals.isEmpty)
+                }.padding(16).padding(.bottom, 110).shimmer(store.loading && store.meals.isEmpty && store.goals.isEmpty)  // clear of the floating tab bar and add button
             }
-            .contentMargins(.bottom, 110, for: .scrollContent)  // clear of the floating tab bar and add button
             .wellnessScreen()
             .safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }
             .toolbar(.hidden, for: .navigationBar)

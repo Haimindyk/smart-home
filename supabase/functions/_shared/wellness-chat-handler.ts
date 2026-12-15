@@ -4,7 +4,7 @@ import {
   createProvider,
   type Environment,
 } from "./wellness-provider.ts";
-import { adult, record } from "./wellness-core.ts";
+import { adult, aiConsented, record } from "./wellness-core.ts";
 import {
   chatMessage,
   chatVersion,
@@ -59,7 +59,7 @@ export async function handleChat(req: Request, env: Environment) {
         .order("id")
         .limit(40);
     const available =
-      configured(env) && env("WELLNESS_MODEL_SOURCE") !== "owned";
+      configured(env);
     if (input.action === "state")
       return json({
         ...state,
@@ -91,7 +91,7 @@ export async function handleChat(req: Request, env: Environment) {
     }).format(new Date());
     if (!profile || !adult(profile, today))
       throw new Error("adult_profile_required");
-    if (profile.aiProviderConsent !== true) throw new Error("consent_required");
+    if (!aiConsented(profile, "coach")) throw new Error("consent_required");
     const message = chatMessage(input.message),
       id = uuid(input.requestId),
       generation = uuid(input.generation),

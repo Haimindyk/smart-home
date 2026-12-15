@@ -118,15 +118,11 @@ export function HealthSettings() {
           </Button>
         </div>
       </Panel>
-      <Disclosure title={h("המאמן והערכות מזון", "Coach and food estimates")} value={row?.data.aiProviderConsent ? h("מאושר", "Allowed") : h("כבוי", "Off")}>
-        <p className="mb-3">{h("הפעלת AI שולחת ל־Cloudflare, Inc. (שירות Cloudflare Workers AI) תמונות ותיאורי ארוחות, הודעות למאמן ונתוני יומן ופעילות רלוונטיים לבקשה. התוכן לא משמש לפרסום.", "AI sends meal photos and descriptions, coach messages and the relevant diary and activity data to Cloudflare, Inc. (Cloudflare Workers AI). Content is never used for ads.")}</p>
+      <Disclosure title={h("המאמן והערכות מזון", "Coach and food estimates")} value={row?.data.aiProviderConsent && row?.data.aiGoogleMealConsent && row?.data.aiGoogleCoachConsent ? h("מאושר", "Allowed") : h("כבוי", "Off")}>
+        <p className="mb-3">{h("הפעלת AI שולחת ל־Google LLC (שירות Gemini API) תמונות ותיאורי ארוחות, הודעות למאמן ונתוני יומן ופעילות רלוונטיים לבקשה. בשירות החינמי Google עשויה להשתמש בהם גם לשיפור המוצרים שלה. התוכן לא משמש לפרסום.", "AI sends meal photos and descriptions, coach messages and the relevant diary and activity data to Google LLC (Gemini API). On the free tier Google may use it to improve its products. Content is never used for ads.")}</p>
         <label className="flex items-start gap-3 text-sm leading-7">
-          <input type="checkbox" className="mt-2" checked={profile.aiProviderConsent} onChange={e=>patch("aiProviderConsent",e.target.checked)}/>
-          <span>{h("מאשר/ת שימוש ב־AI להערכות ולהצעות", "Allow AI estimates and suggestions")}</span>
-        </label>
-        <label className="flex items-start gap-3 text-sm leading-7">
-          <input type="checkbox" className="mt-2" disabled={!profile.aiProviderConsent} checked={profile.aiProviderConsent && profile.aiGoogleMealConsent} onChange={e=>patch("aiGoogleMealConsent",e.target.checked)}/>
-          <span>{h("ניתוח ארוחות ב־Google: תמונת הארוחה או התיאור שלה בלבד נשלחים ל־Google LLC (שירות Gemini API), שמנתחת אותה קודם; Cloudflare משמשת כגיבוי. בשירות החינמי Google עשויה להשתמש בהם גם לשיפור המוצרים שלה.", "Meal analysis with Google: only a meal's photo or description is sent to Google LLC (Gemini API), which analyses it first; Cloudflare is the backup. On the free tier Google may use it to improve its products.")}</span>
+          <input type="checkbox" className="mt-2" checked={profile.aiProviderConsent && profile.aiGoogleMealConsent && profile.aiGoogleCoachConsent} onChange={e=>{patch("aiProviderConsent",e.target.checked);patch("aiGoogleMealConsent",e.target.checked);patch("aiGoogleCoachConsent",e.target.checked)}}/>
+          <span>{h("מאשר/ת שימוש ב־AI של Google להערכות ולהצעות", "Allow Google AI estimates and suggestions")}</span>
         </label>
         <Disclosure className="health-help" title={h("מה נשלח ומה נשמר?", "What is shared and saved?")}><p>{h("שם, PIN ופרופיל גוף מלא אינם נשלחים אוטומטית. כל הערכה ניתנת לתיקון וכל שינוי בתוכנית דורש אישור. ביטול ההסכמה עוצר בקשות חדשות לאחר שמירה; תוכן שכבר נשלח לא ניתן להחזיר.", "Name, PIN and full body profile are not sent automatically. Estimates are editable and plan changes require approval. Revoking consent stops new requests after saving; already sent content cannot be recalled.")}</p></Disclosure>
         <Button className="mt-3" disabled={busy} onClick={()=>void persist()}>{h("שמירת העדפת AI", "Save AI preference")}</Button>
@@ -147,7 +143,7 @@ export function HealthSettings() {
           </p>
 <Button disabled={busy} onClick={()=>void persist()}>{h("שמירת העדפות", "Save preferences")}</Button></div></Disclosure>
       {data.nutrition_goals.length>0 && <Disclosure title={h("היסטוריית יעדים", "Goal history")} value={String(data.nutrition_goals.length)}>{[...data.nutrition_goals].sort((a,b)=>b.data.date.localeCompare(a.data.date)).map(g=><p className="mt-3 text-sm" key={g.id}>{g.data.date} · {g.data.kcal} kcal · P {g.data.protein} / C {g.data.carbs} / F {g.data.fat}</p>)}</Disclosure>}
-      {row?.data.aiProviderConsent && <Disclosure title={h("איכות הערכות ה־AI", "AI estimate quality")}><AiQualityPanel/></Disclosure>}
+      {row?.data.aiProviderConsent && row?.data.aiGoogleMealConsent && row?.data.aiGoogleCoachConsent && <Disclosure title={h("איכות הערכות ה־AI", "AI estimate quality")}><AiQualityPanel/></Disclosure>}
       <Disclosure title={h("עזרה בשיפור המודלים · לבחירתך", "Help improve our models · optional")}><TrainingData/></Disclosure>
       <Panel title={h("הנתונים שלך", "Your data")}>
         <Button variant="outline" onClick={exportCsv}>

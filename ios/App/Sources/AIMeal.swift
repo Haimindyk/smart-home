@@ -81,10 +81,8 @@ struct AIMealSheet: View {
 /// Shared consent / eligibility gate (same wording and rules as the web app).
 /// What each third-party AI service receives (App Store 5.1.1/5.1.2). One source for the first-launch prompt and Settings.
 enum AIDisclosure {
-    static let wellnessRecipient = "Cloudflare, Inc. (שירות Cloudflare Workers AI)"
-    static let wellnessData = "תמונה או תיאור של ארוחה שבחרת לנתח, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים: ארוחות, יעדים, אימונים, משקל, גיל, ונתוני פעילות מ־Apple Health (צעדים, קלוריות, דופק, שינה) אם חיברת אותם. Cloudflare אינה משתמשת בהם לאימון מודלים."
-    static let mealBackupRecipient = "Google LLC (שירות Gemini API)"
-    static let mealBackupData = "תמונת הארוחה או התיאור שכתבת לה, בלי נתוני יומן או פעילות. Google מנתחת את הארוחה קודם, ו־Cloudflare משמשת כגיבוי. Google מעבדת אותם לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בהם גם לשיפור המוצרים שלה."
+    static let wellnessRecipient = "Google LLC (שירות Gemini API)"
+    static let wellnessData = "תמונה או תיאור של ארוחה שבחרת לנתח, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים: ארוחות, יעדים, אימונים, משקל, גיל, ונתוני פעילות מ־Apple Health (צעדים, קלוריות, דופק, שינה) אם חיברת אותם. Google מעבדת אותם לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בהם גם לשיפור המוצרים שלה."
     static let assistantRecipient = "Google LLC (שירות Gemini API)"
     static let assistantData = "ההודעה שאתה כותב לעוזר ותמונה אם צירפת, יחד עם מידע הבית שהעוזר צריך כדי לענות: שמות בני הבית, משימות, רשימות קניות, מטלות, אירועים בלוח השנה והערות משפחתיות. Google מעבדת את המידע לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בו גם לשיפור המוצרים שלה."
     static let never = "לא נשלחים קוד PIN, סיסמאות או פרטי חשבון, והמידע לא משמש לפרסום."
@@ -93,8 +91,8 @@ enum AIDisclosure {
 /// Asked once after each install (a reinstall asks again): may personal data go to the third-party AI services, and which data to whom.
 /// Nothing is sent before an answer; either answer can be changed later in Settings > "שירותי AI חיצוניים".
 struct AIConsentPrompt: View {
-    // v2: meal analysis gained a Google backup with its own consent, so everyone is asked again.
-    static let askedKey = "ai.consentAsked.v2"
+    // v3: all AI moved to Google Gemini, so everyone is asked again.
+    static let askedKey = "ai.consentAsked.v3"
     static var shouldShow: Bool {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--ui-test-ai-prompt") { return true }
@@ -113,12 +111,11 @@ struct AIConsentPrompt: View {
                 Text("ניתוח ארוחות, המאמן האישי והעוזר של הבית עובדים רק אם המידע שלך נשלח לחברות חיצוניות שמפעילות מודלי AI. שום דבר לא נשלח בלי אישורך.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary).multilineTextAlignment(.center)
                 VStack(spacing: 10) {
                     point("fork.knife", Color.carbsGold, "ניתוח ארוחות והמאמן: נשלח ל־\(AIDisclosure.wellnessRecipient)", AIDisclosure.wellnessData)
-                    point("arrow.triangle.2.circlepath", Color.kcalAmber, "ניתוח ארוחות ב־Google: נשלח ל־\(AIDisclosure.mealBackupRecipient)", AIDisclosure.mealBackupData)
                     point("house.fill", Color.proteinBlue, "העוזר של הבית: נשלח ל־\(AIDisclosure.assistantRecipient)", AIDisclosure.assistantData)
                     point("lock.shield.fill", Color.kindShopping, "מה לא נשלח", AIDisclosure.never + " אפשר לשנות את הבחירה בכל עת בהגדרות > שירותי AI חיצוניים.")
                 }
                 Button { Task { await answer(true) } } label: {
-                    if saving { ProgressView().tint(Color.wellnessOnPrimary) } else { Text("מאשר/ת שליחה ל־Cloudflare ול־Google") }
+                    if saving { ProgressView().tint(Color.wellnessOnPrimary) } else { Text("מאשר/ת שליחה ל־Google") }
                 }.buttonStyle(PrimaryButton()).disabled(saving).accessibilityIdentifier("ai-consent-allow")
                 Button("לא עכשיו") { Task { await answer(false) } }.font(.hb(.body, .semibold)).foregroundStyle(Color.wellnessSecondary).frame(minHeight: 44)
                     .disabled(saving).accessibilityIdentifier("ai-consent-decline")
@@ -129,7 +126,7 @@ struct AIConsentPrompt: View {
     }
     private func answer(_ allow: Bool) async {
         saving = true; defer { saving = false }
-        _ = allow ? await store.grantAIConsent(googleMeal: true) : await store.revokeAIConsent()
+        _ = allow ? await store.grantAIConsent() : await store.revokeAIConsent()
         store.setAssistantConsent(allow)
         UserDefaults.standard.set(true, forKey: Self.askedKey)
         dismiss()

@@ -145,7 +145,7 @@ and a matching runtime probe succeed. No production owned weights are claimed ye
 The Coach tab supports private multi-turn fitness/nutrition conversation, optional
 logged-diary context, catalog technique references and explicit history deletion.
 It uses the same free-only budget and provider consent; live model activation and
-quality evaluation still require the server's Cloudflare configuration.
+quality evaluation run on Google Gemini's free tier (`GEMINI_API_KEY`).
 
 Packaged-food nutrition uses barcode lookup or confirmed printed label values,
 without AI estimates. Meal photos expose uncertain ingredients and require review;

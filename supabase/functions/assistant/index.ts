@@ -48,7 +48,8 @@ const MAX_BODY_BYTES = 8_000_000;
 // free-tier quota reduced to zero at some point after it shipped — Google
 // occasionally does this to older models — so a real 429 quota error now
 // falls through to the next model instead of failing the whole request.
-const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-flash-lite-latest"];
+// "-latest" aliases follow Google's newest Flash models without a code change; the fixed 2.5 Flash sits between them.
+const GEMINI_MODELS = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest"];
 
 const LANGUAGE_INSTRUCTION =
   "Always respond in Hebrew, naturally and briefly. Never respond in English or any other language, regardless of what language the user writes in.";

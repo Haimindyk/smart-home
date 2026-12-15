@@ -52,15 +52,10 @@ export default function PrivacyPage() {
         </p>
         <ul>
           <li>
-            <strong>ניתוח ארוחות והמאמן האישי: Cloudflare, Inc. (שירות Cloudflare Workers AI).</strong> נשלחים תמונה או תיאור של
-            ארוחה שבחרת לנתח, ההודעות שלך למאמן, ולשאלות המאמן ובניית תוכנית האימונים גם נתוני היומן הרלוונטיים: ארוחות, יעדים, אימונים,
-            משקל, גיל ונתוני פעילות מ־Apple Health (צעדים, קלוריות, דופק, שינה). המידע משמש רק להפקת התשובה, ו־Cloudflare אינה
-            משתמשת בו לאימון מודלים.
-          </li>
-          <li>
-            <strong>ניתוח ארוחות: Google LLC (שירות Gemini API).</strong> רק אם אישרת זאת, נשלחים ל־Google תמונת הארוחה או התיאור
-            שכתבת לה, בלי נתוני יומן או פעילות. Google מנתחת את הארוחה קודם, ו־Cloudflare משמשת כגיבוי. Google מעבדת אותם לפי תנאי Gemini API, ובשירות
-            החינמי עשויה להשתמש בהם גם לשיפור המוצרים שלה. אפשר לכבות זאת בהגדרות.
+            <strong>ניתוח ארוחות והמאמן האישי: Google LLC (שירות Gemini API).</strong> נשלחים תמונה או תיאור של ארוחה שבחרת
+            לנתח, ההודעות שלך למאמן, ולשאלות המאמן ובניית תוכנית האימונים גם נתוני היומן הרלוונטיים: ארוחות, יעדים, אימונים, משקל, גיל
+            ונתוני פעילות מ־Apple Health (צעדים, קלוריות, דופק, שינה). Google מעבדת אותם לפי תנאי Gemini API, ובשירות החינמי עשויה
+            להשתמש בהם גם לשיפור המוצרים שלה. אפשר לכבות זאת בהגדרות.
           </li>
           <li>
             <strong>העוזר של הבית: Google LLC (שירות Gemini API).</strong> נשלחים ההודעה שכתבת לעוזר ותמונה אם צירפת, יחד עם מידע
@@ -98,12 +93,11 @@ export default function PrivacyPage() {
           permission, and from your device for notifications; it is used to run the app&apos;s features for you and your household.
           Some features share personal data with third-party AI services, only after the app shows you what is sent and to whom and
           you agree: meal analysis and the coach send meal photos or descriptions, your coach messages and the relevant diary and
-          activity data (meals, goals, workouts, weight, age, steps, heart rate, sleep) to Cloudflare, Inc. (Cloudflare Workers AI),
-          which does not use it to train models; if you allow it, a meal&apos;s photo or description, and nothing else, is sent to
-          Google LLC (Gemini API), which analyses it first, with Cloudflare as the backup; the household assistant sends your message, any attached photo and the household
+          activity data (meals, goals, workouts, weight, age, steps, heart rate, sleep) to Google LLC (Gemini API); the household
+          assistant sends your message, any attached photo and the household
           context it needs (member names, tasks, lists, chores, events, family notes) to Google LLC (Gemini API), which processes it
           under the Gemini API terms and, on the free tier, may use it to improve its products. PINs, passwords and account details
-          are never sent, and nothing is used for ads. You can withdraw either consent at any time in Settings. Barcode lookups send
+          are never sent, and nothing is used for ads. You can withdraw your consent at any time in Settings. Barcode lookups send
           only the barcode or product name to Open Food Facts. Data is stored on Supabase with per-user access rules and sent only over encrypted connections. You can
           delete entries at any time in the app; to delete all of your data, use the support page.
         </p>
