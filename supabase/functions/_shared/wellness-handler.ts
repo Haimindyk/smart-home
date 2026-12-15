@@ -64,6 +64,7 @@ import { PhotoPerformance } from "./photo-performance.ts";
 import {
   correctionContext,
   correctionPrompt,
+  correctionRetryInstruction,
   correctionSchema,
   applyFoodCorrection,
 } from "./wellness-food-correction.ts";
@@ -362,21 +363,34 @@ export async function handleWellness(req: Request, env: Environment) {
     if (input.action === "correct_meal") {
       const context = correctionContext(correctionMeal.data.items);
       const withoutInferredOil = removeInferredRecipeOil(correctionMeal.data.items, description);
-      const corrected = withoutInferredOil ? null : await provider.structured(
-        correctionPrompt +
-          "\nSchema: " +
-          JSON.stringify(correctionSchema(context)),
-        { correction: description, items: context },
-        1800,
-        "nutrition_text",
-        correctionSchema(context),
-      );
+      // A correction is tried on several free models in turn, like a new meal: Google Gemini first (for a person who
+      // allowed it), then the Cloudflare models. Each answer must pass the same strict checks; one that does not
+      // (an amount the person did not write, an addition they did not mention) hands over to the next model.
+      const correctionStarted = Date.now();
+      const remaining = () => correctionStarted + 100000 - Date.now();
+      const correctionAttempts: ("gemini" | string | undefined)[] = [
+        ...(profile?.aiGoogleMealConsent === true ? ["gemini"] : []),
+        ...(claim?.cloudflare !== false ? [undefined, MODELS.mealText] : []),
+      ];
+      const tryCorrection = async () => {
+        let lastError: unknown = new Error("invalid_output");
+        for (const [index, model] of correctionAttempts.entries()) {
+          if (remaining() < 8000) break;
+          const prompt = correctionPrompt + (index > 0 ? `\n${correctionRetryInstruction}` : "");
+          try {
+            const raw = await within(Math.min(35000, remaining() - 3000), model === "gemini"
+              ? provider.gemini(prompt, { correction: description, items: context }, correctionSchema(context), undefined, Math.min(35000, remaining() - 3000))
+              : provider.structured(prompt + "\nSchema: " + JSON.stringify(correctionSchema(context)), { correction: description, items: context }, 1800, "nutrition_text", correctionSchema(context), false, model));
+            return applyFoodCorrection(raw, correctionMeal.data.items, description);
+          } catch (error) {
+            if ((error as Error).message === "not_configured") throw error;
+            lastError = error;
+          }
+        }
+        throw lastError;
+      };
       result = {
-        items: withoutInferredOil ?? applyFoodCorrection(
-          corrected,
-          correctionMeal.data.items,
-          description,
-        ),
+        items: withoutInferredOil ?? await tryCorrection(),
         mealId: correctionMeal.id,
         expectedVersion: correctionMeal.version,
         analysisId: id,
