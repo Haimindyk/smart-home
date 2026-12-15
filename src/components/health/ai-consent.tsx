@@ -80,12 +80,15 @@ export function useWellnessAvailability() {
     available: state.owner === owner && state.available,
     checked: state.owner === owner && state.checked,
     eligible,
-    consented: !!profile?.aiProviderConsent,
+    // All AI runs on Google Gemini: both the AI consent and the consent to send to Google are needed.
+    consented: !!profile?.aiProviderConsent && !!profile?.aiGoogleMealConsent && !!profile?.aiGoogleCoachConsent,
     ready:
       state.owner === owner &&
       state.available &&
       eligible &&
       !!profile?.aiProviderConsent &&
+      !!profile?.aiGoogleMealConsent &&
+      !!profile?.aiGoogleCoachConsent &&
       pending === 0,
   };
 }
@@ -147,8 +150,8 @@ export function AiConsent() {
     <div className="rounded-xl border bg-muted/30 p-4 text-sm">
       <p>
         {h(
-          "התכונה הזאת שולחת מידע לשירות AI חיצוני: Cloudflare, Inc. (שירות Cloudflare Workers AI). נשלח רק מה שנדרש לבקשה: תמונה או תיאור של ארוחה, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים (ארוחות, יעדים, אימונים, משקל, גיל ונתוני פעילות כמו צעדים, דופק ושינה). תמונת הארוחה או התיאור שלה בלבד נשלחים גם ל־Google LLC (שירות Gemini API), שמנתחת אותה קודם, ו־Cloudflare משמשת כגיבוי; Google מעבדת אותם לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בהם גם לשיפור המוצרים שלה. שום דבר לא נשלח לפני שתאשר.",
-          "This feature sends data to an outside AI service: Cloudflare, Inc. (Cloudflare Workers AI). Only what the request needs is sent: a meal photo or description, your messages to the coach, and for coach and plan requests the relevant diary data (meals, goals, workouts, weight, age and activity such as steps, heart rate and sleep). A meal's photo or description, and nothing else, is also sent to Google LLC (Gemini API), which analyses it first, with Cloudflare as the backup; Google processes it under the Gemini API terms and, on the free tier, may use it to improve its products. Nothing is sent until you agree.",
+          "התכונה הזאת שולחת מידע לשירות AI חיצוני: Google LLC (שירות Gemini API). נשלח רק מה שנדרש לבקשה: תמונה או תיאור של ארוחה, ההודעות שלך למאמן, ולשאלות המאמן והתוכנית גם נתוני היומן הרלוונטיים (ארוחות, יעדים, אימונים, משקל, גיל ונתוני פעילות כמו צעדים, דופק ושינה). Google מעבדת אותם לפי תנאי Gemini API, ובשירות החינמי עשויה להשתמש בהם גם לשיפור המוצרים שלה. שום דבר לא נשלח לפני שתאשר.",
+          "This feature sends data to an outside AI service: Google LLC (Gemini API). Only what the request needs is sent: a meal photo or description, your messages to the coach, and for coach and plan requests the relevant diary data (meals, goals, workouts, weight, age and activity such as steps, heart rate and sleep). Google processes it under the Gemini API terms and, on the free tier, may use it to improve its products. Nothing is sent until you agree.",
         )}
       </p>
       <Disclosure
@@ -173,7 +176,7 @@ export function AiConsent() {
           try {
             await save(
               "health_profiles",
-              { ...profile.data, aiProviderConsent: true, aiGoogleMealConsent: true },
+              { ...profile.data, aiProviderConsent: true, aiGoogleMealConsent: true, aiGoogleCoachConsent: true },
               profile,
             );
           } catch (e) {
@@ -183,7 +186,7 @@ export function AiConsent() {
           }
         }}
       >
-        {h("מאשר/ת שליחה ל־Cloudflare ול־Google", "Allow sending to Cloudflare and Google")}
+        {h("מאשר/ת שליחה ל־Google", "Allow sending to Google")}
       </Button>
     </div>
   );

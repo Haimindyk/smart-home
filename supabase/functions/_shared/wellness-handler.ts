@@ -2,11 +2,11 @@ import { body, cors, failure, json, requireUser } from "./health-http.ts";
 import {
   createProvider,
   configured,
-  MODELS,
   type Environment,
 } from "./wellness-provider.ts";
 import {
   adult,
+  aiConsented,
   record,
   text,
   parsePreferences,
@@ -50,11 +50,6 @@ import {
   fallbackMealName,
   textMealRetrySchema,
   genericMealEstimate,
-  nutritionSchema,
-  observationPrompt,
-  recipeAwareMealPrompt,
-  compactMealSchema,
-  normalizeCompactMeal,
   normalizeFoodEstimate,
   assertEstimatedFoodMode,
 } from "./wellness-food.ts";
@@ -89,7 +84,7 @@ export async function handleWellness(req: Request, env: Environment) {
       return json({
         available: configured(env) && !ready.error && ready.data === true,
         serviceReady: !ready.error && ready.data === true,
-        provider: "cloudflare",
+        provider: "google",
         freeOnly: true,
       });
     if (ready.error || ready.data !== true) throw new Error("not_configured");
@@ -169,7 +164,8 @@ export async function handleWellness(req: Request, env: Environment) {
     }).format(new Date());
     if (input.action !== "restore" && (!profile || !adult(profile, today)))
       throw new Error("adult_profile_required");
-    if (input.action !== "restore" && profile?.aiProviderConsent !== true)
+    // Every AI feature runs on Google Gemini: it needs the person's consent to send the data to Google.
+    if (input.action !== "restore" && !aiConsented(profile, ["nutrition", "correct_meal"].includes(String(input.action)) ? "meal" : "coach"))
       throw new Error("consent_required");
     const provider = createProvider(env);
     if (
@@ -188,8 +184,6 @@ export async function handleWellness(req: Request, env: Environment) {
     // Validate identities and fetch owner-scoped context BEFORE claiming paid compute.
     const mode = input.action === "nutrition" ? text(input.mode, 10) : "";
     if (mode) assertEstimatedFoodMode(mode);
-    if (mode === "meal" && env("WELLNESS_MODEL_SOURCE") === "owned")
-      throw new Error("not_configured");
     const description =
       typeof input.description === "string"
         ? text(input.description, 2500)
@@ -216,8 +210,6 @@ export async function handleWellness(req: Request, env: Environment) {
           )
         : null;
     if (input.action === "correct_meal") {
-      if (env("WELLNESS_MODEL_SOURCE") === "owned")
-        throw new Error("not_configured");
       if (!correctionMeal) throw new Error("not_found");
       if (correctionMeal.version !== input.expectedVersion)
         throw new Error("version_conflict");
@@ -333,9 +325,7 @@ export async function handleWellness(req: Request, env: Environment) {
       .map((x) => x.toString(16).padStart(2, "0"))
       .join("");
     const claimResponse = await admin.rpc(
-      env("WELLNESS_MODEL_SOURCE") === "owned"
-        ? "wellness_claim_owned_job"
-        : "wellness_claim_job",
+      "wellness_claim_job",
       {
         p_id: id,
         p_owner: user.id,
@@ -357,30 +347,23 @@ export async function handleWellness(req: Request, env: Environment) {
       });
     if (claim?.state !== "claimed") throw new Error("failed");
     claimed = { admin, id, owner: user.id };
-    // The day's shared Cloudflare allowance is used up: a meal is still analysed, with Gemini only.
-    const cloudflareAllowed = claim?.cloudflare !== false;
     let result: Record<string, unknown>;
     if (input.action === "correct_meal") {
       const context = correctionContext(correctionMeal.data.items);
       const withoutInferredOil = removeInferredRecipeOil(correctionMeal.data.items, description);
-      // A correction is tried on several free models in turn, like a new meal: Google Gemini first (for a person who
-      // allowed it), then the Cloudflare models. Each answer must pass the same strict checks; one that does not
-      // (an amount the person did not write, an addition they did not mention) hands over to the next model.
+      // A correction is tried twice on Gemini. Each answer must pass the same strict checks; one that does not (an
+      // amount the person did not write, an addition they did not mention) is retried with a stricter instruction.
       const correctionStarted = Date.now();
       const remaining = () => correctionStarted + 100000 - Date.now();
-      const correctionAttempts: ("gemini" | string | undefined)[] = [
-        ...(profile?.aiGoogleMealConsent === true ? ["gemini"] : []),
-        ...(claim?.cloudflare !== false ? [undefined, MODELS.mealText] : []),
-      ];
+      const correctionAttempts = [0, 1];
       const tryCorrection = async () => {
         let lastError: unknown = new Error("invalid_output");
-        for (const [index, model] of correctionAttempts.entries()) {
+        for (const index of correctionAttempts) {
           if (remaining() < 8000) break;
           const prompt = correctionPrompt + (index > 0 ? `\n${correctionRetryInstruction}` : "");
           try {
-            const raw = await within(Math.min(35000, remaining() - 3000), model === "gemini"
-              ? provider.gemini(prompt, { correction: description, items: context }, correctionSchema(context), undefined, Math.min(35000, remaining() - 3000))
-              : provider.structured(prompt + "\nSchema: " + JSON.stringify(correctionSchema(context)), { correction: description, items: context }, 1800, "nutrition_text", correctionSchema(context), false, model));
+            const room = Math.min(index === 0 ? 50000 : 45000, remaining() - 3000);
+            const raw = await within(room, provider.gemini(prompt, { correction: description, items: context }, correctionSchema(context), undefined, room));
             return applyFoodCorrection(raw, correctionMeal.data.items, description);
           } catch (error) {
             if ((error as Error).message === "not_configured") throw error;
@@ -397,7 +380,6 @@ export async function handleWellness(req: Request, env: Environment) {
       };
     } else if (input.action === "nutrition") {
       const analysisStarted = Date.now();
-      let visualObservations = "";
       let photo: Uint8Array | null = null;
       if (imagePath) {
         photoProvenance = provider.provenance("nutrition_photo");
@@ -419,101 +401,37 @@ export async function handleWellness(req: Request, env: Environment) {
         });
         photo = image;
       }
-      // Every typed meal and every photo ends with something in the diary. Each step that fails or finds nothing hands
-      // over to the next, all on free services: Google Gemini first (for a person who allowed it; it reads food photos
-      // far better than the free Cloudflare models), then the Cloudflare models, and finally a clearly marked general
-      // estimate that the person corrects. Only a missing configuration stops it.
-      // The app waits up to 120 s for an answer: the whole chain stays inside about 100 s.
+      // Every typed meal and every photo ends with something in the diary. Gemini reads the description and, for a
+      // photo, the image itself; an answer that fails or finds nothing is retried once with a stricter instruction, and
+      // the last resort is a clearly marked general estimate that the person corrects. Only a missing configuration
+      // stops it. The app waits up to 120 s for an answer: the whole chain stays inside about 100 s.
       const budgetEnds = analysisStarted + 100000;
       const left = () => budgetEnds - Date.now();
       const stopOn = (error: unknown) => {
         if ((error as Error).message === "not_configured") throw error;
       };
-      // Gemini sees the photo itself when there is one. It answers first; when it fails, the free Cloudflare models
-      // get the rest of the budget.
-      const geminiReserve = 35000;
-      let geminiTried = false;
-      // Only for a person who allowed it: Google is a separate recipient with a consent of its own.
-      const googleAllowed = profile?.aiGoogleMealConsent === true;
-      const fromGemini = async (text: string) => {
-        if (!googleAllowed || geminiTried || left() < 8000) return null;
-        geminiTried = true;
-        try {
-          const raw = await within(Math.min(geminiReserve, left() - 3000), provider.gemini(
-            `${textMealPrompt}\n${geminiMealInstruction}\n${mealNameInstruction}${photo ? `\n${geminiPhotoInstruction}` : ""}`,
-            { mode: "text", description: text },
-            withMealName(textMealRetrySchema()),
-            photo ?? undefined,
-            Math.min(geminiReserve, left() - 3000),
-          ));
-          const estimate = settleTextEstimate(normalizeFoodEstimate(raw));
-          if (estimate.items.length) return { raw: raw as unknown, estimate };
-        } catch (error) {
-          stopOn(error);
-        }
-        return null;
-      };
-      const fromText = async (text: string) => {
-        const attempts: [string, Record<string, unknown>, string | undefined][] = [
-          [`${textMealPrompt}\n${mealNameInstruction}`, withMealName(nutritionSchema()), undefined],
-          [`${textMealPrompt}\n${textMealRetryInstruction}\n${mealNameInstruction}`, withMealName(textMealRetrySchema()), undefined],
-          [`${textMealPrompt}\n${textMealRetryInstruction}\n${mealNameInstruction}`, withMealName(textMealRetrySchema()), MODELS.mealText],
-        ];
-        for (const [prompt, schema, model] of attempts) {
-          const room = left() - 5000;
-          if (room < 5000) continue;
+      const attempts: [string, number][] = [
+        [`${textMealPrompt}\n${geminiMealInstruction}\n${mealNameInstruction}${photo ? `\n${geminiPhotoInstruction}` : ""}`, 55000],
+        [`${textMealPrompt}\n${geminiMealInstruction}\n${textMealRetryInstruction}\n${mealNameInstruction}${photo ? `\n${geminiPhotoInstruction}` : ""}`, 40000],
+      ];
+      const normalize = async () => {
+        for (const [prompt, limit] of attempts) {
+          const room = Math.min(limit, left() - 3000);
+          if (room < 5000) break;
           try {
-            const raw = await within(Math.min(35000, room), provider.structured(prompt, { mode: "text", description: text }, 2500, "nutrition_text", schema, false, model));
+            const raw = await within(room, provider.gemini(
+              prompt,
+              { mode: "text", description },
+              withMealName(textMealRetrySchema()),
+              photo ?? undefined,
+              room,
+            ));
             const estimate = settleTextEstimate(normalizeFoodEstimate(raw));
             if (estimate.items.length) return { raw: raw as unknown, estimate };
           } catch (error) {
             stopOn(error);
           }
         }
-        return null;
-      };
-      const normalize = async () => {
-        const first = await fromGemini(description);
-        if (first) return first;
-        // A photo the vision models cannot read still ends in the diary (from the description, or as a general
-        // estimate below), so their failure is not the end of the analysis.
-        if (cloudflareAllowed && photo && photoPerformance && left() > 20000) {
-          const image = photo;
-          try {
-            visualObservations = await photoPerformance.measure(
-              "vision",
-              () => within(Math.min(40000, left() - 15000), provider.vision(image, observationPrompt)),
-            );
-          } catch (error) {
-            stopOn(error);
-            visualObservations = "";
-          }
-        }
-        if (imagePath && visualObservations) {
-          try {
-            const raw = await within(Math.max(5000, Math.min(45000, left() - 30000)), provider.structured(
-              recipeAwareMealPrompt + "\n" + mealNameInstruction + "\nSchema: " + JSON.stringify(withMealName(compactMealSchema())),
-              { mode, description, visualObservations },
-              1800,
-              "nutrition_text",
-              withMealName(compactMealSchema()),
-              true,
-            ));
-            const estimate = normalizeCompactMeal(raw, input.automatic === true, {
-              visualObservations,
-              description,
-            });
-            if (estimate.items.length) return { raw: raw as unknown, estimate };
-          } catch (error) {
-            stopOn(error);
-          }
-        }
-        // A photo whose foods could not be estimated: what the person wrote and what the vision model saw, as text.
-        const typed = imagePath
-          ? [description.trim(), visualObservations ? `מה שנראה בתמונה: ${visualObservations.slice(0, 2000)}` : ""].filter(Boolean).join("\n")
-          : description;
-        const estimated = cloudflareAllowed && typed.trim() ? await fromText(typed) : null;
-        if (estimated) return estimated;
         return { raw: {} as unknown, estimate: genericMealEstimate(description, !!imagePath) };
       };
       const { raw, estimate } = photoPerformance
@@ -598,7 +516,7 @@ export async function handleWellness(req: Request, env: Environment) {
           attempt === 0
             ? ""
             : ` The previous attempt was rejected (${(lastError as Error).message}). Fix it: use at most ${Math.max(3, targetExercises - 1)} exercises per template, make sure push, pull, squat, hinge and core are all covered, include every requested muscle, and use only catalog ids.`;
-        const raw = await provider.structured(guidance + hint, { preferences, catalog: available }, 3500, "coach_program");
+        const raw = await provider.structured(guidance + hint, { preferences, catalog: available }, 3500);
         try {
           program = makeProgram(raw, preferences!, startDate) as unknown as Record<string, unknown>;
         } catch (error) {
@@ -609,8 +527,6 @@ export async function handleWellness(req: Request, env: Environment) {
       if (!program) throw lastError;
       result = program;
     } else if (input.action === "adjust") {
-      if (env("WELLNESS_MODEL_SOURCE") === "owned")
-        throw new Error("not_configured");
       const evidence = sessions.map((s) => {
         const d = s.data as SessionEvidence;
         return {
@@ -691,11 +607,12 @@ export async function handleWellness(req: Request, env: Environment) {
       const image = await provider.illustration(
         `Exercise technique illustration, two side-by-side panels of the SAME adult athlete, neutral modest sportswear, plain white background, no text. Left: correct start position. Right: correct end position. Exercise: ${catalog!.en}. Equipment: ${catalog!.equipment}. Anatomically plausible joints, both feet and both hands visible. No decorative extra limbs. Clear full body framing. Educational draft for human review.`,
       );
-      const path = `${user.id}/exercise-${catalog!.id}-v1.jpg`;
+      const png = image[0] === 0x89;
+      const path = `${user.id}/exercise-${catalog!.id}-v1.${png ? "png" : "jpg"}`;
       check(
         await admin.storage
           .from("health-images")
-          .upload(path, image, { contentType: "image/jpeg", upsert: true }),
+          .upload(path, image, { contentType: png ? "image/png" : "image/jpeg", upsert: true }),
       );
       check(
         await admin.rpc("wellness_publish_illustration", {

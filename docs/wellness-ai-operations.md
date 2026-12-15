@@ -7,26 +7,24 @@ are complete. Manual nutrition/workout logging continues to work.
 ## Architecture and current limits
 
 The app owns consent, data, validation, quotas and approval. Supabase Edge Functions
-call replaceable pretrained Workers AI models: Qwen3-30B-A3B-FP8 for structured text,
-Llama-3.2-11B-Vision for photo observations, Llama-3.3-70B for schema-constrained
-photo normalization, and FLUX.1 Schnell for illustrations. Packaged-product
-barcode/printed-label entry never uses generative AI; see [food data](wellness-food-data.md).
-This is not a newly trained proprietary model or an always-on GPU server.
+call Google Gemini's free tier for every AI feature: meal photos and descriptions,
+meal corrections, the coach (programs and adjustments), the coach chat and exercise
+technique drawings. Text and photos go to the models in `GEMINI_MODELS`, tried in
+order (`gemini-flash-latest`, Google's alias for its newest Flash, then
+`gemini-2.5-flash`, then `gemini-flash-lite-latest`); drawings use
+`GEMINI_IMAGE_MODEL`. Cloudflare Workers AI is no longer used: it retired the main
+text model on 2026-11-20, which broke the coach. Packaged-product barcode/printed-label
+entry never uses generative AI; see [food data](wellness-food-data.md).
 
-[Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
-currently includes 10,000 neurons/account/day, resetting at 00:00 UTC. Use a
-**dedicated Workers Free account**, without a paid Workers plan or prepaid gateway
-credits. The app cannot verify account billing state from an inference token;
-`CLOUDFLARE_FREE_ONLY=true` is an operator assertion, not a billing API check.
-The free plan's refusal at exhaustion is the final no-spend boundary. Do not enable
-this service on a paid/shared account expecting the app counter to guarantee cost.
+The key (`GEMINI_API_KEY`) must belong to a Google project without billing, so the
+free tier's per-model daily limits are the no-spend boundary: a model that is out of
+its allowance hands over to the next one.
 
-The database atomically reserves up to 8,000 estimated neurons/day across all users.
-Conservative reservations: photo 650, text 150, coach 450, illustration 200; chat 200.
-Per adult user/day: 5 photo analyses, 20 text analyses, 10 coach requests (including
-restore proposals), 5 newly generated illustrations, plus 40 chat requests (also subject to the shared account budget). One active job/user, two/account.
-Reservations are estimates, not provider metering; failed/interrupted attempts retain
-reservations. There is no retry loop, paid fallback or automatic model substitution.
+Per adult user/day: 30 photo analyses, 60 text analyses, 10 coach requests (including
+restore proposals), 5 newly generated illustrations and 40 chat requests. One active
+job per user and at most six at once across all accounts. A meal always ends in the
+diary: a Gemini answer that fails is retried once with a stricter instruction, and the
+last resort is a clearly marked general estimate that the person corrects.
 
 Reference demonstrations and existing illustrations are reused. A generated program
 may contain more image-less exercises than the day's image quota; placeholders do
@@ -38,21 +36,15 @@ catalog exercise rather than a guessed technique illustration.
 Configure through provider/CI secret settings; never commit or paste secret values.
 No new Vercel client secrets are needed.
 
-1. Create a restricted account-scoped Workers AI token in a dedicated Workers Free
-   account, with Workers AI Run permissions. Confirm no paid Workers subscription
-   or prepaid gateway billing is attached.
-2. Review/accept the [Meta model terms](https://developers.cloudflare.com/workers-ai/models/llama-3.2-11b-vision-instruct/)
-   using the documented initial `prompt: "agree"` request. This is an account/license
-   action; the app does not silently accept terms on the operator's behalf.
-3. In Supabase Edge Function secrets set `CLOUDFLARE_ACCOUNT_ID`,
-   `CLOUDFLARE_AI_TOKEN`, `CLOUDFLARE_FREE_ONLY=true`, and initially
-   `WELLNESS_AI_ENABLED=false`. Only set the latter to `true` after the synthetic
-   model checks and product evaluation in `wellness-product-research.md` pass.
-4. In the GitHub `production` environment set secrets `SUPABASE_DB_URL` (SSL
+1. Create a Gemini API key in Google AI Studio, in a project with no billing account.
+2. In Supabase Edge Function secrets set `GEMINI_API_KEY` and `WELLNESS_AI_ENABLED=true`.
+   The old `CLOUDFLARE_*` and `WELLNESS_MODEL_SOURCE` secrets are no longer read and
+   can be deleted.
+3. In the GitHub `production` environment set secrets `SUPABASE_DB_URL` (SSL
    session/direct PostgreSQL URL) and `SUPABASE_ACCESS_TOKEN`; set variable (or environment secret)
    `SUPABASE_PROJECT_REF` to the existing project. Restrict that environment to main
    if repository settings allow it. Never put a database password in the workflow.
-5. Review and merge the PR. The release workflow checks out exactly
+4. Review and merge the PR. The release workflow checks out exactly
    `pull_request.merge_commit_sha`, validates, applies the additive migration in one
    SQL transaction, then deploys only the seven functions from that commit. It has
    no manual dispatch or preview deployment. Functions perform their own
@@ -74,18 +66,17 @@ must be resolved in a follow-up PR merged to main, not a manual deploy.
 
 ## Privacy, retention and rollback
 
-- New explicit consent names Cloudflare; legacy Google consent never grants it.
-- Meal analysis tries Google Gemini first (free tier, `GEMINI_API_KEY`, models
-  in `GEMINI_MODELS`), only when the profile's separate `aiGoogleMealConsent` is
-  true; the Cloudflare models follow when it fails or finds nothing. It receives only
-  the meal description and, for a photo, the image; never diary or activity data.
-  Adults only. Settings can revoke consent; it stops new inference requests.
+- All AI needs explicit consent that names Google. Meals (their photo or description,
+  nothing else) need `aiProviderConsent` and `aiGoogleMealConsent`, which app versions
+  up to 1.1.2 already ask for. The coach, its chat and exercise drawings also send
+  diary and activity data, so they also need `aiGoogleCoachConsent`. Current apps and
+  the website give and withdraw all three together. Adults only. Settings can revoke
+  consent; it stops new inference requests.
 - Only necessary request text, photo or exercise/performance context is sent. No
   automatic transmission of name, PIN, user ID or full body profile. User free text
   can contain identifying details; the UI asks users not to include them.
-- [Workers AI data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
-  states Customer Content is not used for model training. This is provider policy,
-  not a claim that the app is an independently trained model.
+- Google processes requests under the Gemini API terms and, on the free tier, may use
+  them to improve its products. The consent texts and privacy policy say so.
 - Photos are private, owner-prefixed and signed briefly. Photograph meal opens a
   live camera and saves a successful AI estimate and its photo directly to the diary,
   without an ingredient confirmation step. No-food/errors create no meal. The camera
@@ -144,8 +135,7 @@ as fasting or zero total intake. Names, PINs, photos and freeform diary notes ar
 added to the summary. The visible history shows up to 40 recent turns, retained up
 to 30 days via inference-job cleanup. It is not used automatically for training.
 
-Chat has a 40-request/user/day ceiling and reserves 200 estimated neurons/request
-within the same 8,000/day family budget as food and workout inference. Busy,
+Chat has a 40-request/user/day ceiling. Busy,
 provider-limited and quota-exhausted states keep the user's draft; there is no paid
 fallback. Reset is at 00:00 UTC. This is all-day access within free limits, not
 unlimited usage or a guarantee of provider capacity.
@@ -156,9 +146,8 @@ changes its generation and removes its jobs/turns so late inference cannot recre
 it. Usage counters are retained, preventing quota bypass through deletion. Deleting
 either health module also clears the mixed-context conversation for privacy.
 
-Chat is enabled only when the existing adult/profile consent and Cloudflare free-only
-configuration are ready. Hosted chat uses the existing Qwen adapter; owned-model mode
-fails closed because our meal/program training recipes do not qualify a chat model.
+Chat is enabled only when the adult profile, the coach consent and the Gemini
+configuration are ready. It uses the same Gemini models as the rest of the app.
 No hosted or own-model answer quality is claimed by deterministic software tests.
 The GPU training and live provider-quality requirements documented in `ml/README.md`
 remain separate from implementing a conversation UI and history storage.

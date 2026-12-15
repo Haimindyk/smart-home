@@ -114,8 +114,10 @@ export const profileSchema = z.object({
   waterTarget: z.number().int().min(250).max(10000).default(2000),
   aiConsent: z.boolean().default(false),
   aiProviderConsent: z.boolean().default(false),
-  // Meals the free Cloudflare models could not analyse may go to Google Gemini as a backup: a consent of its own.
+  // All AI runs on Google Gemini: this is the consent to send the data to Google (needed with aiProviderConsent).
   aiGoogleMealConsent: z.boolean().default(false),
+  // The coach, its chat and exercise drawings send diary and activity data to Google too: a consent that names it.
+  aiGoogleCoachConsent: z.boolean().default(false),
   trainingPreferences: z.custom<TrainingPreferences>((value)=>{try{parsePreferences(value);return true;}catch{return false;}}).optional(),
 });
 export type HealthProfile = z.infer<typeof profileSchema>;

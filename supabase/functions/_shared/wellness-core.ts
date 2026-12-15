@@ -578,3 +578,13 @@ export function makeAdjustment(
       : [],
   };
 }
+
+/**
+ * All AI runs on Google Gemini. A meal (its photo or description, nothing else) needs the AI consent and the consent to
+ * send meals to Google, which earlier app versions already ask for. The coach, its chat and the exercise drawings send
+ * diary and activity data to Google too, so they also need the consent that names that.
+ */
+export function aiConsented(profile: Record<string, unknown> | null | undefined, use: "meal" | "coach") {
+  return profile?.aiProviderConsent === true && profile?.aiGoogleMealConsent === true &&
+    (use === "meal" || profile?.aiGoogleCoachConsent === true);
+}

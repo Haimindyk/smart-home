@@ -262,3 +262,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261214130000','meal_analysis_always',array['Applied from reviewed Git merge; see repository migration 20261214130000_meal_analysis_always.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261215120000') as gemini_only_applied \gset
+\if :gemini_only_applied
+\echo 'Gemini-only AI claim already applied.'
+\else
+\ir ../supabase/migrations/20261215120000_gemini_only.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261215120000','gemini_only',array['Applied from reviewed Git merge; see repository migration 20261215120000_gemini_only.sql']);
+\endif

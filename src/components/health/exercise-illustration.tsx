@@ -27,7 +27,9 @@ function illustration(owner: string, catalogId: string) {
         const state = useHealthStore.getState();
         if (
           state.owner !== owner ||
-          !state.data.health_profiles[0]?.data.aiProviderConsent
+          !state.data.health_profiles[0]?.data.aiProviderConsent ||
+          !state.data.health_profiles[0]?.data.aiGoogleMealConsent ||
+          !state.data.health_profiles[0]?.data.aiGoogleCoachConsent
         )
           throw new Error("session_mismatch");
         return wellnessRequest<Illustration>({
