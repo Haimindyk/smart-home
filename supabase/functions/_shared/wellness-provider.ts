@@ -9,8 +9,13 @@ export const MODELS = {
   mealText: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   image: "@cf/black-forest-labs/flux-1-schnell",
 } as const;
-/** Google models for the meal-analysis backup, tried in order. */
-export const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-flash-lite-latest"] as const;
+/**
+ * Google models for meal analysis, tried in order. "gemini-flash-latest" is Google's alias for its newest Flash model,
+ * so a newer free Flash is used as soon as Google points the alias at it, with no code change. The fixed
+ * "gemini-2.5-flash" follows in case the newest one is slow, failing or out of its daily free allowance, and
+ * "gemini-flash-lite-latest" (the newest Flash-Lite) last.
+ */
+export const GEMINI_MODELS = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest"] as const;
 export type Environment = (key: string) => string | undefined;
 function base64Of(image: Uint8Array) {
   let encoded = "";
@@ -250,9 +255,11 @@ export function createProvider(
         },
       });
       const started = Date.now();
-      for (const model of GEMINI_MODELS) {
-        const remaining = timeout - (Date.now() - started);
-        if (remaining < 3000) break;
+      for (const [index, model] of GEMINI_MODELS.entries()) {
+        const left = timeout - (Date.now() - started);
+        if (left < 3000) break;
+        // A slow newest model must leave the next one time to answer: all but the last get at most 60% of what is left.
+        const remaining = index < GEMINI_MODELS.length - 1 ? Math.min(left, Math.max(8000, Math.round(left * 0.6))) : left;
         let response: Response;
         try {
           response = await request(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {

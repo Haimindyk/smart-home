@@ -175,7 +175,8 @@ describe("Gemini backup for meal analysis", () => {
     expect((init?.headers as Record<string, string>)["x-goog-api-key"]).toBe("g-test-key");
     const body = JSON.parse(String(init?.body));
     expect(body.contents[0].parts[1].inline_data.mime_type).toBe("image/jpeg");
-    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    // The "-latest" alias may point at a model that takes another thinking setting, so it is left at its default.
+    expect(body.generationConfig.thinkingConfig).toBeUndefined();
   });
   it("tries the next Gemini model when the first is out of quota, and logs without the key", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
