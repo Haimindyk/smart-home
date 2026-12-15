@@ -27,6 +27,7 @@ enum WidgetBridge {
         }
         guard session.accessToken != "ui-test" else { return }    // demo and UI-test data never reach the widgets
         guard !home.sections.isEmpty else { return }               // not loaded yet: keep the last published data
+        SiriHousehold.listsChanged(home.sections)                  // list names Siri can hear in a phrase
         let me = session.member
         let sectionNames = Dictionary(uniqueKeysWithValues: home.sections.map { ($0.id, $0.name) })
         let taskSections = Set(home.sections.filter { $0.kind == "tasks" }.map(\.id))
