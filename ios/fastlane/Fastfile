@@ -1,4 +1,5 @@
 require "base64"
+require "time"
 # App Store Connect API-key auth (no Apple ID/2FA in CI). Signing is automatic
 # (Xcode-managed). Same pattern as haimindyk/bruto-neto's ios-app/fastlane.
 default_platform(:ios)
@@ -97,7 +98,7 @@ platform :ios do
     Account deletion: tap your avatar at the top of the home screen > "הגדרות" > "מחיקת החשבון" (at the bottom), type "מחיקה" to confirm. It permanently deletes the account and personal data on the server.
     The health area opens from the "הבריאות שלי" card on the home screen. Apple Health access is optional and read-only.
     Apple Watch app: it signs in by itself with the same code. Type 31415926 on the watch keypad and tap "כניסה" to open sample lists, health and workouts kept on the watch only.
-    Third-party AI (Guidelines 5.1.1/5.1.2): right after the first sign-in on a new install (a reinstall asks again), and before any data is sent, the app shows "לשתף מידע עם שירותי AI חיצוניים?". It names each recipient and what it receives: (1) meal analysis and the coach send meal photos or descriptions, coach messages and the relevant diary and activity data to Cloudflare, Inc. (Cloudflare Workers AI); (2) the household assistant sends the user's message, any attached photo and the household context it needs (member names, tasks, lists, events) to Google LLC (Gemini API). It also says what is never sent. The user taps "מאשר/ת שליחה ל־Cloudflare ול־Google" or "לא עכשיו". With the demo code it appears after the notifications/Apple Health screen. While consent is off, the AI features send nothing and say so. Each consent can be changed at any time in Settings > "שירותי AI חיצוניים". The server also refuses meal and coach AI requests without consent. The privacy policy lists the same.
+    Third-party AI (Guidelines 5.1.1/5.1.2): right after the first sign-in on a new install (a reinstall asks again), and before any data is sent, the app shows "לשתף מידע עם שירותי AI חיצוניים?". It names each recipient and what it receives: (1) meal analysis and the coach send meal photos or descriptions, coach messages and the relevant diary and activity data to Cloudflare, Inc. (Cloudflare Workers AI); (2) meal analysis first sends the meal's photo or description (nothing else) to Google LLC (Gemini API), with Cloudflare as the backup; this has its own consent and switch in Settings; (3) the household assistant sends the user's message, any attached photo and the household context it needs (member names, tasks, lists, events) to Google LLC (Gemini API). It also says what is never sent. The user taps "מאשר/ת שליחה ל־Cloudflare ול־Google" or "לא עכשיו". With the demo code it appears after the notifications/Apple Health screen. While consent is off, the AI features send nothing and say so. Each consent can be changed at any time in Settings > "שירותי AI חיצוניים". The server also refuses meal and coach AI requests without consent. The privacy policy lists the same.
     Other external services: Supabase (sign-in, database, storage), Apple Push Notification service, Open Food Facts (barcode lookups; no personal data). No payments or paid content. The app works the same in all regions.
   NOTES
   BETA_DESCRIPTION = "K&H: the family's shared tasks, shopping, chores and calendar, with a personal space for nutrition, workouts and Apple Health activity. Thank you for testing! Send feedback from a screenshot or from the TestFlight app.".freeze
@@ -187,17 +188,19 @@ platform :ios do
     version = File.read(File.expand_path("../App/project.yml", Dir.pwd))[/MARKETING_VERSION:\s*'([^']+)'/, 1]
     app = Spaceship::ConnectAPI::App.find(CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier))
     UI.user_error!("The app is not in App Store Connect yet") unless app
-    # A merge that raises the version uploads its first build in a parallel workflow, so wait for it to be processed.
+    # The merge that asks for the submission uploads its own build in a parallel workflow: wait for a build uploaded
+    # after that merge was made, so the submission carries every change merged so far, not an earlier build.
+    merged_at = Time.parse(sh("git log -1 --format=%cI", log: false).strip)
     build = nil
-    deadline = Time.now + 45 * 60
+    deadline = Time.now + 80 * 60
     loop do
       builds = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: version, sort: "-uploadedDate", limit: 20)
-      build = builds.find(&:processed?)
+      build = builds.find { |b| b.processed? && Time.parse(b.uploaded_date) >= merged_at }
       break if build || Time.now > deadline
-      UI.message("No processed build of #{version} yet; checking again in a minute")
+      UI.message("No processed build of #{version} from this merge yet; checking again in a minute")
       sleep(60)
     end
-    UI.user_error!("No processed build of #{version} in App Store Connect yet") unless build
+    UI.user_error!("No processed build of #{version} from this merge in App Store Connect yet") unless build
     UI.message("Submitting #{version} (#{build.version}) for App Review")
 
     upload_to_app_store(

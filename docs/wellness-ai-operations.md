@@ -75,6 +75,10 @@ must be resolved in a follow-up PR merged to main, not a manual deploy.
 ## Privacy, retention and rollback
 
 - New explicit consent names Cloudflare; legacy Google consent never grants it.
+- Meal analysis tries Google Gemini first (free tier, `GEMINI_API_KEY`, models
+  in `GEMINI_MODELS`), only when the profile's separate `aiGoogleMealConsent` is
+  true; the Cloudflare models follow when it fails or finds nothing. It receives only
+  the meal description and, for a photo, the image; never diary or activity data.
   Adults only. Settings can revoke consent; it stops new inference requests.
 - Only necessary request text, photo or exercise/performance context is sent. No
   automatic transmission of name, PIN, user ID or full body profile. User free text

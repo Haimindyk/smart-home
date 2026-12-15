@@ -634,7 +634,7 @@ final class AppStore: ObservableObject {
               height.map({ (80...250).contains($0) }) ?? true, weight.map({ (20...400).contains($0) }) ?? true else { error = "בדוק את הערכים שהוזנו."; return false }
         var fields: [String: JSONValue]
         if let row = profileRow, case .object(let f) = row.data { fields = f } else {
-            fields = ["nutritionEnabled": .bool(true), "workoutsEnabled": .bool(true), "timezone": .string(TimeZone.current.identifier), "age": .null, "waterTarget": .number(2000), "aiConsent": .bool(false), "aiProviderConsent": .bool(UserDefaults.standard.bool(forKey: Self.pendingWellnessConsentKey))]
+            fields = ["nutritionEnabled": .bool(true), "workoutsEnabled": .bool(true), "timezone": .string(TimeZone.current.identifier), "age": .null, "waterTarget": .number(2000), "aiConsent": .bool(false), "aiProviderConsent": .bool(UserDefaults.standard.bool(forKey: Self.pendingWellnessConsentKey)), "aiGoogleMealConsent": .bool(UserDefaults.standard.bool(forKey: Self.pendingGoogleMealConsentKey))]
         }
         fields["nutritionEnabled"] = .bool(true)
         fields["birthDate"] = birthDate.map { .string($0) } ?? .null
@@ -793,7 +793,11 @@ final class AppStore: ObservableObject {
         }
     }
     // MARK: - AI meal analysis (same gating and edge function as the web app)
-    struct MealAnalysis { let items: [JSONValue]; let needsClarification: Bool; let question: String; let analysisId: String; let imagePath: String }
+    struct MealAnalysis {
+        let items: [JSONValue]; let needsClarification: Bool; let question: String; let analysisId: String; let imagePath: String
+        /// The meal's title, chosen by the AI that analysed it (empty for older answers).
+        var mealName: String = ""
+    }
     /// AI is for adults only; the web app derives this from the profile's birth date.
     var aiEligible: Bool {
         guard let birth = profile["birthDate"].stringValue else { return false }
@@ -803,13 +807,22 @@ final class AppStore: ObservableObject {
         return (calendar.dateComponents([.year], from: date, to: Date()).year ?? 0) >= 18
     }
     var aiConsented: Bool { profile["aiProviderConsent"].boolValue == true }
+    /// Whether a meal the free models could not analyse may go to Google Gemini as a backup (its own consent).
+    var googleMealConsented: Bool { profile["aiGoogleMealConsent"].boolValue == true }
     /// The wellness answer given before a health profile exists; the profile takes it when it is created.
     static let pendingWellnessConsentKey = "ai.pendingWellnessConsent"
-    func grantAIConsent() async -> Bool {
-        if isFixtureSession, case .object(var fields) = profile { fields["aiProviderConsent"] = .bool(true); profile = .object(fields); return true }
+    static let pendingGoogleMealConsentKey = "ai.pendingGoogleMealConsent"
+    /// Allows meal analysis and the coach; with `googleMeal`, also the Google backup for meal analysis.
+    func grantAIConsent(googleMeal: Bool = false) async -> Bool {
+        if isFixtureSession, case .object(var fields) = profile {
+            fields["aiProviderConsent"] = .bool(true); if googleMeal { fields["aiGoogleMealConsent"] = .bool(true) }
+            profile = .object(fields); return true
+        }
         UserDefaults.standard.set(true, forKey: Self.pendingWellnessConsentKey)
+        if googleMeal { UserDefaults.standard.set(true, forKey: Self.pendingGoogleMealConsentKey) }
         guard let row = profileRow, case .object(var fields) = row.data else { return false }
         fields["aiProviderConsent"] = .bool(true)
+        if googleMeal { fields["aiGoogleMealConsent"] = .bool(true) }
         return await write("לא הצלחנו לשמור את האישור.") { backend, owner in
             let saved = try await backend.save(table: "health_profiles", owner: owner, payload: .object(fields), existing: row)
             if session?.owner == owner { profileRow = saved; profile = saved.data }
@@ -817,11 +830,26 @@ final class AppStore: ObservableObject {
     }
     /// Withdraws the wellness AI consent; nothing is sent to the AI provider until it is given again.
     func revokeAIConsent() async -> Bool {
-        if isFixtureSession, case .object(var fields) = profile { fields["aiProviderConsent"] = .bool(false); profile = .object(fields); return true }
+        if isFixtureSession, case .object(var fields) = profile {
+            fields["aiProviderConsent"] = .bool(false); fields["aiGoogleMealConsent"] = .bool(false); profile = .object(fields); return true
+        }
         UserDefaults.standard.set(false, forKey: Self.pendingWellnessConsentKey)
+        UserDefaults.standard.set(false, forKey: Self.pendingGoogleMealConsentKey)
         guard let row = profileRow, case .object(var fields) = row.data else { return false }
         fields["aiProviderConsent"] = .bool(false)
+        fields["aiGoogleMealConsent"] = .bool(false)
         return await write("לא הצלחנו לשמור את הביטול.") { backend, owner in
+            let saved = try await backend.save(table: "health_profiles", owner: owner, payload: .object(fields), existing: row)
+            if session?.owner == owner { profileRow = saved; profile = saved.data }
+        }
+    }
+    /// Turns the Google backup for meal analysis on or off, leaving the main meal and coach consent as it is.
+    func setGoogleMealConsent(_ on: Bool) async -> Bool {
+        if isFixtureSession, case .object(var fields) = profile { fields["aiGoogleMealConsent"] = .bool(on); profile = .object(fields); return true }
+        UserDefaults.standard.set(on, forKey: Self.pendingGoogleMealConsentKey)
+        guard let row = profileRow, case .object(var fields) = row.data else { return false }
+        fields["aiGoogleMealConsent"] = .bool(on)
+        return await write("לא הצלחנו לשמור את הבחירה.") { backend, owner in
             let saved = try await backend.save(table: "health_profiles", owner: owner, payload: .object(fields), existing: row)
             if session?.owner == owner { profileRow = saved; profile = saved.data }
         }
@@ -895,7 +923,7 @@ final class AppStore: ObservableObject {
                 guard let analysisId = raw["analysisId"].stringValue, !items.isEmpty else {
                     return .failed(imagePath == nil ? "לא הצלחנו לזהות מה אכלת מהתיאור. אפשר לפרט יותר (מה, כמה ואיך הוכן) או להוסיף ידנית." : "לא הצלחנו לזהות את הארוחה. אפשר לנסות תמונה אחרת או להוסיף ידנית.")
                 }
-                return .ready(MealAnalysis(items: items, needsClarification: imagePath != nil && raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? ""))
+                return .ready(MealAnalysis(items: items, needsClarification: imagePath != nil && raw["needsClarification"].boolValue == true, question: raw["question"].stringValue ?? "", analysisId: analysisId, imagePath: imagePath ?? "", mealName: String((raw["mealName"].stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))))
             } catch let error as BackendError {
                 if case .server(409) = error, busyWaits < 40 { busyWaits += 1; try? await Task.sleep(for: .seconds(3)); continue }
                 switch error {
@@ -934,7 +962,7 @@ final class AppStore: ObservableObject {
             item("חזה עוף בגריל", 200, ["kcal": 153, "protein": 30, "carbs": 0, "fat": 3.5], note: "הנחה: חזה עוף. אפשר לתקן."),
             item("אורז לבן מבושל", 180, ["kcal": 126, "protein": 2.7, "carbs": 28, "fat": 0.3]),
             item("שמן בישול — הערכת מתכון", 8, ["kcal": 900, "protein": 0, "carbs": 0, "fat": 100], note: "שמן משוער למנה שנאכלה. ניתן לתקן.")],
-            needsClarification: false, question: "", analysisId: "fixture-analysis", imagePath: imagePath)
+            needsClarification: false, question: "", analysisId: "fixture-analysis", imagePath: imagePath, mealName: "חזה עוף עם אורז")
     }
     /// "Fix with AI": sends the user's correction ("this is rice, not pasta") to the server, which re-estimates the saved meal's items.
     func correctMeal(_ staleRow: HealthRow, text: String) async -> Bool {
@@ -978,7 +1006,7 @@ final class AppStore: ObservableObject {
     /// Saves an analyzed meal and returns the stored row. `date`/`time` are when the meal was entered (default: the shown day, now).
     func saveAnalyzedMealRow(_ analysis: MealAnalysis, items: [JSONValue], kind: String, date: String?, time: String?) async -> HealthRow? {
         guard !items.isEmpty else { return nil }
-        let name = items.first?["food"]["name"].stringValue ?? ""
+        let name = analysis.mealName.isEmpty ? (items.first?["food"]["name"].stringValue ?? "") : analysis.mealName
         var fields: [String: JSONValue] = ["date": .string(date ?? dateKey), "kind": .string(kind), "name": .string(name), "time": .string(time ?? Self.timeKey(Date(), zone: timeZone)), "items": .array(items), "aiEstimate": .object(["analysisId": .string(analysis.analysisId)])]
         if !analysis.imagePath.isEmpty { fields["imagePath"] = .string(analysis.imagePath) }
         let payload: JSONValue = .object(fields)

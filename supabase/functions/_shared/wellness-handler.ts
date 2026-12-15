@@ -2,6 +2,7 @@ import { body, cors, failure, json, requireUser } from "./health-http.ts";
 import {
   createProvider,
   configured,
+  MODELS,
   type Environment,
 } from "./wellness-provider.ts";
 import {
@@ -41,6 +42,14 @@ import {
   textMealPrompt,
   settleTextEstimate,
   textMealRetryInstruction,
+  geminiPhotoInstruction,
+  geminiMealInstruction,
+  mealNameInstruction,
+  withMealName,
+  mealNameFrom,
+  fallbackMealName,
+  textMealRetrySchema,
+  genericMealEstimate,
   nutritionSchema,
   observationPrompt,
   recipeAwareMealPrompt,
@@ -347,6 +356,8 @@ export async function handleWellness(req: Request, env: Environment) {
       });
     if (claim?.state !== "claimed") throw new Error("failed");
     claimed = { admin, id, owner: user.id };
+    // The day's shared Cloudflare allowance is used up: a meal is still analysed, with Gemini only.
+    const cloudflareAllowed = claim?.cloudflare !== false;
     let result: Record<string, unknown>;
     if (input.action === "correct_meal") {
       const context = correctionContext(correctionMeal.data.items);
@@ -371,7 +382,9 @@ export async function handleWellness(req: Request, env: Environment) {
         analysisId: id,
       };
     } else if (input.action === "nutrition") {
+      const analysisStarted = Date.now();
       let visualObservations = "";
+      let photo: Uint8Array | null = null;
       if (imagePath) {
         photoProvenance = provider.provenance("nutrition_photo");
         photoPerformance = new PhotoPerformance();
@@ -390,50 +403,104 @@ export async function handleWellness(req: Request, env: Environment) {
           }
           return new Uint8Array(await file.arrayBuffer());
         });
-        visualObservations = await photoPerformance.measure(
-          "vision",
-          () => provider.vision(image, observationPrompt),
-        );
+        photo = image;
       }
+      // Every typed meal and every photo ends with something in the diary. Each step that fails or finds nothing hands
+      // over to the next, all on free services: Google Gemini first (for a person who allowed it; it reads food photos
+      // far better than the free Cloudflare models), then the Cloudflare models, and finally a clearly marked general
+      // estimate that the person corrects. Only a missing configuration stops it.
+      // The app waits up to 120 s for an answer: the whole chain stays inside about 100 s.
+      const budgetEnds = analysisStarted + 100000;
+      const left = () => budgetEnds - Date.now();
+      const stopOn = (error: unknown) => {
+        if ((error as Error).message === "not_configured") throw error;
+      };
+      // Gemini sees the photo itself when there is one. It answers first; when it fails, the free Cloudflare models
+      // get the rest of the budget.
+      const geminiReserve = 35000;
+      let geminiTried = false;
+      // Only for a person who allowed it: Google is a separate recipient with a consent of its own.
+      const googleAllowed = profile?.aiGoogleMealConsent === true;
+      const fromGemini = async (text: string) => {
+        if (!googleAllowed || geminiTried || left() < 8000) return null;
+        geminiTried = true;
+        try {
+          const raw = await within(Math.min(geminiReserve, left() - 3000), provider.gemini(
+            `${textMealPrompt}\n${geminiMealInstruction}\n${mealNameInstruction}${photo ? `\n${geminiPhotoInstruction}` : ""}`,
+            { mode: "text", description: text },
+            withMealName(textMealRetrySchema()),
+            photo ?? undefined,
+            Math.min(geminiReserve, left() - 3000),
+          ));
+          const estimate = settleTextEstimate(normalizeFoodEstimate(raw));
+          if (estimate.items.length) return { raw: raw as unknown, estimate };
+        } catch (error) {
+          stopOn(error);
+        }
+        return null;
+      };
+      const fromText = async (text: string) => {
+        const attempts: [string, Record<string, unknown>, string | undefined][] = [
+          [`${textMealPrompt}\n${mealNameInstruction}`, withMealName(nutritionSchema()), undefined],
+          [`${textMealPrompt}\n${textMealRetryInstruction}\n${mealNameInstruction}`, withMealName(textMealRetrySchema()), undefined],
+          [`${textMealPrompt}\n${textMealRetryInstruction}\n${mealNameInstruction}`, withMealName(textMealRetrySchema()), MODELS.mealText],
+        ];
+        for (const [prompt, schema, model] of attempts) {
+          const room = left() - 5000;
+          if (room < 5000) continue;
+          try {
+            const raw = await within(Math.min(35000, room), provider.structured(prompt, { mode: "text", description: text }, 2500, "nutrition_text", schema, false, model));
+            const estimate = settleTextEstimate(normalizeFoodEstimate(raw));
+            if (estimate.items.length) return { raw: raw as unknown, estimate };
+          } catch (error) {
+            stopOn(error);
+          }
+        }
+        return null;
+      };
       const normalize = async () => {
-        let raw = await provider.structured(
-          imagePath
-            ? recipeAwareMealPrompt +
-              "\nSchema: " +
-              JSON.stringify(compactMealSchema())
-            : textMealPrompt,
-          { mode, description, ...(imagePath ? { visualObservations } : {}) },
-          imagePath ? 1800 : 2500,
-          "nutrition_text",
-          imagePath ? compactMealSchema() : nutritionSchema(),
-          !!imagePath,
-        );
-        if (imagePath) {
-          const estimate = normalizeCompactMeal(raw, input.automatic === true, {
-            visualObservations,
-            description,
-          });
-          return { raw, estimate };
+        const first = await fromGemini(description);
+        if (first) return first;
+        // A photo the vision models cannot read still ends in the diary (from the description, or as a general
+        // estimate below), so their failure is not the end of the analysis.
+        if (cloudflareAllowed && photo && photoPerformance && left() > 20000) {
+          const image = photo;
+          try {
+            visualObservations = await photoPerformance.measure(
+              "vision",
+              () => within(Math.min(40000, left() - 15000), provider.vision(image, observationPrompt)),
+            );
+          } catch (error) {
+            stopOn(error);
+            visualObservations = "";
+          }
         }
-        // A typed meal is logged, not discussed: when the first pass found nothing to estimate, try once more with
-        // an explicit instruction to estimate, and never hand a question back to the person.
-        let estimate = settleTextEstimate(normalizeFoodEstimate(raw));
-        if (!estimate.items.length && description.trim()) {
-          raw = await provider.structured(
-            `${textMealPrompt}\n${textMealRetryInstruction}`,
-            { mode, description },
-            2500,
-            "nutrition_text",
-            nutritionSchema(),
-            false,
-          );
-          estimate = settleTextEstimate(normalizeFoodEstimate(raw));
+        if (imagePath && visualObservations) {
+          try {
+            const raw = await within(Math.max(5000, Math.min(45000, left() - 30000)), provider.structured(
+              recipeAwareMealPrompt + "\n" + mealNameInstruction + "\nSchema: " + JSON.stringify(withMealName(compactMealSchema())),
+              { mode, description, visualObservations },
+              1800,
+              "nutrition_text",
+              withMealName(compactMealSchema()),
+              true,
+            ));
+            const estimate = normalizeCompactMeal(raw, input.automatic === true, {
+              visualObservations,
+              description,
+            });
+            if (estimate.items.length) return { raw: raw as unknown, estimate };
+          } catch (error) {
+            stopOn(error);
+          }
         }
-        if (!estimate.items.length) {
-          estimate = { ...estimate, needsClarification: false, question: "" };
-          if (raw && typeof raw === "object") Object.assign(raw as Record<string, unknown>, { needsClarification: false, question: "" });
-        }
-        return { raw, estimate };
+        // A photo whose foods could not be estimated: what the person wrote and what the vision model saw, as text.
+        const typed = imagePath
+          ? [description.trim(), visualObservations ? `מה שנראה בתמונה: ${visualObservations.slice(0, 2000)}` : ""].filter(Boolean).join("\n")
+          : description;
+        const estimated = cloudflareAllowed && typed.trim() ? await fromText(typed) : null;
+        if (estimated) return estimated;
+        return { raw: {} as unknown, estimate: genericMealEstimate(description, !!imagePath) };
       };
       const { raw, estimate } = photoPerformance
         ? await photoPerformance.measure("normalization", normalize)
@@ -475,6 +542,8 @@ export async function handleWellness(req: Request, env: Environment) {
       }
       result = {
         ...estimate,
+        // The title for the diary, chosen by the model that analysed the meal.
+        mealName: mealNameFrom(raw) ?? fallbackMealName(description, estimate.items.map((i) => i.name)),
         analysisId: id,
         ...(photoPerformance
           ? { photoPerformance: photoPerformance.snapshot("complete") }
@@ -706,4 +775,13 @@ export async function handleWellness(req: Request, env: Environment) {
       );
     return failure(e);
   }
+}
+
+/** Gives up on a model call after `ms` (as a provider failure), so a slow model cannot use up the whole wait. */
+function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("provider_failed")), Math.max(1000, ms));
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }

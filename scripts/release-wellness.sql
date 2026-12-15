@@ -253,3 +253,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261214120000','watch_sign_in',array['Applied from reviewed Git merge; see repository migration 20261214120000_watch_sign_in.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261214130000') as meal_analysis_always_applied \gset
+\if :meal_analysis_always_applied
+\echo 'Meal analysis limits already applied.'
+\else
+\ir ../supabase/migrations/20261214130000_meal_analysis_always.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261214130000','meal_analysis_always',array['Applied from reviewed Git merge; see repository migration 20261214130000_meal_analysis_always.sql']);
+\endif

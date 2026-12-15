@@ -7,6 +7,11 @@ import {
   parseObservations,
   settleTextEstimate,
   textMealPrompt,
+  textMealRetrySchema,
+  genericMealEstimate,
+  withMealName,
+  mealNameFrom,
+  fallbackMealName,
 } from "../../supabase/functions/_shared/wellness-food";
 import { openFoodFactsProduct } from "../../supabase/functions/_shared/food-product";
 import { foodFromPrintedLabel } from "../../src/lib/health/product-label";
@@ -394,11 +399,44 @@ describe("typed meal descriptions", () => {
     const empty = { items: [], needsClarification: true, question: "מה אכלת?" };
     expect(settleTextEstimate(normalizeFoodEstimate(empty)).question).toBe("מה אכלת?");
   });
+  it("requires at least one item on the second pass, so it cannot come back empty again", () => {
+    const schema = textMealRetrySchema();
+    expect(schema.properties.items.minItems).toBe(1);
+    expect(schema.properties.items.maxItems).toBe(20);
+    expect(schema.required).toContain("items");
+  });
+  it("falls back to a valid, clearly marked general estimate when nothing else worked", () => {
+    const typed = genericMealEstimate("  שתי פרוסות לחם עם נקניק  ", false);
+    const parsed = normalizeFoodEstimate({ ...typed, items: typed.items.map((i) => ({ ...i, quantityUnit: "g" })) });
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.items[0].name).toBe("ארוחה: שתי פרוסות לחם עם נקניק");
+    expect(parsed.items[0].quantity * parsed.items[0].per100.kcal / 100).toBe(600);
+    expect(parsed.items[0].assumption).toContain("הערכה כללית");
+    expect(typed.needsClarification).toBe(false);
+    expect(genericMealEstimate("", true).items[0].name).toBe("ארוחה מהתמונה");
+  });
   it("tells the model to assume typical portions instead of asking", () => {
     expect(textMealPrompt).toContain("typical adult portion");
     expect(textMealPrompt).toContain("ONLY when the text names no identifiable food");
     expect(textMealPrompt).toContain("200 g cooked patty");
     expect(textMealPrompt).toContain("Never ask how much oil");
     expect(textMealPrompt).toContain("kept exactly as written");
+  });
+});
+describe("meal name chosen by the AI", () => {
+  it("adds a required mealName to the analysis schema", () => {
+    const schema = withMealName(textMealRetrySchema());
+    expect(schema.required).toContain("mealName");
+    expect(schema.properties.mealName).toEqual({ type: "string", maxLength: 60 });
+  });
+  it("keeps a Hebrew name from the model and rejects an empty or non-Hebrew one", () => {
+    expect(mealNameFrom({ mealName: '  "כריך נקניק עם מיונז"\n' })).toBe("כריך נקניק עם מיונז");
+    expect(mealNameFrom({ mealName: "Sandwich" })).toBeNull();
+    expect(mealNameFrom({})).toBeNull();
+  });
+  it("falls back to a short description, then to the foods", () => {
+    expect(fallbackMealName("טוסט עם גבינה", [])).toBe("טוסט עם גבינה");
+    expect(fallbackMealName("x".repeat(80), ["אורז", "עוף", "סלט", "לחם"])).toBe("אורז, עוף וסלט");
+    expect(fallbackMealName("", ["ארוחה מהתמונה"])).toBe("ארוחה מהתמונה");
   });
 });

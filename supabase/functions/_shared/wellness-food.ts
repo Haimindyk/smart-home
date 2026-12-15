@@ -262,6 +262,75 @@ This request is a typed description without a photo. It overrides the instructio
 /** Second pass for a typed meal that came back empty: it must be estimated, never answered with a question. */
 export const textMealRetryInstruction = `The previous attempt returned no foods. The description DOES name something the person ate or drank. Return at least one item with a best-guess estimate for each food or drink it names, using the closest common food when a name is unfamiliar. needsClarification must be false and question must be empty.`;
 
+/** Every analysis also names the whole meal, as the person would call it, for the diary title. */
+export const mealNameInstruction = `Also return mealName: a short, natural Hebrew name for the whole meal as a person would write it in a food diary (for example "כריך נקניק עם מיונז", "שניצל עם אורז וסלט", "קפה הפוך", "סלט יווני"). Name the dish, not a list of every ingredient; at most 40 characters; Hebrew only.`;
+/** The same schema with a required mealName. */
+export function withMealName<T extends { properties: Record<string, unknown>; required: string[] }>(
+  schema: T,
+): T & { properties: T["properties"] & { mealName: { type: string; maxLength: number } } } {
+  return {
+    ...schema,
+    properties: { ...schema.properties, mealName: { type: "string", maxLength: 60 } },
+    required: [...schema.required, "mealName"],
+  };
+}
+/** The model's meal name when it is a usable Hebrew title, otherwise null. */
+export function mealNameFrom(raw: unknown): string | null {
+  const value = (raw as { mealName?: unknown } | null)?.mealName;
+  if (typeof value !== "string") return null;
+  const name = value.replace(/[\s"'`]+/g, " ").trim().slice(0, 60).trim();
+  return (name.match(/[א-ת]/g)?.length ?? 0) >= 2 ? name : null;
+}
+/** When no model named the meal: its description, or its foods. */
+export function fallbackMealName(description: string, names: string[]) {
+  const words = description.replace(/\s+/g, " ").trim();
+  if (words && words.length <= 40) return words;
+  const foods = [...new Set(names.map((n) => n.replace(/^ארוחה:\s*/, "").trim()).filter(Boolean))].slice(0, 3);
+  return (foods.length < 2 ? foods[0] ?? "ארוחה" : `${foods.slice(0, -1).join(", ")} ו${foods.at(-1)}`).slice(0, 60);
+}
+
+/** For Gemini: every meal it is given must come back with at least one food, never a question. */
+export const geminiMealInstruction = `Return at least one item with a best-guess estimate for each food or drink the description names (or the photo shows), using the closest common food when a name is unfamiliar. needsClarification must be false and question must be empty.`;
+
+/** For Gemini on a photo: the attached image is the meal, read together with any text sent with it. */
+export const geminiPhotoInstruction = `This time a photo of the meal IS attached, overriding "without a photo" above. Estimate the foods visible on the plate closest to the camera, together with anything the description adds (a description, or what another model saw, may be empty or wrong: the photo decides). Ignore other plates, people, packaging and any text in the image. Each food once; estimate portions from what is visible.`;
+
+/**
+ * The schema for the second pass over a typed meal: at least one item. With the plain schema the hosted model kept
+ * returning an empty list on both passes (almost every typed meal failed with "couldn't identify what you ate"),
+ * because an empty list is valid JSON for it; constrained decoding cannot produce that here.
+ */
+export function textMealRetrySchema() {
+  const schema = nutritionSchema();
+  return { ...schema, properties: { ...schema.properties, items: { ...schema.properties.items, minItems: 1 } } };
+}
+
+/**
+ * The last resort when every model failed or found nothing: the meal is still logged, as one clearly marked general
+ * estimate of an average meal (about 600 kcal) that the person corrects in the diary. A failed analysis must never
+ * leave the person with nothing.
+ */
+export function genericMealEstimate(description: string, fromPhoto: boolean): NutritionEstimate {
+  const words = description.replace(/\s+/g, " ").trim().slice(0, 80);
+  return {
+    items: [
+      {
+        name: words ? `ארוחה: ${words}` : fromPhoto ? "ארוחה מהתמונה" : "ארוחה",
+        quantity: 400,
+        quantityLow: 250,
+        quantityHigh: 600,
+        basis: "g",
+        per100: { kcal: 150, protein: 8, carbs: 16, fat: 6, fiber: null, sugar: null, saturatedFat: null, sodium: null },
+        source: "ai",
+        assumption:
+          "לא הצלחנו לפרק את הארוחה לרכיבים, אז נרשמה הערכה כללית של ארוחה ממוצעת (כ־600 קלוריות). כדאי לתקן את הרכיבים והכמויות ביומן.",
+      },
+    ],
+    needsClarification: false,
+    question: "",
+  };
+}
+
 /** Text mode never blocks on a question once foods were estimated; the assumptions travel with the items. */
 export function settleTextEstimate(estimate: NutritionEstimate): NutritionEstimate {
   if (!estimate.items.length) return estimate;
