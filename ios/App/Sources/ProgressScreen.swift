@@ -67,8 +67,7 @@ struct ProgressScreen: View {
                             .chartYScale(domain: low...high).frame(height: 180)
                         }
                     }
-                }.padding(16)
-            .contentMargins(.bottom, 110, for: .scrollContent)  // clear of the floating tab bar and add button
+                }.padding(16).padding(.bottom, 110)  // clear of the floating tab bar and add button
             }.wellnessScreen().safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }.toolbar(.hidden, for: .navigationBar).refreshable { await Task { await store.refresh() }.value }
         }
     }
