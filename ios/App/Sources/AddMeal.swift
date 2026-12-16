@@ -148,6 +148,10 @@ private struct PortionSheet: View {
     @ScaledMetric(relativeTo: .largeTitle) private var bigNumber: CGFloat = 44
     @State private var kind = "snack"
     private var unit: String { food["basis"].stringValue == "ml" ? "מ״ל" : "גרם" }
+    /// The whole package (a 330 ml bottle), when the product data lists it.
+    private var unitSize: Double? { food["unitWeight"]["low"].doubleValue.flatMap { $0 > 0 ? $0 : nil } }
+    private var servingSize: Double? { food["servingSize"].doubleValue.flatMap { $0 > 0 ? $0 : nil } }
+    private func amount(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1))) }
     private func total(_ key: String) -> Double { (food["per100"][key].doubleValue ?? 0) * quantity / 100 }
     var body: some View {
         NavigationStack {
@@ -160,11 +164,21 @@ private struct PortionSheet: View {
                 VStack(spacing: 14) {
                     Text("כמות").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
                     HStack(spacing: 22) {
-                        stepper("plus", 10); VStack { Text(quantity, format: .number.precision(.fractionLength(0))).font(.hbFixed(bigNumber, .heavy)).monospacedDigit().contentTransition(.numericText(value: quantity)); Text(unit).foregroundStyle(Color.wellnessSecondary) }.frame(minWidth: 96)
+                        stepper("plus", 10); VStack { TypedAmount(value: $quantity, size: bigNumber); Text(unit).foregroundStyle(Color.wellnessSecondary) }.frame(minWidth: 96)
                         stepper("minus", -10)
                     }
-                    if let serving = food["servingSize"].doubleValue, serving > 0 {
-                        Button("מנה (\(Int(min(serving, 1_000_000))) \(unit))") { withAnimation(.snappy) { quantity = serving } }.buttonStyle(.bordered).tint(Color.wellnessPrimary)
+                    if let unitSize {
+                        let units = quantity / unitSize
+                        Text(abs(units - 1) < 0.01 ? "יחידה שלמה" : "≈ \(units.formatted(.number.precision(.fractionLength(0...2)))) יחידות")
+                            .font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).contentTransition(.numericText(value: units))
+                    }
+                    HStack(spacing: 8) {
+                        if let unitSize {
+                            preset("יחידה שלמה · \(amount(unitSize)) \(unit)", unitSize, id: "portion-unit")
+                            preset("2 יחידות", unitSize * 2, id: "portion-two-units")
+                        }
+                        if let servingSize, servingSize != unitSize { preset("מנה · \(amount(servingSize)) \(unit)", servingSize, id: "portion-serving") }
+                        if unitSize == nil && servingSize == nil { preset("100 \(unit)", 100, id: "portion-100") }
                     }
                 }.frame(maxWidth: .infinity).wellnessCard()
                 Picker("ארוחה", selection: $kind) {
@@ -177,7 +191,7 @@ private struct PortionSheet: View {
             .wellnessScreen().navigationTitle("פרטי מוצר").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("חזרה") { dismiss() } } }
             .onAppear {
-                quantity = food["servingSize"].doubleValue.flatMap { $0 > 0 ? $0 : nil } ?? 100
+                quantity = unitSize ?? servingSize ?? 100
                 let hour = Calendar.current.component(.hour, from: Date())
                 kind = hour < 11 ? "breakfast" : hour < 16 ? "lunch" : hour < 21 ? "dinner" : "snack"
             }
@@ -187,6 +201,14 @@ private struct PortionSheet: View {
     private func macro(_ title: String, _ value: Double, _ color: Color) -> some View {
         VStack(spacing: 4) { Text(Int(value.rounded()), format: .number).font(.hb(.title3, .bold)).foregroundStyle(color).contentTransition(.numericText(value: value)); Text(title).font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary) }
             .frame(maxWidth: .infinity).padding(.vertical, 12).background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+    private func preset(_ title: String, _ value: Double, id: String) -> some View {
+        let on = abs(quantity - value) < 0.05
+        return Button { withAnimation(.snappy) { quantity = min(10_000, value) } } label: {
+            Text(title).font(.hb(.subheadline, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(on ? Color.wellnessOnPrimary : Color.wellnessInk)
+                .padding(.horizontal, 14).frame(minHeight: 40).background(on ? Color.wellnessPrimary : Color.wellnessChip, in: Capsule())
+        }.buttonStyle(PressableStyle()).accessibilityIdentifier(id)
     }
     private func stepper(_ icon: String, _ delta: Double) -> some View {
         Button { withAnimation(.snappy) { quantity = min(10_000, max(1, quantity + delta)) } } label: {

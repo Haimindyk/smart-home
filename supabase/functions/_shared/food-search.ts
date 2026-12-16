@@ -64,7 +64,7 @@ export async function searchFoodNames<T extends { id: string }>(
   const records = await Promise.all(codes.map(async (code) => {
     try {
       const product = await fetcher(
-        `https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_he,brands,nutriments,nutrition_data_per`,
+        `https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_he,brands,nutriments,nutrition_data_per,product_quantity,product_quantity_unit,serving_quantity,serving_quantity_unit`,
         { headers, signal },
       );
       if (!product.ok) {
