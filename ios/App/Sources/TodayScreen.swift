@@ -55,7 +55,7 @@ struct TodayScreen: View {
                     } else {
                         ForEach(store.dayMeals) { meal in
                             NavigationLink { MealDetailScreen(initial: meal) } label: { MealCard(meal: meal) }.buttonStyle(PressableStyle())
-                                .swipeToConfirmDelete(slideOut: true) { Task { await store.removeMealWithUndo(meal) } }
+                                .swipeToConfirmDelete(slideOut: true, rightOnly: true) { Task { await store.removeMealWithUndo(meal) } }
                                 .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.96))))
                                 .contextMenu { Button(role: .destructive) { Task { await store.removeMealWithUndo(meal) } } label: { Label("מחיקת הארוחה", systemImage: "trash") } }.accessibilityIdentifier("meal-\(meal.id)")
                         }
@@ -95,7 +95,7 @@ extension TodayScreen {
             .padding(.horizontal, 18).padding(.vertical, 8).background(Color.wellnessPrimary, in: Capsule())
             .shadow(color: .black.opacity(0.2), radius: 12, y: 4).padding(.horizontal, 16).padding(.bottom, 112)
             .transition(.move(edge: .bottom).combined(with: .opacity))
-            .task(id: removed.id) { try? await Task.sleep(for: .seconds(6)); if store.undoableMeal?.id == removed.id { withAnimation(.snappy) { store.undoableMeal = nil } } }
+            .task(id: removed.id) { try? await Task.sleep(for: .seconds(8)); if store.undoableMeal?.id == removed.id { withAnimation(.snappy) { store.undoableMeal = nil } } }
         }
     }
 }

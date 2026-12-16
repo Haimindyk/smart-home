@@ -115,7 +115,6 @@ struct HomeScreen: View {
                 ScrollView {
                     LazyVStack(spacing: 16) {
                         hero
-                        wellnessCard
                         AssistantCards()
                         ReminderProposalsCard()
                         if home.sections.isEmpty && !home.loading { ContentUnavailableView { Label("אין עדיין קטגוריות", systemImage: "square.grid.2x2") } description: { Text("קטגוריות מארגנות את הבית: קניות, משימות, תחזוקה ועוד.") } actions: { Button { sheet = .newSection } label: { Label("קטגוריה חדשה", systemImage: "plus") }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary) } }
@@ -156,24 +155,6 @@ struct HomeScreen: View {
             }
             .errorBanner($home.error)
         }
-    }
-
-    // MARK: Wellness entry (the web app's personal space card)
-    private var wellnessCard: some View {
-        Button { home.openHealthRequested = true } label: {
-            HStack(spacing: 12) {
-                ZStack(alignment: .bottomTrailing) {
-                    Circle().fill(Color.wellnessPrimary.opacity(0.12)).overlay(Circle().strokeBorder(Color.wellnessPrimary.opacity(0.3))).frame(width: 44, height: 44)
-                        .overlay(Image(systemName: "leaf").font(.headline).foregroundStyle(Color.wellnessPrimary))
-                    Image(systemName: "dumbbell.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.wellnessOnPrimary).frame(width: 20, height: 20).background(Color.wellnessPrimary, in: Circle()).offset(x: 3, y: 3)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("KH WELLNESS").font(.hb(.caption2, .semibold)).tracking(2).foregroundStyle(Color.brandInk)
-                    Text("זמן לעצמך").font(.hb(.headline, .bold)).foregroundStyle(Color.wellnessInk)
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.backward").font(.footnote.weight(.bold)).foregroundStyle(Color.wellnessSecondary)
-            }.wellnessCard(padding: 12)
-        }.buttonStyle(PressableStyle()).accessibilityIdentifier("wellness-entry").accessibilityElement(children: .combine).accessibilityHint("פותח את המרחב האישי")
     }
 
     // MARK: Hero
