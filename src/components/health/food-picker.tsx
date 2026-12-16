@@ -77,7 +77,7 @@ export function FoodPicker({ onAdd, initialMode, showHeading = true }: { onAdd: 
       });
       const item = mealItemSchema.parse({ id: crypto.randomUUID(), food: parsed, quantity });
       if (favorite)
-        await useHealthStore.getState().save("personal_foods", parsed);
+        await useHealthStore.getState().save("personal_foods", { ...parsed, favorite: true });
       onAdd(item);
       setManual(false);
       setFood({
@@ -101,7 +101,7 @@ export function FoodPicker({ onAdd, initialMode, showHeading = true }: { onAdd: 
   ).slice(0, 10);
   const [savedOnly,setSavedOnly]=useState(initialMode === "saved");
   const all = lookupMode === "barcode" ? results : [
-    ...data.personal_foods.map((f) => f.data),
+    ...[...data.personal_foods].sort((a, b) => Number(!!b.data.favorite) - Number(!!a.data.favorite)).map((f) => f.data),
     ...(savedOnly ? [] : recent),
     ...(savedOnly ? [] : results),
   ];

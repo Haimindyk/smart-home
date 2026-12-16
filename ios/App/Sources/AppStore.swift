@@ -564,6 +564,60 @@ final class AppStore: ObservableObject {
         guard let owner = session?.owner, let backend else { return }
         if let row = try? await backend.save(table: "personal_foods", owner: owner, payload: food), session?.owner == owner { personalFoods.append(row) }
     }
+    /// The saved product for this food: by barcode, else by the food's own id, else by name.
+    func personalRow(for food: JSONValue) -> HealthRow? {
+        if let barcode = food["barcode"].stringValue { return personalFoods.first { $0.data["barcode"].stringValue == barcode } }
+        if let id = food["id"].stringValue, let row = personalFoods.first(where: { $0.data["id"].stringValue == id }) { return row }
+        guard let name = food["name"].stringValue, !name.isEmpty else { return nil }
+        return personalFoods.first { $0.data["name"].stringValue == name && $0.data["basis"].stringValue == food["basis"].stringValue }
+    }
+    func isFavoriteFood(_ food: JSONValue) -> Bool { personalRow(for: food)?.data["favorite"].boolValue == true }
+    /// Favorite foods first (newest first), then the other saved products.
+    var favoriteFoods: [HealthRow] { Array(personalFoods.filter { $0.data["favorite"].boolValue == true }.reversed()) }
+    var savedProducts: [HealthRow] { Array(personalFoods.filter { $0.data["favorite"].boolValue != true }.reversed()) }
+    /// The food as saved in the library (with its photo), or the food itself when it was never saved.
+    func savedFood(_ food: JSONValue) -> JSONValue {
+        guard let row = personalRow(for: food), case .object(var fields) = row.data else { return food }
+        if case .object(let fresh) = food { for (key, value) in fresh where fields[key] == nil { fields[key] = value } }
+        return .object(fields)
+    }
+    /// Stars or unstars a food item. A starred food is kept in the personal library; unstarring a food that was saved
+    /// only because it was starred removes it again (scanned products and products with a photo stay, without the star).
+    func setFoodFavorite(_ food: JSONValue, _ on: Bool) async -> Bool {
+        let existing = personalRow(for: food)
+        if let existing, case .object(var fields) = existing.data {
+            if !on, existing.data["barcode"].stringValue == nil, existing.data["imagePath"].stringValue == nil { return await removePersonalFood(existing) }
+            if on { fields["favorite"] = .bool(true) } else { fields.removeValue(forKey: "favorite") }
+            let payload = JSONValue.object(fields)
+            return await write("לא הצלחנו לעדכן את המועדפים.") { backend, owner in
+                let saved = try await backend.save(table: "personal_foods", owner: owner, payload: payload, existing: existing)
+                if session?.owner == owner, let i = personalFoods.firstIndex(where: { $0.id == existing.id }) { personalFoods[i] = saved }
+            }
+        }
+        guard on, case .object(var fields) = food else { return !on }
+        fields["favorite"] = .bool(true)
+        if fields["id"]?.stringValue == nil { fields["id"] = .string(UUID().uuidString.lowercased()) }
+        let payload = JSONValue.object(fields)
+        return await write("לא הצלחנו לשמור במועדפים.") { backend, owner in
+            let row = try await backend.save(table: "personal_foods", owner: owner, payload: payload)
+            if session?.owner == owner { personalFoods.append(row) }
+        }
+    }
+    /// Saves a photo of a scanned product. It is kept with the product in the personal library, so the next scan of the
+    /// same barcode shows it. Returns the food with its new `imagePath`.
+    func setProductPhoto(_ food: JSONValue, jpeg: Data) async -> JSONValue? {
+        guard food["barcode"].stringValue != nil, case .object(var fields) = savedFood(food) else { return nil }
+        if fields["id"]?.stringValue == nil { fields["id"] = .string(UUID().uuidString.lowercased()) }
+        guard let owner = session?.owner, let backend else { return nil }
+        do {
+            fields["imagePath"] = .string(try await backend.uploadImage(jpeg, owner: owner))
+            let payload = JSONValue.object(fields), existing = personalRow(for: food)
+            let saved = try await backend.save(table: "personal_foods", owner: owner, payload: payload, existing: existing)
+            guard session?.owner == owner else { return nil }
+            if let existing, let i = personalFoods.firstIndex(where: { $0.id == existing.id }) { personalFoods[i] = saved } else { personalFoods.append(saved) }
+            return payload
+        } catch { if session?.owner == owner { self.error = "לא הצלחנו לשמור את התמונה. נסה שוב." }; return nil }
+    }
     func removePersonalFood(_ row: HealthRow) async -> Bool {
         await write("לא הצלחנו להסיר מהספרייה.") { backend, owner in
             try await backend.softDelete(table: "personal_foods", row: row, owner: owner)

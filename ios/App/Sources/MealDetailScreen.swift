@@ -82,7 +82,7 @@ struct MealDetailScreen: View {
             }.frame(maxWidth: .infinity)
             LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.5)).allowsHitTesting(false)
             topBar.padding(.horizontal, 14).padding(.top, 58)
-            VStack { Spacer(); HStack { kindChip; Spacer() } }.padding(.horizontal, 16).padding(.bottom, 44)
+            VStack { Spacer(); HStack { kindChip; Spacer(); favoriteChip } }.padding(.horizontal, 16).padding(.bottom, 44)
         }.frame(height: mealPhotoPath(meal) != nil ? 300 : 250)
     }
     private var kindChip: some View {
@@ -92,6 +92,15 @@ struct MealDetailScreen: View {
             Label(time.map { "\(kind) · \($0)" } ?? kind, systemImage: "clock").font(.hb(.footnote, .semibold)).foregroundStyle(.white).padding(.horizontal, 12).padding(.vertical, 7)
                 .background(.black.opacity(0.45), in: Capsule())
         }.accessibilityLabel("שעת הארוחה").accessibilityHint("לשינוי השעה").accessibilityIdentifier("meal-time")
+    }
+    private var favoriteChip: some View {
+        let on = meal.data["favorite"].boolValue == true
+        return Button { Task { if await store.setFavorite(meal, !on) { show(on ? "הוסרה מהמועדפים" : "נשמרה בארוחות המועדפות") } } } label: {
+            Label(on ? "מועדפת" : "למועדפים", systemImage: on ? "star.fill" : "star").font(.hb(.footnote, .semibold)).foregroundStyle(on ? Color.kcalAmber : .white)
+                .padding(.horizontal, 12).padding(.vertical, 7).background(.black.opacity(0.45), in: Capsule()).contentTransition(.symbolEffect(.replace))
+        }
+        .accessibilityLabel(on ? "הסרת הארוחה מהמועדפים" : "שמירת הארוחה במועדפים").accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("meal-favorite")
+        .sensoryFeedback(.selection, trigger: on)
     }
     private var topBar: some View {
         HStack(spacing: 8) {
@@ -189,7 +198,10 @@ struct MealDetailScreen: View {
         return Button { quantityIndex = index } label: {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item["food"]["name"].stringValue ?? "רכיב").font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk).multilineTextAlignment(.leading)
+                    HStack(spacing: 6) {
+                        if store.isFavoriteFood(item["food"]) { Image(systemName: "star.fill").font(.hb(.caption)).foregroundStyle(Color.kcalAmber).accessibilityLabel("פריט מועדף") }
+                        Text(item["food"]["name"].stringValue ?? "רכיב").font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk).multilineTextAlignment(.leading)
+                    }
                     Text("\(number(quantity)) \(unit) • \(number(part("kcal"))) קל׳").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
                     Text("חלבון: \(number(part("protein"))) ג׳  |  פחמימות: \(number(part("carbs"))) ג׳  |  שומן: \(number(part("fat"))) ג׳").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).fixedSize(horizontal: false, vertical: true)
                     Text("סיבים \(number(part("fiber"), 1)) ג׳ · סוכר מוסף \(number(part("sugar"), 1)) ג׳ · נתרן \(number(part("sodium"))) מ״ג").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).fixedSize(horizontal: false, vertical: true)
@@ -205,6 +217,10 @@ struct MealDetailScreen: View {
         .swipeToConfirmDelete { if items.count > 1 { removeIndex = index } else { show("אי אפשר להסיר את הרכיב האחרון. אפשר למחוק את הארוחה.") } }
         .contextMenu {
             Button { quantityIndex = index } label: { Label("עריכת כמות", systemImage: "pencil") }
+            let favorite = store.isFavoriteFood(item["food"])
+            Button { Task { if await store.setFoodFavorite(item["food"], !favorite) { show(favorite ? "הוסר מהפריטים המועדפים" : "נשמר בפריטים המועדפים") } } } label: {
+                Label(favorite ? "הסרה מהמועדפים" : "הוספה לפריטים מועדפים", systemImage: favorite ? "star.slash" : "star")
+            }
             if items.count > 1 { Button(role: .destructive) { removeIndex = index } label: { Label("הסרה", systemImage: "trash") } }
         }
         .accessibilityIdentifier("meal-item-\(index)")
@@ -303,6 +319,7 @@ private struct QuantitySheet: View {
             HStack {
                 Text(item?["food"]["name"].stringValue ?? "רכיב").font(.hb(.title3, .bold)).multilineTextAlignment(.leading)
                 Spacer()
+                if let food = item?["food"] { FoodFavoriteButton(food: food) }
                 Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.wellnessSecondary).frame(width: 40, height: 40) }.accessibilityLabel("סגירה")
             }.padding(.top, 14)
             HStack(spacing: 10) {

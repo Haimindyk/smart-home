@@ -33,6 +33,8 @@ export const foodSchema = z.object({
   source: z.enum(["usda", "openfoodfacts", "label", "manual", "ai", "recipe"]),
   sourceId: z.string().optional(),
   imagePath: z.string().min(1).max(500).optional(),
+  // Starred in the personal library (personal_foods); shown first when adding food.
+  favorite: z.boolean().optional(),
 });
 export type Food = z.infer<typeof foodSchema>;
 export const mealItemSchema = z.object({
