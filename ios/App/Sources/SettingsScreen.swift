@@ -80,6 +80,8 @@ struct SettingsScreen: View {
                         }
                     }.wellnessCard(padding: 16)
 
+                    HealthRemindersCard()
+
                     // Privacy
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 10) { sectionIcon("lock.shield.fill", Color.proteinBlue); Text("פרטיות").font(.hb(.headline, .semibold)) }

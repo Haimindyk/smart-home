@@ -100,22 +100,25 @@ struct ActiveWorkoutView: View {
         let next = end.addingTimeInterval(Double(seconds))
         if next.timeIntervalSinceNow <= 0 { restEnd = nil; rest = nil } else { restEnd = next; rest = Int(next.timeIntervalSinceNow.rounded(.up)) }
     }
-    /// What was done for this exercise last time (another session, newest first): "60 ק״ג × 8, 60 × 8, 55 × 10".
+    /// What was done for this exercise last time (another finished session): "60 × 8, 60 × 8, 55 × 10", and the
+    /// double-progression target for today.
     private func previous(_ exercise: JSONValue) -> String? {
-        let catalogId = exercise["catalogId"].stringValue, name = exercise["name"].stringValue
-        let sessions = store.workouts.filter { $0.id != row.id && $0.data["status"].stringValue != "active" && $0.data["status"].stringValue != "cancelled" }
-            .sorted { ($0.data["startedAt"].stringValue ?? "") > ($1.data["startedAt"].stringValue ?? "") }
-        for session in sessions {
-            guard let match = session.data["exercises"].arrayValue.first(where: { e in (catalogId != nil && e["catalogId"].stringValue == catalogId) || (name != nil && e["name"].stringValue == name) }) else { continue }
-            let sets = match["performed"].arrayValue.filter { $0["done"].boolValue == true }
-            guard !sets.isEmpty else { continue }
-            let text = sets.prefix(5).map { s in
-                let w = s["weight"].doubleValue ?? 0, r = Int(s["reps"].doubleValue ?? 0)
-                return w > 0 ? "\(w.formatted(.number.precision(.fractionLength(0...1)))) × \(r)" : "\(r) חזרות"
-            }.joined(separator: ", ")
-            return text
+        guard let last = Progression.lastPerformance(of: exercise, in: store.workouts, excluding: row.id) else { return nil }
+        let sets = last.exercise["performed"].arrayValue.filter { $0["done"].boolValue == true }
+        guard !sets.isEmpty else { return nil }
+        let text = sets.prefix(5).map { s in
+            let w = s["weight"].doubleValue ?? 0, r = Int(s["reps"].doubleValue ?? 0)
+            return w > 0 ? "\(w.formatted(.number.precision(.fractionLength(0...2)))) × \(r)" : "\(r) חזרות"
+        }.joined(separator: ", ")
+        guard let next = Progression.suggestNext(plan: exercise, last: last.exercise, pain: last.pain) else { return text }
+        let why: String
+        switch next.reason {
+        case .addWeight: why = "הגעת לראש טווח החזרות: מעלים משקל"
+        case .addRep: why = "עוד חזרה באותו משקל"
+        case .repeatTarget: why = "חוזרים על היעד עד שכל הסטים מגיעים אליו"
+        case .holdPain: why = "דווח כאב: לא מעלים עומס"
         }
-        return nil
+        return "\(text)\nהיום: \(next.weight.formatted(.number.precision(.fractionLength(0...2)))) × \(next.reps) · \(why)"
     }
     /// Adds a set (copying the last one, not done) or removes the last set.
     private func changeSets(_ exIndex: Int, add: Bool) {

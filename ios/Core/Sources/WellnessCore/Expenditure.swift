@@ -102,6 +102,22 @@ public enum Expenditure {
                                confidence: confidence, suggestedKcal: Int((suggested / 10).rounded()) * 10))
     }
 
+    /// Whole days from `a` to `b` (both yyyy-MM-dd).
+    public static func daysBetween(_ a: String, _ b: String) -> Int? {
+        guard let x = dayNumber(a), let y = dayNumber(b) else { return nil }
+        return y - x
+    }
+    /// Weekly check-in: at most one change every 7 days, and only part of the way toward the measured target (at most
+    /// 7% of the current target, at least 100 kcal), so one noisy week never swings the plan. Nil when no change is due:
+    /// the gap is under 50 kcal, or the target changed less than a week ago.
+    public static func checkIn(current: Int, suggested: Int, lastChange: String?, today: String) -> Int? {
+        guard current > 0, abs(suggested - current) >= 50 else { return nil }
+        if let lastChange, let a = dayNumber(lastChange), let b = dayNumber(today), b - a < 7 { return nil }
+        let step = Swift.max(100, Int((Double(current) * 0.07).rounded()))
+        let next = current + Swift.min(step, Swift.max(-step, suggested - current))
+        return Int((Double(next) / 10).rounded()) * 10
+    }
+
     /// Days in a row with something logged, ending today (or yesterday, while today is still empty).
     public static func streak(loggedDates: Set<String>, today: String) -> Int {
         guard let end = dayNumber(today) else { return 0 }

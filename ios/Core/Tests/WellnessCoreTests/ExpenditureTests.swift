@@ -46,4 +46,12 @@ final class ExpenditureTests: XCTestCase {
         // 100*4 + 250*4 + 60*9 = 1940 kcal -> x 1.0309
         XCTAssertEqual(scaled.protein, 103); XCTAssertEqual(scaled.carbs, 258); XCTAssertEqual(scaled.fat, 62)
     }
+    func testWeeklyCheckInMovesPartWayOncePerWeek() {
+        XCTAssertEqual(Expenditure.checkIn(current: 2000, suggested: 2400, lastChange: "2026-11-01", today: "2026-11-10"), 2140)
+        XCTAssertEqual(Expenditure.checkIn(current: 2000, suggested: 1950, lastChange: nil, today: "2026-11-10"), 1950)
+        XCTAssertEqual(Expenditure.checkIn(current: 1300, suggested: 1000, lastChange: nil, today: "2026-11-10"), 1200)
+        XCTAssertNil(Expenditure.checkIn(current: 2000, suggested: 2030, lastChange: nil, today: "2026-11-10"))
+        XCTAssertNil(Expenditure.checkIn(current: 2000, suggested: 2400, lastChange: "2026-11-05", today: "2026-11-10"))
+        XCTAssertEqual(Expenditure.daysBetween("2026-11-28", "2026-12-02"), 4); XCTAssertNil(Expenditure.daysBetween("", "2026-12-02"))
+    }
 }

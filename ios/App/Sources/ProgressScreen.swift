@@ -9,6 +9,7 @@ struct ProgressScreen: View {
     @State private var addingMeasurements = false
     @State private var measureKind = "waist"
     @State private var applyingTarget = false
+    @AppStorage("expenditureCheckInSkipped") private var checkInSkipped = ""
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = store.timeZone; return c }
     private func parse(_ key: String?) -> Date? {
         guard let key else { return nil }
@@ -56,7 +57,7 @@ struct ProgressScreen: View {
                         Chart {
                             ForEach(week, id: \.date) { day in
                                 BarMark(x: .value("יום", day.date, unit: .day), y: .value("קק״ל", day.kcal))
-                                    .foregroundStyle(day.kcal > (target ?? .infinity) ? Color.fatCoral : Color.kcalAmber).cornerRadius(6)
+                                    .foregroundStyle(day.kcal > (target ?? .infinity) ? Color.carbsGold : Color.kcalAmber).cornerRadius(6)
                             }
                             if let target { RuleMark(y: .value("יעד", target)).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 4])).foregroundStyle(Color.wellnessSecondary)
                                 .annotation(position: .bottom, alignment: .leading) { Text("יעד \(Int(target))").font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary) } }
@@ -118,13 +119,21 @@ struct ProgressScreen: View {
                         }
                         Text(String(format: "ממוצע אכילה %d קק״ל · מגמת משקל %+.2f ק״ג בשבוע · %d ימים, %d שקילות", e.averageIntake, e.weeklyChange, e.loggedDays, e.weighIns)).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
                         ProgressView(value: e.confidence) { Text("דיוק המדידה: \(Int((e.confidence * 100).rounded()))%").font(.hb(.caption)) }.tint(Color.wellnessPrimary)
-                        if current > 0, abs(e.suggestedKcal - current) >= 50 {
-                            Text("לפי הנתונים שלך ולמטרה שבחרת, יעד מתאים הוא \(e.suggestedKcal) קק״ל (כרגע \(current)).").font(.hb(.subheadline))
-                            Button {
-                                applyingTarget = true
-                                Task { _ = await store.applyCalorieTarget(e.suggestedKcal); applyingTarget = false }
-                            } label: { Text("עדכון היעד ל־\(e.suggestedKcal)").frame(maxWidth: .infinity) }
-                                .buttonStyle(PrimaryButton()).disabled(applyingTarget)
+                        let today = AppStore.dateKey(Date(), zone: store.timeZone)
+                        // Weekly check-in: part of the way, once a week, and it can be declined for the week.
+                        let skipped = (Expenditure.daysBetween(checkInSkipped, today) ?? 99) < 7
+                        if current > 0, !skipped, let next = Expenditure.checkIn(current: current, suggested: e.suggestedKcal, lastChange: store.goal["date"].stringValue, today: today) {
+                            Text("צ׳ק־אין שבועי: הנתונים מצביעים על יעד של \(e.suggestedKcal) קק״ל. כדי שהתוכנית תישאר יציבה מזיזים חלק מהדרך השבוע: \(current) ← \(next).").font(.hb(.subheadline))
+                            HStack(spacing: 10) {
+                                Button {
+                                    applyingTarget = true
+                                    Task { _ = await store.applyCalorieTarget(next); applyingTarget = false }
+                                } label: { Text("עדכון ל־\(next)").frame(maxWidth: .infinity) }
+                                    .buttonStyle(PrimaryButton()).disabled(applyingTarget)
+                                Button("להשאיר השבוע") { checkInSkipped = today }.font(.hb(.subheadline, .semibold)).buttonStyle(.borderless)
+                            }
+                        } else if current > 0, abs(e.suggestedKcal - current) >= 50 {
+                            Text("הנתונים מצביעים על יעד של \(e.suggestedKcal) קק״ל. הצ׳ק־אין הבא יוצע בעוד כמה ימים, כשיהיה שבוע מאז השינוי האחרון.").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
                         } else if current > 0 {
                             Label("היעד שלך תואם את הנתונים. ממשיכים ככה.", systemImage: "checkmark.seal.fill").font(.hb(.subheadline)).foregroundStyle(Color.proteinBlueText)
                         }

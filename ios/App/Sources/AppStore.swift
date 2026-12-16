@@ -897,7 +897,12 @@ final class AppStore: ObservableObject {
         guard !creatingTraining else { return nil }; creatingTraining = true; defer { creatingTraining = false } // a double tap must not create it twice
         let exercises = plan.data["exercises"].arrayValue.map { exercise -> JSONValue in
             guard case .object(var fields) = exercise else { return exercise }
-            let sets = max(1, Int(fields["sets"]?.doubleValue ?? 3)), reps = fields["reps"]?.doubleValue ?? 10, weight = fields["weight"]?.doubleValue ?? 0
+            var reps = fields["reps"]?.doubleValue ?? 10, weight = fields["weight"]?.doubleValue ?? 0
+            let sets = max(1, Int(fields["sets"]?.doubleValue ?? 3))
+            // Start from the double-progression target (last session's sets), like gym loggers' progressive overload.
+            if let last = Progression.lastPerformance(of: exercise, in: workouts), let next = Progression.suggestNext(plan: exercise, last: last.exercise, pain: last.pain) {
+                weight = next.weight; reps = Double(next.reps)
+            }
             fields["performed"] = .array((0..<sets).map { _ in .object(["id": .string(UUID().uuidString.lowercased()), "reps": .number(reps), "weight": .number(weight), "done": .bool(false), "duration": .number(0), "distance": .number(0)]) })
             fields["skipped"] = .bool(false)
             return .object(fields)

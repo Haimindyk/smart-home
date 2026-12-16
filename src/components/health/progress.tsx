@@ -8,7 +8,7 @@ import {
   workoutVolume,
 } from "@/lib/health/calculations";
 import { exerciseKey, strengthHistory } from "@/lib/health/strength";
-import { estimateExpenditure, loggingStreak } from "@/lib/health/expenditure";
+import { checkIn, estimateExpenditure, loggingStreak } from "@/lib/health/expenditure";
 import { objectiveRules } from "@/lib/health/calculations";
 import { useDailyMetrics } from "@/lib/health/daily-metrics";
 import { useHealthText } from "@/lib/health/i18n";
@@ -249,7 +249,9 @@ export function HealthProgress({ date }: { date: string }) {
                   {h("ממוצע אכילה", "Average intake")} {expenditure.averageIntake} · {h("מגמת משקל", "Weight trend")} {expenditure.weeklyChange >= 0 ? "+" : ""}{expenditure.weeklyChange.toFixed(2)} {h("ק״ג בשבוע", "kg/week")} · {h("דיוק", "Confidence")} {Math.round(expenditure.confidence * 100)}%
                 </p>
                 {currentGoal && Math.abs(expenditure.suggestedKcal - currentGoal.kcal) >= 50 && (
-                  <p className="mt-2 text-sm">{h("יעד מתאים לפי הנתונים שלך", "Suggested target from your data")}: <strong>{expenditure.suggestedKcal}</strong> ({h("כרגע", "now")} {currentGoal.kcal}). {h("אפשר לעדכן באפליקציה או בפרופיל.", "Update it in the app or in your profile.")}</p>
+                  <p className="mt-2 text-sm">{h("יעד לפי הנתונים שלך", "Target from your data")}: <strong>{expenditure.suggestedKcal}</strong> ({h("כרגע", "now")} {currentGoal.kcal}).{" "}
+                    {(() => { const next = checkIn(currentGoal.kcal, expenditure.suggestedKcal, currentGoal.date, date); return next ? h(`בצ׳ק־אין השבועי באפליקציה אפשר לעדכן ל־${next}.`, `The weekly check-in in the app can update it to ${next}.`) : h("הצ׳ק־אין הבא יוצע שבוע אחרי השינוי האחרון.", "The next check-in comes a week after the last change."); })()}
+                  </p>
                 )}
               </>
             ) : (

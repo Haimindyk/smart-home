@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateExpenditure, loggingStreak, trendWeights } from "@/lib/health/expenditure";
+import { checkIn, estimateExpenditure, loggingStreak, trendWeights } from "@/lib/health/expenditure";
 
 const date = (i: number) => new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10);
 // 28 days eating 2200 and losing 0.5 kg a week (weigh-in every other day): real expenditure = 2200 + 0.5/7*7700 = 2750.
@@ -50,5 +50,15 @@ describe("trend weight and streak", () => {
     expect(loggingStreak(new Set(["2026-11-27", "2026-11-29"]), "2026-11-30")).toBe(1);
     expect(loggingStreak(new Set(["2026-11-30", "2026-12-01"]), "2026-12-01")).toBe(2);
     expect(loggingStreak(new Set(), "2026-12-01")).toBe(0);
+  });
+});
+
+describe("weekly check-in", () => {
+  it("moves part way, once a week", () => {
+    expect(checkIn(2000, 2400, "2026-11-01", "2026-11-10")).toBe(2140);
+    expect(checkIn(2000, 1950, null, "2026-11-10")).toBe(1950);
+    expect(checkIn(1300, 1000, null, "2026-11-10")).toBe(1200);
+    expect(checkIn(2000, 2030, null, "2026-11-10")).toBeNull();
+    expect(checkIn(2000, 2400, "2026-11-05", "2026-11-10")).toBeNull();
   });
 });

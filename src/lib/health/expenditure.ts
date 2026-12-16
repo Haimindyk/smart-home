@@ -42,6 +42,15 @@ export function estimateExpenditure(days: ExpenditureDay[], prior: number | null
   return { status: "ready", tdee: Math.round(tdee), observed: Math.round(observed), weeklyChange: slope * 7, averageIntake: Math.round(intake), loggedDays: logged.length, weighIns: weighIns.length, confidence, suggestedKcal: Math.round(suggested / 10) * 10 };
 }
 
+/** Weekly check-in (same as iOS): one change per 7 days, at most max(100, 7%) kcal toward the measured target. */
+export function checkIn(current: number, suggested: number, lastChange: string | null, today: string): number | null {
+  if (current <= 0 || Math.abs(suggested - current) < 50) return null;
+  const a = lastChange ? dayNumber(lastChange) : null, b = dayNumber(today);
+  if (a !== null && b !== null && b - a < 7) return null;
+  const step = Math.max(100, Math.round(current * 0.07));
+  return Math.round((current + Math.min(step, Math.max(-step, suggested - current))) / 10) * 10;
+}
+
 export function loggingStreak(loggedDates: Set<string>, today: string) {
   const end = dayNumber(today);
   if (end === null) return 0;
