@@ -238,3 +238,22 @@ it("applies the usable part of an answer and leaves out an addition the person d
   expect(result).toHaveLength(1);
   expect(result[0].food).toMatchObject({ name: "דג" });
 });
+
+it("splits one item into the parts the correction lists, each with its own values", () => {
+  const burger = {
+    ...chicken,
+    quantity: 300,
+    food: { ...chicken.food, name: "המבורגר עם לחמנייה", per100: { ...per100, kcal: 250 } },
+  };
+  const result = applyFoodCorrection(
+    {
+      changes: [{ ...change, name: "קציצת בקר", newQuantity: 200, per100: { ...per100, kcal: 250, protein: 17 } }],
+      additions: [{ ...mayonnaise, mentionedText: "לחמנייה", name: "לחמניית המבורגר", quantity: 60, quantityLow: 50, quantityHigh: 75, per100: { ...per100, kcal: 280, carbs: 50 } }],
+    },
+    [burger],
+    "קציצת בקר 200 גרם ולחמנייה רגילה",
+  );
+  expect(result).toHaveLength(2);
+  expect(result[0]).toMatchObject({ quantity: 200, food: { name: "קציצת בקר" } });
+  expect(result[1]).toMatchObject({ quantity: 60, food: { name: "לחמניית המבורגר" } });
+});
