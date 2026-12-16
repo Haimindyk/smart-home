@@ -205,7 +205,7 @@ struct MealDetailScreen: View {
         let per = item["food"]["per100"], quantity = item["quantity"].doubleValue ?? 0
         func part(_ key: String) -> Double? { per[key].doubleValue.map { $0 * quantity / 100 } }
         let unit = item["food"]["basis"].stringValue == "ml" ? "מ״ל" : "גרם"
-        return Button { quantityIndex = index } label: {
+        return Button { guard !SwipeGuard.justSwiped else { return }; quantityIndex = index } label: {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {

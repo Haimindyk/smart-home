@@ -6,6 +6,8 @@ struct TodayScreen: View {
     @State private var showCalendar = false
     @State private var showSettings = false
     @State private var showCoach = false
+    /// The meal opened by a tap. A plain button (not a NavigationLink) so the end of a delete swipe never opens it.
+    @State private var openedMeal: String?
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -54,7 +56,7 @@ struct TodayScreen: View {
                         }
                     } else {
                         ForEach(store.dayMeals) { meal in
-                            NavigationLink { MealDetailScreen(initial: meal) } label: { MealCard(meal: meal) }.buttonStyle(PressableStyle())
+                            Button { guard !SwipeGuard.justSwiped else { return }; openedMeal = meal.id } label: { MealCard(meal: meal) }.buttonStyle(PressableStyle())
                                 .swipeToConfirmDelete(slideOut: true, rightOnly: true) { Task { await store.removeMealWithUndo(meal) } }
                                 .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.96))))
                                 .contextMenu { Button(role: .destructive) { Task { await store.removeMealWithUndo(meal) } } label: { Label("מחיקת הארוחה", systemImage: "trash") } }.accessibilityIdentifier("meal-\(meal.id)")
@@ -68,6 +70,9 @@ struct TodayScreen: View {
             .refreshable { await Task { await store.refresh() }.value }
             .sensoryFeedback(.selection, trigger: store.selectedDate)
             .overlay(alignment: .bottom) { undoToast }
+            .navigationDestination(item: $openedMeal) { id in
+                if let meal = store.meals.first(where: { $0.id == id }) { MealDetailScreen(initial: meal) }
+            }
             .sheet(isPresented: $showCoach) { CoachChatView().environmentObject(store) }
             .sheet(isPresented: $showSettings) { SettingsScreen(isSheet: true).environmentObject(store) }
             .sheet(isPresented: $showCalendar) {

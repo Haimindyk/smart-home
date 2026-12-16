@@ -393,18 +393,26 @@ struct EventEditorSheet: View {
     @State private var location = ""
     @State private var participants: [String] = []
     @Environment(\.openURL) private var openURL
+    /// 0 all day, 1 a time, 2 a time range.
+    private var timeMode: Binding<Int> {
+        Binding(get: { timed ? (hasEnd ? 2 : 1) : 0 }, set: { mode in
+            withAnimation {
+                timed = mode > 0; hasEnd = mode == 2
+                if hasEnd, endTime <= startTime { endTime = startTime.addingTimeInterval(3600) }
+            }
+        })
+    }
     var body: some View {
         NavigationStack {
             Form {
                 Section { TextField("כותרת", text: $title).accessibilityIdentifier("event-title"); TextField("הערות", text: $notes, axis: .vertical).lineLimit(1...5) }
-                Section {
-                    Toggle(isOn: $timed.animation()) { Label("בשעה מסוימת", systemImage: "clock") }.tint(Color.wellnessPrimary).accessibilityIdentifier("event-timed")
+                Section("שעה") {
+                    Picker("שעה", selection: timeMode) { Text("כל היום").tag(0); Text("שעה").tag(1); Text("טווח שעות").tag(2) }
+                        .pickerStyle(.segmented).accessibilityIdentifier("event-time-mode")
                     if timed {
-                        DatePicker("מתחיל", selection: $startTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL"))
+                        DatePicker(hasEnd ? "משעה" : "בשעה", selection: $startTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL"))
                             .onChange(of: startTime) { old, new in if hasEnd { endTime = endTime.addingTimeInterval(new.timeIntervalSince(old)) } }
-                        Toggle("שעת סיום", isOn: $hasEnd.animation()).tint(Color.wellnessPrimary)
-                            .onChange(of: hasEnd) { _, on in if on, endTime <= startTime { endTime = startTime.addingTimeInterval(3600) } }
-                        if hasEnd { DatePicker("נגמר", selection: $endTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL")) }
+                        if hasEnd { DatePicker("עד שעה", selection: $endTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL")) }
                     }
                 }
                 Section {

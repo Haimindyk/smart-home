@@ -599,6 +599,7 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(meal.waitForNonExistence(timeout: 5), "Swiping a meal to the right removes it right away")
         let undo = app.buttons["undo-meal-delete"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "An Undo button appears instead of a confirmation dialog")
+        XCTAssertTrue(undo.isHittable, "The swipe does not open the meal over the Undo button")
         capture(app, name: "native-meal-removed-undo")
         undo.tap()
         XCTAssertTrue(meal.waitForExistence(timeout: 5), "Undo brings the meal back")

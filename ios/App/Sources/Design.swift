@@ -263,8 +263,8 @@ struct SwipeToConfirmDelete: ViewModifier {
                 DragGesture(minimumDistance: 18)
                     .onChanged { value in
                         guard abs(value.translation.width) > abs(value.translation.height) * (rightOnly ? 2 : 1.3) else { return }
-                        if rightOnly && value.translation.width <= 0 { if offset != 0 { offset = 0; armed = false }; return }
                         SwipeGuard.mark()
+                        if rightOnly && value.translation.width <= 0 { if offset != 0 { offset = 0; armed = false }; return }
                         offset = max(-170, min(rightOnly ? 220 : 170, value.translation.width))
                         let now = abs(offset) >= threshold
                         if now != armed { armed = now }
