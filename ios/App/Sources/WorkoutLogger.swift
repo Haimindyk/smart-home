@@ -76,6 +76,15 @@ struct ActiveWorkoutView: View {
             .confirmationDialog("לסיים את האימון?", isPresented: $confirmFinish, titleVisibility: .visible) {
                 Button("סיום ושמירה ליומן") { Task { await finish() } }
             } message: { Text("\(doneSets) מתוך \(totalSets) סטים הושלמו. האימון יישמר ביומן האימונים.") }
+            .task(id: row.id) {
+                // Sets ticked (or the workout finished) on the watch show up here within a few seconds.
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled, isActive, !saving, !dirty, let server = await store.latestWorkout(row.id), !saving, !dirty, server.version > row.version else { continue }
+                    row = server
+                    if !isActive { WorkoutLiveActivityController.end() }
+                }
+            }
             .onReceive(tick) { _ in
                 guard let restEnd else { return }
                 let left = Int(restEnd.timeIntervalSinceNow.rounded(.up))
@@ -157,7 +166,9 @@ struct ActiveWorkoutView: View {
             dirty = false
             let current = row
             guard let saved = await store.saveWorkout(current, payload: current.data) else { return }
-            row = HealthRow(id: saved.id, owner_user_id: saved.owner_user_id, data: row.data, version: saved.version, deleted_at: saved.deleted_at)
+            // The saved copy may include sets ticked on the watch (merged on a clash); keep any taps made meanwhile.
+            let data = dirty ? LiveWorkout.merge(local: row.data, server: saved.data) : saved.data
+            row = HealthRow(id: saved.id, owner_user_id: saved.owner_user_id, data: data, version: saved.version, deleted_at: saved.deleted_at)
         } while dirty
     }
     @MainActor private func finish() async {

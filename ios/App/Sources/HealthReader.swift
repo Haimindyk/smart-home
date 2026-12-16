@@ -63,8 +63,17 @@ final class HealthReader {
             return AppleWorkout(id: workout.uuid, name: Self.name(workout.workoutActivityType), activityType: workout.workoutActivityType.rawValue,
                                 sourceName: workout.sourceRevision.source.name, start: workout.startDate, end: workout.endDate, duration: workout.duration,
                                 energyKcal: workout.statistics(for: energy)?.sumQuantity()?.doubleValue(for: .kilocalorie()),
-                                distanceMeters: workout.statistics(for: distanceType)?.sumQuantity()?.doubleValue(for: .meter()))
+                                distanceMeters: workout.statistics(for: distanceType)?.sumQuantity()?.doubleValue(for: .meter()),
+                                linkedSessionID: workout.metadata?[LiveWorkout.sessionMetadataKey] as? String)
         }
+    }
+    /// Opens the watch app in workout mode (heart rate, active energy, ticking sets on the wrist) for the workout just
+    /// started here. Nothing happens without a paired watch that has the app.
+    func startWatchWorkout() {
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        let configuration = HKWorkoutConfiguration()
+        configuration.activityType = .traditionalStrengthTraining; configuration.locationType = .indoor
+        store.startWatchApp(with: configuration) { _, _ in }
     }
     func todaySteps() async throws -> Double? {
         let end = Date(); let start = Calendar.current.startOfDay(for: end)

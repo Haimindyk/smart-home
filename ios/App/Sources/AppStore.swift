@@ -298,6 +298,9 @@ final class AppStore: ObservableObject {
         do {
             for workout in chosen {
                 guard session?.owner == owner, request == healthRevision else { throw BackendError.sessionChanged }
+                if try await attachToSession(workout, owner: owner, backend: backend) {
+                    saved.insert(workout.id); dismissedWorkoutIDs.remove(workout.id.uuidString.lowercased()); continue
+                }
                 let payload = try workout.payload(timeZone: zone)
                 let id = try HealthReader.rowID(workout, owner: owner)
                 try await backend.insertImportedWorkout(id: id, owner: owner, payload: payload)
@@ -371,12 +374,26 @@ final class AppStore: ObservableObject {
         for workout in fresh {
             guard session?.owner == owner, let payload = try? workout.payload(timeZone: zone), let id = try? HealthReader.rowID(workout, owner: owner) else { continue }
             // A failure (offline, server busy) is retried quietly on the next check.
-            do { try await backend.insertImportedWorkout(id: id, owner: owner, payload: payload); saved.insert(workout.id) } catch { break }
+            do {
+                if try await attachToSession(workout, owner: owner, backend: backend) { saved.insert(workout.id); continue }
+                try await backend.insertImportedWorkout(id: id, owner: owner, payload: payload); saved.insert(workout.id)
+            } catch { break }
         }
         guard session?.owner == owner, !saved.isEmpty else { return }
         candidates.removeAll { saved.contains($0.id) }; selection.subtract(saved)
         importMessage = saved.count == 1 ? "אימון חדש נוסף מ־Apple Health" : "\(saved.count) אימונים חדשים נוספו מ־Apple Health"
         await refresh()
+    }
+    /// An Apple Health workout recorded during a logged session (the Workout app, or this app's watch workout) is
+    /// attached to that session, so one workout has the sets and the heart-rate/energy data. False when none matches.
+    private func attachToSession(_ workout: AppleWorkout, owner: String, backend: Backend) async throws -> Bool {
+        guard let match = LiveWorkout.matchSession(start: workout.start, end: workout.end, linkedID: workout.linkedSessionID, sessions: workouts),
+              case .object(var fields) = match.data else { return false }
+        fields["appleHealth"] = LiveWorkout.appleHealth(uuid: workout.id, sourceName: workout.sourceName, activityType: workout.activityType,
+                                                        duration: workout.duration, energyKcal: workout.energyKcal, distanceMeters: workout.distanceMeters)
+        let saved = try await backend.save(table: "workout_sessions", owner: owner, payload: .object(fields), existing: match)
+        if session?.owner == owner, let index = workouts.firstIndex(where: { $0.id == saved.id }) { workouts[index] = saved }
+        return true
     }
     /// Workouts removed on another device are soft-deleted rows on the server: read them once per session so they stay removed here too.
     private func syncDismissedWorkouts(owner: String, backend: Backend) async {
@@ -895,20 +912,8 @@ final class AppStore: ObservableObject {
     /// Creates an active session from a plan: one unchecked set per planned set, same shape as the web app.
     func startWorkout(from plan: HealthRow) async -> HealthRow? {
         guard !creatingTraining else { return nil }; creatingTraining = true; defer { creatingTraining = false } // a double tap must not create it twice
-        let exercises = plan.data["exercises"].arrayValue.map { exercise -> JSONValue in
-            guard case .object(var fields) = exercise else { return exercise }
-            var reps = fields["reps"]?.doubleValue ?? 10, weight = fields["weight"]?.doubleValue ?? 0
-            let sets = max(1, Int(fields["sets"]?.doubleValue ?? 3))
-            // Start from the double-progression target (last session's sets), like gym loggers' progressive overload.
-            if let last = Progression.lastPerformance(of: exercise, in: workouts), let next = Progression.suggestNext(plan: exercise, last: last.exercise, pain: last.pain) {
-                weight = next.weight; reps = Double(next.reps)
-            }
-            fields["performed"] = .array((0..<sets).map { _ in .object(["id": .string(UUID().uuidString.lowercased()), "reps": .number(reps), "weight": .number(weight), "done": .bool(false), "duration": .number(0), "distance": .number(0)]) })
-            fields["skipped"] = .bool(false)
-            return .object(fields)
-        }
-        guard !exercises.isEmpty else { error = "בתוכנית הזו אין תרגילים. הוסף תרגיל ונסה שוב."; return nil }
-        let payload: JSONValue = .object(["date": .string(dateKey), "planId": .string(plan.id), "name": plan.data["name"].stringValue.map { .string($0) } ?? .string("אימון"), "status": .string("active"), "quick": .bool(false), "startedAt": .string(Self.iso(Date())), "endedAt": .null, "exercises": .array(exercises), "notes": .string("")])
+        // Same row shape as the watch and the web app; sets start at the double-progression target.
+        guard let payload = LiveWorkout.startPayload(plan: plan, history: workouts, date: dateKey, startedAt: Date()) else { error = "בתוכנית הזו אין תרגילים. הוסף תרגיל ונסה שוב."; return nil }
         var result: HealthRow?
         if backend == nil, session?.accessToken == "ui-test" {
             // Synthetic UI-test sessions never touch the network.
@@ -919,15 +924,38 @@ final class AppStore: ObservableObject {
             let row = try await backend.save(table: "workout_sessions", owner: owner, payload: payload)
             if session?.owner == owner { workouts.append(row); result = row }
         }
+        if result != nil { health.startWatchWorkout() }
         return result
+    }
+    /// The server copy of a session (the watch may have ticked sets or finished it).
+    func latestWorkout(_ id: String) async -> HealthRow? {
+        guard let owner = session?.owner, let backend else { return nil }
+        guard let row = try? await backend.rows(table: "workout_sessions", owner: owner, extra: [.init(name: "id", value: "eq.\(id)")]).first,
+              session?.owner == owner else { return nil }
+        if let index = workouts.firstIndex(where: { $0.id == id }) { workouts[index] = row }
+        return row
     }
     /// Persists a new payload for an existing session (autosave on every change) and returns the saved row.
     func saveWorkout(_ row: HealthRow, payload: JSONValue) async -> HealthRow? {
         var result: HealthRow?
         if backend == nil, session?.accessToken == "ui-test" { return HealthRow(id: row.id, owner_user_id: row.owner_user_id, data: payload, version: row.version + 1) }
         _ = await write("לא הצלחנו לשמור את האימון. הנתונים האחרונים לא נשמרו.") { backend, owner in
-            let saved = try await backend.save(table: "workout_sessions", owner: owner, payload: payload, existing: row)
-            if session?.owner == owner, let index = workouts.firstIndex(where: { $0.id == row.id }) { workouts[index] = saved; result = saved }
+            // The watch edits the same row: on a version clash, merge with the server copy (sets ticked on either
+            // device stay ticked) and save again.
+            var base = row, body = payload
+            for attempt in 0..<3 {
+                do {
+                    let saved = try await backend.save(table: "workout_sessions", owner: owner, payload: body, existing: base)
+                    if session?.owner == owner {
+                        if let index = workouts.firstIndex(where: { $0.id == row.id }) { workouts[index] = saved }
+                        result = saved
+                    }
+                    return
+                } catch BackendError.conflict where attempt < 2 {
+                    guard let server = try await backend.rows(table: "workout_sessions", owner: owner, extra: [.init(name: "id", value: "eq.\(row.id)")]).first else { throw BackendError.conflict }
+                    base = server; body = LiveWorkout.merge(local: body, server: server.data)
+                }
+            }
         }
         return result
     }

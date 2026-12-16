@@ -76,7 +76,7 @@ struct WorkoutsScreen: View {
                                 Text(statusName(workout.data["status"].stringValue)).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
                             }.wellnessCard()
                         }.buttonStyle(PressableStyle()).accessibilityIdentifier("workout-\(workout.id)")
-                        .contextMenu { if workout.data["appleHealth"] != .null { Button(role: .destructive) { toRemove = workout } label: { Label("הסרה מהיומן", systemImage: "trash") } } }
+                        .contextMenu { if workout.data["appleHealth"] != .null && workout.data["exercises"].arrayValue.isEmpty { Button(role: .destructive) { toRemove = workout } label: { Label("הסרה מהיומן", systemImage: "trash") } } }
                     }
                 }.padding(16).padding(.bottom, 110)  // clear of the floating tab bar and add button
             }.wellnessScreen().safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }.toolbar(.hidden, for: .navigationBar)
@@ -173,7 +173,8 @@ private struct WorkoutDetail: View {
                     }
                 }
             }
-            if workout.data["appleHealth"] != .null {
+            // Only a workout that came from Apple Health alone can be removed; one with logged sets keeps them.
+            if workout.data["appleHealth"] != .null && workout.data["exercises"].arrayValue.isEmpty {
                 Section {
                     Button("הסרת האימון מהיומן", role: .destructive) { confirmDelete = true }.disabled(store.busy)
                 } footer: { Text("האימון המקורי ב־Apple Health יישאר במכשיר, ולא ייובא שוב אוטומטית.") }

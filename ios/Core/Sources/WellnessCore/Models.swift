@@ -53,9 +53,12 @@ public struct AppleWorkout: Identifiable, Sendable {
     public let duration: Double
     public let energyKcal: Double?
     public let distanceMeters: Double?
-    public init(id: UUID, name: String, activityType: UInt, sourceName: String, start: Date, end: Date, duration: Double, energyKcal: Double?, distanceMeters: Double?) {
+    /// The `workout_sessions` row this workout was recorded for (the watch app tags its own workouts).
+    public let linkedSessionID: String?
+    public init(id: UUID, name: String, activityType: UInt, sourceName: String, start: Date, end: Date, duration: Double, energyKcal: Double?, distanceMeters: Double?, linkedSessionID: String? = nil) {
         self.id = id; self.name = name; self.activityType = activityType; self.sourceName = sourceName
         self.start = start; self.end = end; self.duration = duration; self.energyKcal = energyKcal; self.distanceMeters = distanceMeters
+        self.linkedSessionID = linkedSessionID
     }
     public func sourceKey(owner: String) throws -> String {
         guard let ownerID = UUID(uuidString: owner) else { throw CoreError.invalidOwner }
