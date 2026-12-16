@@ -47,6 +47,15 @@ export function openFoodFactsProduct(raw: unknown, barcode: string) {
   if (typeof name !== "string" || !name.trim() || name.length > 200)
     return null;
   const sodium = value("sodium_100g", 100);
+  // The package and serving sizes as the source lists them, in the nutrition basis unit (g or ml) only: a size in
+  // another unit, or a number that is not a plausible amount, is left out rather than converted.
+  const size = (amount: unknown, unit: unknown) => {
+    const n = typeof amount === "number" ? amount : typeof amount === "string" ? Number(amount.replace(",", ".")) : NaN;
+    const u = typeof unit === "string" ? unit.trim().toLowerCase() : basis;
+    return Number.isFinite(n) && n >= 1 && n <= 10000 && u === basis ? Math.round(n * 10) / 10 : null;
+  };
+  const packageSize = size(p.product_quantity, p.product_quantity_unit);
+  const servingSize = size(p.serving_quantity, p.serving_quantity_unit);
   return {
     id: `off:${barcode}`,
     name: name.trim(),
@@ -54,6 +63,9 @@ export function openFoodFactsProduct(raw: unknown, barcode: string) {
     basis,
     source: "openfoodfacts" as const,
     sourceId: `https://world.openfoodfacts.org/product/${barcode}`,
+    // One unit of this product is the whole package (a 330 ml bottle, a 50 g bar).
+    ...(packageSize ? { unitWeight: { low: packageSize, high: packageSize } } : {}),
+    ...(servingSize ? { servingSize } : {}),
     per100: {
       kcal: kcal!,
       protein: proteinG!,

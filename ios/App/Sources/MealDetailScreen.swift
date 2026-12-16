@@ -317,7 +317,10 @@ private struct QuantitySheet: View {
             HStack {
                 roundButton("minus", -1)
                 VStack(spacing: 2) {
-                    Text(shownNumber, format: .number.precision(.fractionLength(0...(useUnits ? 2 : 0)))).font(.hbFixed(bigNumber, .heavy)).monospacedDigit().contentTransition(.numericText(value: shownNumber))
+                    TypedAmount(
+                        value: Binding(get: { shownNumber }, set: { quantity = min(10_000, useUnits ? $0 * max(unitGrams ?? 1, 1) : $0) }),
+                        fractionDigits: useUnits ? 2 : 0, size: bigNumber, range: useUnits ? 0.05...1000 : 1...10_000
+                    ).id(useUnits)
                     Text(useUnits ? unitName : basisUnit).font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
                 }.frame(maxWidth: .infinity)
                 roundButton("plus", 1)
@@ -391,7 +394,12 @@ private struct AddIngredientSheet: View {
                 if let food = picked {
                     Text(food["name"].stringValue ?? "מוצר").font(.hb(.title3, .bold)).padding(.top, 8)
                     HStack(spacing: 20) {
-                        step("minus", -10); Text(quantity, format: .number.precision(.fractionLength(0))).font(.hbFixed(44, .heavy)).monospacedDigit().frame(minWidth: 100); step("plus", 10)
+                        step("minus", -10); TypedAmount(value: $quantity).frame(minWidth: 100); step("plus", 10)
+                    }
+                    Text(food["basis"].stringValue == "ml" ? "מ״ל" : "גרם").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                    if let unitSize = food["unitWeight"]["low"].doubleValue, unitSize > 0 {
+                        Button("יחידה שלמה · \(unitSize.formatted(.number.precision(.fractionLength(0...1))))") { withAnimation(.snappy) { quantity = unitSize } }
+                            .buttonStyle(.bordered).tint(Color.wellnessPrimary)
                     }
                     Text("\(Int(((food["per100"]["kcal"].doubleValue ?? 0) * quantity / 100).rounded())) קל׳").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
                     Button("הוסף לארוחה") { add(food) }.buttonStyle(PrimaryButton()).accessibilityIdentifier("ingredient-add")
@@ -405,7 +413,7 @@ private struct AddIngredientSheet: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(results.enumerated()), id: \.offset) { _, food in
-                                Button { picked = food; quantity = food["servingSize"].doubleValue.flatMap { $0 > 0 ? $0 : nil } ?? 100 } label: {
+                                Button { picked = food; quantity = [food["unitWeight"]["low"].doubleValue, food["servingSize"].doubleValue].compactMap { $0 }.first { $0 > 0 } ?? 100 } label: {
                                     HStack {
                                         Text(food["name"].stringValue ?? "מוצר").font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                                         Text("\(Int((food["per100"]["kcal"].doubleValue ?? 0).rounded())) קל׳ ל־100").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)

@@ -165,6 +165,18 @@ describe("printed product data without generative estimates", () => {
     expect(food.per100.fiber).toBeNull();
     expect(food.source).toBe("openfoodfacts");
   });
+  it("reads the package as one unit and the serving, only in the nutrition basis unit", () => {
+    const drink = (extra: Record<string, unknown>) => ({ status: 1, product: { product_name: "PRO drink", nutrition_data_per: "100ml", nutriments: { "energy-kcal_100g": 60, proteins_100g: 8, carbohydrates_100g: 6, fat_100g: 0.3 }, ...extra } });
+    const bottle = openFoodFactsProduct(drink({ product_quantity: "330", product_quantity_unit: "ml", serving_quantity: 330, serving_quantity_unit: "ml" }), "12345678")!;
+    expect(bottle.unitWeight).toEqual({ low: 330, high: 330 });
+    expect(bottle.servingSize).toBe(330);
+    const inGrams = openFoodFactsProduct(drink({ product_quantity: 330, product_quantity_unit: "g" }), "12345678")!;
+    expect(inGrams.unitWeight).toBeUndefined();
+    const noUnit = openFoodFactsProduct(drink({ product_quantity: 330 }), "12345678")!;
+    expect(noUnit.unitWeight).toEqual({ low: 330, high: 330 });
+    expect(openFoodFactsProduct(drink({ product_quantity: "abc" }), "12345678")!.unitWeight).toBeUndefined();
+    expect(openFoodFactsProduct(drink({ product_quantity: 0 }), "12345678")!.unitWeight).toBeUndefined();
+  });
   it("converts energy given only in kJ to kcal (exact unit conversion) and still rejects a product with no energy", () => {
     const rest = { ...(off.product.nutriments as Record<string, number>) };
     delete rest["energy-kcal_100g"];

@@ -45,7 +45,7 @@ Deno.serve(async (req) => {
       if (found.fetched && found.foods.length) {
         // Shared public product data only; no query/user information is cached.
         await admin.from("food_catalog").upsert(found.foods.map((data) => ({
-          source_key: `off:v2:${data.barcode}`,
+          source_key: `off:v3:${data.barcode}`,
           source: "openfoodfacts",
           data,
           attribution: "Open Food Facts — ODbL",
@@ -70,7 +70,7 @@ Deno.serve(async (req) => {
     const { data: personal, error: personalError } = await personalQuery;
     if (personalError) throw new Error("failed");
     if (personal?.length) return json({ foods: personal.map((r) => r.data) });
-    const key = `off:v2:${barcode}`;
+    const key = `off:v3:${barcode}`;
     const { data: cached } = await admin
       .from("food_catalog")
       .select("data,updated_at")
@@ -89,7 +89,7 @@ Deno.serve(async (req) => {
     // Open Food Facts is sometimes very slow (9-25 s per product was measured): a short timeout turned slow answers into
     // "not found". Allow a long wait, and one retry after a timeout or a transient server error.
     const offUrl =
-      `https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=product_name,product_name_he,nutriments,nutrition_data_per`;
+      `https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=product_name,product_name_he,nutriments,nutrition_data_per,product_quantity,product_quantity_unit,serving_quantity,serving_quantity_unit`;
     let res: Response | null = null;
     for (let attempt = 0; attempt < 2 && !res; attempt++) {
       try {
