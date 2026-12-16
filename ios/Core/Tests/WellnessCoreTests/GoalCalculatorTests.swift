@@ -29,4 +29,14 @@ final class GoalCalculatorTests: XCTestCase {
             XCTAssertThrowsError(try GoalCalculator.calculate(.init(birthDate: "1990-06-15", height: h, weight: w, physiology: "male"), on: "2026-06-15")) { XCTAssertEqual($0 as? GoalCalculator.Failure, .adultProfileRequired) }
         }
     }
+    func testActivityCreditAddsOnlyActivityBeyondTheUsualDay() {
+        // 80 kg, 180 cm, 36, male: resting 1750; "light" already counts 1750 x 0.275 = 481.25 kcal of activity.
+        let p = GoalCalculator.Profile(birthDate: "1990-01-01", height: 180, weight: 80, physiology: "male", activity: "light", objective: "lose")
+        XCTAssertEqual(GoalCalculator.activityCredit(activeKcal: 400, profile: p, on: "2026-12-16"), 0)
+        XCTAssertEqual(GoalCalculator.activityCredit(activeKcal: 881.25, profile: p, on: "2026-12-16"), 300)
+        XCTAssertEqual(GoalCalculator.activityCredit(activeKcal: 5000, profile: p, on: "2026-12-16"), 1000)
+        XCTAssertEqual(GoalCalculator.activityCredit(activeKcal: nil, profile: p, on: "2026-12-16"), 0)
+        // Without a complete profile a light day of 350 kcal is assumed.
+        XCTAssertEqual(GoalCalculator.activityCredit(activeKcal: 750, profile: .init(), on: "2026-12-16"), 300)
+    }
 }

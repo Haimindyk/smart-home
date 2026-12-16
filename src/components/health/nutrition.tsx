@@ -13,6 +13,7 @@ import {
   type Payload,
 } from "@/lib/health/model";
 import {
+  activityCredit,
   goalForDate,
   mealNutrients,
   scaleNutrients,
@@ -32,6 +33,7 @@ import { MealDetails } from "./meal-details";
 import { MealImage } from "./meal-image";
 import { RecentMeals } from "./recent-meals";
 import { ActivityToday } from "./activity-today";
+import { useDailyMetrics } from "@/lib/health/daily-metrics";
 import { copyMealsFromDay, mealsOnDay, previousDay, repeatedMealData } from "@/lib/health/meal-editing";
 const kinds = ["breakfast", "lunch", "dinner", "snack"] as const;
 export function Nutrition({ date, initialAdd=false, addRequest=0, onAddClosed }: { date: string; initialAdd?:boolean; addRequest?:number; onAddClosed?:()=>void }) {
@@ -55,10 +57,15 @@ export function Nutrition({ date, initialAdd=false, addRequest=0, onAddClosed }:
     [error, setError] = useState<string | null>(null);
   const [weight, setWeight] = useState("");
   const meals = data.meals.filter((m) => m.data.date === date);
-  const goal = goalForDate(
+  const baseGoal = goalForDate(
     data.nutrition_goals.map((g) => g.data),
     date,
   );
+  // Activity beyond a usual day (Apple Health active energy synced from the iPhone) raises the day's calorie target,
+  // by the same rule as the app (activityCredit).
+  const dayMetrics = useDailyMetrics(date, date)[date];
+  const credit = baseGoal ? activityCredit(dayMetrics?.activeKcal, data.health_profiles[0]?.data, date) : 0;
+  const goal = baseGoal && { ...baseGoal, kcal: baseGoal.kcal + credit };
   const totals = sumNutrients(meals.map((m) => mealNutrients(m.data.items)));
   const label = (k: string) =>
     ({
@@ -123,7 +130,7 @@ export function Nutrition({ date, initialAdd=false, addRequest=0, onAddClosed }:
         }
       >
         <div className="health-energy" data-over={!!goal && totals.kcal>goal.kcal}>
-          <div><p className="health-eyebrow">{h("האנרגיה שלך היום", "YOUR DAILY ENERGY")}</p><p className="mt-2 text-3xl font-bold tabular-nums">{round(goal ? Math.abs(goal.kcal-totals.kcal) : totals.kcal)}</p><p className="mt-1 text-sm text-muted-foreground">{goal ? totals.kcal>goal.kcal ? h("קלוריות מעל היעד", "calories over your goal") : h("קלוריות נותרו ליעד", "calories to your goal") : h("קלוריות נרשמו", "calories logged")}</p>{goal && <p dir="ltr" className="mt-4 text-xs text-muted-foreground">{round(totals.kcal)} / {round(goal.kcal)} {h("קל׳", "kcal")}</p>}</div>
+          <div><p className="health-eyebrow">{h("האנרגיה שלך היום", "YOUR DAILY ENERGY")}</p><p className="mt-2 text-3xl font-bold tabular-nums">{round(goal ? Math.abs(goal.kcal-totals.kcal) : totals.kcal)}</p><p className="mt-1 text-sm text-muted-foreground">{goal ? totals.kcal>goal.kcal ? h("קלוריות מעל היעד", "calories over your goal") : h("קלוריות נותרו ליעד", "calories to your goal") : h("קלוריות נרשמו", "calories logged")}</p>{goal && <p dir="ltr" className="mt-4 text-xs text-muted-foreground">{round(totals.kcal)} / {round(goal.kcal)} {h("קל׳", "kcal")}</p>}{baseGoal && credit > 0 && <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-400" data-testid="activity-credit">{h(`יעד ${round(baseGoal.kcal)} + ${credit} מפעילות`, `Goal ${round(baseGoal.kcal)} + ${credit} from activity`)}</p>}</div>
           <div className="health-ring"><NutrientRing value={totals.kcal} target={goal?.kcal} label={h("קלוריות מול היעד", "Calories vs goal")} color="#f4a900" trackColor="#fff3ca"/><div className="health-ring-label" aria-hidden="true"><Flame size={42} fill="#f4a900" stroke="#f4a900"/></div></div>
         </div>
         <div className="health-macros grid grid-cols-3 gap-3">
