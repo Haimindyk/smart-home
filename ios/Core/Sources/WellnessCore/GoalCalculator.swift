@@ -25,6 +25,26 @@ public enum GoalCalculator {
         guard age <= 120 else { throw Failure.invalidBirthDate }
         return age
     }
+    /// Resting energy (Mifflin-St Jeor) for an adult profile on `date`, or nil while the profile is incomplete.
+    public static func restingKcal(_ p: Profile, on date: String) -> Double? {
+        guard let birth = p.birthDate, let age = try? calendarAge(birthDate: birth, on: date), age >= 18,
+              let weight = p.weight, let height = p.height, let physiology = p.physiology,
+              (20...400).contains(weight), (80...250).contains(height) else { return nil }
+        return 10 * weight + 6.25 * height - 5 * Double(age) + (physiology == "male" ? 5 : -161)
+    }
+    /// Food that the day's measured activity earns on top of the daily target.
+    ///
+    /// The target already counts a usual day's movement through the chosen activity level (bmr x factor), so only the
+    /// active energy above that usual amount is added: about bmr x (factor - 1.1), the factor minus resting energy and the
+    /// roughly 10% spent digesting food. Of the extra, 75% is credited, since watch estimates of active energy run high
+    /// and eating all of it back stalls weight loss; at most 1000 kcal a day. Without a complete profile a light day
+    /// (350 kcal active) is assumed.
+    public static func activityCredit(activeKcal: Double?, profile p: Profile, on date: String) -> Int {
+        guard let active = activeKcal, active.isFinite, active > 0 else { return 0 }
+        let factors: [String: Double] = ["sedentary": 1.2, "light": 1.375, "moderate": 1.55, "high": 1.725]
+        let usual = restingKcal(p, on: date).map { $0 * ((factors[p.activity] ?? 1.375) - 1.1) } ?? 350
+        return Int(Swift.min(1000, Swift.max(0, active - usual) * 0.75).rounded())
+    }
     public static func calculate(_ p: Profile, on date: String) throws -> Goal {
         guard let birth = p.birthDate else { throw Failure.adultProfileRequired }
         let age = try calendarAge(birthDate: birth, on: date)

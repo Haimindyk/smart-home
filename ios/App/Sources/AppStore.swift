@@ -127,6 +127,20 @@ final class AppStore: ObservableObject {
         goals.filter { ($0.data["date"].stringValue ?? "9999") <= dateKey }
             .max { ($0.data["date"].stringValue ?? "") < ($1.data["date"].stringValue ?? "") }?.data ?? .null
     }
+    /// The profile as the goal calculator reads it.
+    var goalProfile: GoalCalculator.Profile {
+        .init(birthDate: profile["birthDate"].stringValue, height: profile["height"].doubleValue, weight: profile["weight"].doubleValue,
+              physiology: profile["physiology"].stringValue, activity: profile["activity"].stringValue ?? "light", objective: profile["objective"].stringValue ?? "maintain")
+    }
+    /// Calories that the day's measured activity (Apple Health active energy) adds to the target: only the activity beyond
+    /// what the chosen activity level already counts, and 75% of it (GoalCalculator.activityCredit).
+    func activityCredit(on date: Date) -> Int {
+        GoalCalculator.activityCredit(activeKcal: activity(on: date).activeKcal, profile: goalProfile, on: Self.dateKey(date, zone: timeZone))
+    }
+    /// The day's calorie target with the activity credit, or nil without a goal.
+    func kcalTarget(on date: Date, goal: JSONValue) -> Double? {
+        goal["kcal"].doubleValue.map { $0 + Double(activityCredit(on: date)) }
+    }
     var dayMeals: [HealthRow] { Array(meals.filter { $0.data["date"].stringValue == dateKey }.reversed()).sorted { ($0.data["time"].stringValue ?? "") > ($1.data["time"].stringValue ?? "") } }
     var activePlans: [HealthRow] { plans.filter { $0.data["archived"].boolValue != true } }
     var importedIDs: Set<String> { Set(workouts.compactMap { $0.data["appleHealth"]["uuid"].stringValue }) }
@@ -376,7 +390,7 @@ final class AppStore: ObservableObject {
     }
     // MARK: - Apple Watch
     func watchSummary() -> WatchSummary {
-        WatchSummary(date: dateKey, kcalConsumed: nutrientTotal(meals: dayMeals, nutrient: "kcal"), kcalTarget: goal["kcal"].doubleValue,
+        WatchSummary(date: dateKey, kcalConsumed: nutrientTotal(meals: dayMeals, nutrient: "kcal"), kcalTarget: kcalTarget(on: selectedDate, goal: goal),
                      waterML: dayWater, waterTarget: waterTarget, steps: steps, updatedAt: Date())
     }
     /// Sends today's numbers to the watch. Always today (not the browsed date), so the watch is never confusing.
@@ -387,7 +401,7 @@ final class AppStore: ObservableObject {
         let meals = meals.filter { $0.data["date"].stringValue == today }
         let water = waterLogs.filter { $0.data["date"].stringValue == today }.reduce(0.0) { $0 + ($1.data["amount"].doubleValue ?? 0) }
         _ = saved
-        PhoneConnectivity.shared.push(WatchSummary(date: today, kcalConsumed: nutrientTotal(meals: meals, nutrient: "kcal"), kcalTarget: goals.filter { ($0.data["date"].stringValue ?? "9999") <= today }.max { ($0.data["date"].stringValue ?? "") < ($1.data["date"].stringValue ?? "") }?.data["kcal"].doubleValue,
+        PhoneConnectivity.shared.push(WatchSummary(date: today, kcalConsumed: nutrientTotal(meals: meals, nutrient: "kcal"), kcalTarget: kcalTarget(on: Date(), goal: goals.filter { ($0.data["date"].stringValue ?? "9999") <= today }.max { ($0.data["date"].stringValue ?? "") < ($1.data["date"].stringValue ?? "") }?.data ?? .null),
                                                       waterML: water, waterTarget: waterTarget, steps: steps, updatedAt: Date()))
     }
 

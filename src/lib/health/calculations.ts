@@ -77,6 +77,28 @@ export function calculateGoal(
     method: "calculated",
   };
 }
+/** Resting energy (Mifflin-St Jeor) for an adult profile on `date`, or null while the profile is incomplete. */
+export function restingKcal(p: Partial<HealthProfile> | null | undefined, date: string) {
+  if (!p) return null;
+  const age = p.birthDate ? ageOnDate(p.birthDate, date) : p.age;
+  if (!age || age < 18 || !p.weight || !p.height || !p.physiology || p.weight < 20 || p.weight > 400 || p.height < 80 || p.height > 250)
+    return null;
+  return 10 * p.weight + 6.25 * p.height - 5 * age + (p.physiology === "male" ? 5 : -161);
+}
+/**
+ * Food that the day's measured activity earns on top of the daily target. The target already counts a usual day's
+ * movement through the activity level (bmr x factor), so only active energy above about bmr x (factor - 1.1) is added:
+ * the factor minus resting energy and the roughly 10% spent digesting food. Of the extra, 75% is credited (watch
+ * estimates run high, and eating all of it back stalls weight loss), at most 1000 kcal. Without a complete profile a
+ * light day (350 kcal active) is assumed. Same rule as GoalCalculator.activityCredit on iOS.
+ */
+export function activityCredit(activeKcal: number | null | undefined, p: Partial<HealthProfile> | null | undefined, date: string) {
+  if (activeKcal == null || !Number.isFinite(activeKcal) || activeKcal <= 0) return 0;
+  const factor = { sedentary: 1.2, light: 1.375, moderate: 1.55, high: 1.725 }[p?.activity ?? "light"] ?? 1.375;
+  const resting = restingKcal(p, date);
+  const usual = resting == null ? 350 : resting * (factor - 1.1);
+  return Math.round(Math.min(1000, Math.max(0, activeKcal - usual) * 0.75));
+}
 export function goalForDate(goals: Payload<"nutrition_goals">[], date: string) {
   return (
     goals

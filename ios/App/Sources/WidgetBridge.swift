@@ -54,7 +54,7 @@ enum WidgetBridge {
             tasks: shown.prefix(8).map { WidgetTask(id: $0.id, title: $0.title, emoji: $0.emoji, section: sectionNames[$0.sectionID] ?? "", due: $0.dueAt) },
             openCount: shown.count,
             date: today,
-            kcal: nutrientTotal(meals: meals, nutrient: "kcal"), kcalTarget: goal["kcal"].doubleValue,
+            kcal: nutrientTotal(meals: meals, nutrient: "kcal"), kcalTarget: store.kcalTarget(on: Date(), goal: goal),
             protein: nutrientTotal(meals: meals, nutrient: "protein"), proteinTarget: goal["protein"].doubleValue,
             updatedAt: Date()))
     }

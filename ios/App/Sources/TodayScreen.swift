@@ -154,7 +154,10 @@ private struct CalorieCard: View {
     @EnvironmentObject private var store: AppStore
     @ScaledMetric(relativeTo: .largeTitle) private var bigNumber: CGFloat = 40
     private var consumed: Double { nutrientTotal(meals: store.dayMeals, nutrient: "kcal") }
-    private var target: Double? { store.goal["kcal"].doubleValue }
+    private var baseTarget: Double? { store.goal["kcal"].doubleValue }
+    /// Calories earned by activity beyond a usual day, added to the target (see GoalCalculator.activityCredit).
+    private var credit: Int { baseTarget == nil ? 0 : store.activityCredit(on: store.selectedDate) }
+    private var target: Double? { baseTarget.map { $0 + Double(credit) } }
     var body: some View {
         let remaining = target.map { $0 - consumed }
         HStack(spacing: 20) {
@@ -170,12 +173,17 @@ private struct CalorieCard: View {
                     } else {
                         Text("נאכלו \(Int(consumed.rounded())) מתוך \(Int(target))").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
                     }
+                    if credit > 0, let baseTarget {
+                        Label("יעד \(Int(baseTarget)) + \(credit) מפעילות", systemImage: "figure.run")
+                            .font(.hb(.caption, .semibold)).foregroundStyle(Color.kcalAmberText).lineLimit(1).minimumScaleFactor(0.8)
+                            .accessibilityIdentifier("activity-credit")
+                    }
                 } else { Text("יעד יומי עדיין לא הוגדר").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             ProgressRing(value: consumed, target: target, color: .kcalAmber, symbol: "flame.fill", lineWidth: 8).frame(width: 72, height: 72)
         }.wellnessCard(padding: 16).accessibilityElement(children: .ignore)
             .accessibilityLabel("קלוריות נאכלו")
-            .accessibilityValue("\(Int(consumed.rounded()))\(target.map { " מתוך \(Int($0))" } ?? "")")
+            .accessibilityValue("\(Int(consumed.rounded()))\(target.map { " מתוך \(Int($0))" } ?? "")\(credit > 0 ? ", כולל \(credit) מפעילות" : "")")
             .accessibilityIdentifier("calories-card")
     }
 }
