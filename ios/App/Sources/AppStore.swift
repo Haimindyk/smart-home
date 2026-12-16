@@ -17,6 +17,8 @@ final class AppStore: ObservableObject {
     @Published private(set) var meals: [HealthRow] = []
     /// The meal that was just removed; shown with an Undo button for a few seconds.
     @Published var undoableMeal: HealthRow?
+    /// Meals whose delete request is still in flight (an undo waits for it).
+    private var deletingMeals: Set<String> = []
     /// Opt-in contribution of corrected meals to improve the recognition model (server policy wellness-training-v1).
     @Published private(set) var trainingEnabled = false
     @Published private(set) var trainingCount = 0
@@ -617,18 +619,26 @@ final class AppStore: ObservableObject {
     /// Favorite foods first (newest first), then the other saved products.
     var favoriteFoods: [HealthRow] { Array(personalFoods.filter { $0.data["favorite"].boolValue == true }.reversed()) }
     var savedProducts: [HealthRow] { Array(personalFoods.filter { $0.data["favorite"].boolValue != true }.reversed()) }
-    /// The food as saved in the library (with its photo), or the food itself when it was never saved.
+    /// The food as saved in the library (with its photo), or the food itself when it was never saved. Only a match by
+    /// barcode or id takes the library's values; a food that only shares a name (another source's "chicken breast")
+    /// keeps its own nutrition and gets just the photo and the star.
     func savedFood(_ food: JSONValue) -> JSONValue {
         guard let row = personalRow(for: food), case .object(var fields) = row.data else { return food }
+        let sameItem = food["barcode"].stringValue != nil || (food["id"].stringValue != nil && row.data["id"].stringValue == food["id"].stringValue)
+        guard sameItem else {
+            guard case .object(var own) = food else { return food }
+            for key in ["imagePath", "favorite"] where own[key] == nil { own[key] = fields[key] }
+            return .object(own.filter { $0.value != .null })
+        }
         if case .object(let fresh) = food { for (key, value) in fresh where fields[key] == nil { fields[key] = value } }
         return .object(fields)
     }
     /// Stars or unstars a food item. A starred food is kept in the personal library; unstarring a food that was saved
-    /// only because it was starred removes it again (scanned products and products with a photo stay, without the star).
+    /// only because it was starred (marked `savedBy: favorite`) removes it again. Anything else stays, without the star.
     func setFoodFavorite(_ food: JSONValue, _ on: Bool) async -> Bool {
         let existing = personalRow(for: food)
         if let existing, case .object(var fields) = existing.data {
-            if !on, existing.data["barcode"].stringValue == nil, existing.data["imagePath"].stringValue == nil { return await removePersonalFood(existing) }
+            if !on, existing.data["savedBy"].stringValue == "favorite", existing.data["barcode"].stringValue == nil, existing.data["imagePath"].stringValue == nil { return await removePersonalFood(existing) }
             if on { fields["favorite"] = .bool(true) } else { fields.removeValue(forKey: "favorite") }
             let payload = JSONValue.object(fields)
             return await write("לא הצלחנו לעדכן את המועדפים.") { backend, owner in
@@ -637,7 +647,7 @@ final class AppStore: ObservableObject {
             }
         }
         guard on, case .object(var fields) = food else { return !on }
-        fields["favorite"] = .bool(true)
+        fields["favorite"] = .bool(true); fields["savedBy"] = .string("favorite")
         if fields["id"]?.stringValue == nil { fields["id"] = .string(UUID().uuidString.lowercased()) }
         let payload = JSONValue.object(fields)
         return await write("לא הצלחנו לשמור במועדפים.") { backend, owner in
@@ -999,6 +1009,7 @@ final class AppStore: ObservableObject {
         withAnimation(.snappy) { _ = meals.remove(at: index) }
         undoableMeal = row
         if isFixtureSession { return }
+        deletingMeals.insert(row.id); defer { deletingMeals.remove(row.id) }
         let ok = await write("לא הצלחנו למחוק את הארוחה.") { backend, owner in try await backend.softDelete(table: "meals", row: row, owner: owner) }
         if !ok {
             withAnimation(.snappy) { meals.insert(row, at: min(index, meals.count)) }
@@ -1010,6 +1021,9 @@ final class AppStore: ObservableObject {
         guard let row = undoableMeal else { return }
         undoableMeal = nil
         if isFixtureSession { withAnimation(.snappy) { meals.append(row) }; return }
+        // Undo tapped while the delete is still on its way: wait for it. If it failed, the meal is already back.
+        while deletingMeals.contains(row.id) { try? await Task.sleep(for: .milliseconds(100)) }
+        if meals.contains(where: { $0.id == row.id }) { return }
         _ = await write("לא הצלחנו לשחזר את הארוחה.") { backend, owner in
             let restored = try await backend.save(table: "meals", owner: owner, payload: row.data)
             if session?.owner == owner { withAnimation(.snappy) { meals.append(restored) } }

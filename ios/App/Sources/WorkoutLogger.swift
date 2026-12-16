@@ -235,7 +235,7 @@ struct ActiveWorkoutView: View {
             let current = row
             guard let saved = await store.saveWorkout(current, payload: current.data) else { return }
             // The saved copy may include sets ticked on the watch (merged on a clash); keep any taps made meanwhile.
-            let data = dirty ? LiveWorkout.merge(local: row.data, server: saved.data) : saved.data
+            let data = dirty ? LiveWorkout.merge(local: row.data, server: saved.data, base: current.data) : saved.data
             row = HealthRow(id: saved.id, owner_user_id: saved.owner_user_id, data: data, version: saved.version, deleted_at: saved.deleted_at)
         } while dirty
     }

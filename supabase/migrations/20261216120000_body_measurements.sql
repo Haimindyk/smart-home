@@ -30,3 +30,23 @@ grant select,insert,update,delete on public.body_measurements to authenticated;
 create index body_measurements_owner_updated on public.body_measurements(owner_user_id,updated_at);
 create unique index body_measurements_owner_day_unique on public.body_measurements(owner_user_id,(data->>'date')) where deleted_at is null;
 create trigger health_version before update on public.body_measurements for each row execute function public.health_version_guard();
+
+-- "Delete my nutrition data" and "delete all my health data" also remove body measurements (they sit next to the
+-- weight log). Same body as before plus that delete; create or replace keeps the service-role-only grant.
+create or replace function public.health_delete_module(p_owner uuid, p_module text)
+returns void
+language plpgsql
+set search_path to ''
+as $$
+begin
+  perform public.wellness_chat_clear(p_owner);
+  perform public.health_delete_module_pre_chat(p_owner, p_module);
+  if p_module in ('all', 'nutrition') then
+    delete from public.body_measurements where owner_user_id = p_owner;
+  end if;
+  if p_module = 'all' then
+    delete from public.wellness_chat_threads where owner_user_id = p_owner;
+    delete from public.health_daily_metrics where owner_user_id = p_owner;
+  end if;
+end;
+$$;

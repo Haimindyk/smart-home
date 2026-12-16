@@ -295,7 +295,7 @@ private struct CorrectMealSheet: View {
     private func send() {
         guard canSend, let meal else { return }
         if center.startCorrection(meal: meal, text: text, store: store) { text = ""; dismiss() }
-        else { store.reportError("ניתוח אחר עדיין רץ. אפשר לנסות שוב בעוד רגע.") }
+        else { store.reportError(center.isBusy ? "ניתוח אחר עדיין רץ. אפשר לנסות שוב בעוד רגע." : "יש ניתוח ארוחה שממתין לבדיקה ושמירה. שמור או בטל אותו ואז נסה שוב.") }
     }
 }
 

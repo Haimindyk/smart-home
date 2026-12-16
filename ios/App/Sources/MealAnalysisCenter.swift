@@ -63,6 +63,7 @@ final class MealAnalysisCenter: ObservableObject {
         let note = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !isBusy, !note.isEmpty else { return false }
         if case .question = phase { return false }   // a photo analysis is waiting for an answer
+        if phase == .ready, analysis != nil, savedMealID == nil, correctingMealID == nil { return false }   // an analysis waits to be checked and saved
         task?.cancel(); task = nil
         preview = nil; analysis = nil; presenting = false; savedMealID = nil; answering = false; isTextOnly = true; describedText = note; correctingMealID = meal.id
         try? FileManager.default.removeItem(at: imageURL)

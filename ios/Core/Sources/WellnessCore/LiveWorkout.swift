@@ -39,34 +39,45 @@ public enum LiveWorkout {
                         "exercises": .array(exercises), "notes": .string("")])
     }
 
-    /// Combines two versions of the same session that were saved at the same time (watch and iPhone). The server copy
-    /// is the base; a set ticked on either side stays ticked, the local reps and weight win for sets both have, sets
-    /// added locally are kept, a finished status beats "active", and Apple Health details are never dropped.
-    public static func merge(local: JSONValue, server: JSONValue) -> JSONValue {
-        guard case .object(var result) = server, case .object(let mine) = local else { return local }
-        let serverExercises = server["exercises"].arrayValue, localExercises = local["exercises"].arrayValue
+    /// Combines two versions of the same session that were saved at the same time (watch and iPhone). The local
+    /// copy is the base: its exercises (a swap, a superset link, reps and weight) and its number of sets stay. From the
+    /// server copy only the ticks are taken, matched by set id (by position for sets without one). With `base` (the
+    /// copy both started from) a tick or un-tick is taken only when the server changed it; without it a set ticked on
+    /// either side stays ticked. A finished status beats "active", and Apple Health details and feedback are kept.
+    public static func merge(local: JSONValue, server: JSONValue, base: JSONValue? = nil) -> JSONValue {
+        guard case .object(var result) = local, case .object = server else { return local }
+        func setsByID(_ data: JSONValue?) -> [String: JSONValue] {
+            var map: [String: JSONValue] = [:]
+            for e in data?["exercises"].arrayValue ?? [] { for set in e["performed"].arrayValue { if let id = set["id"].stringValue { map[id] = set } } }
+            return map
+        }
+        let theirsByID = setsByID(server), baseByID = base.map { setsByID($0) }
+        let serverExercises = server["exercises"].arrayValue
         var exercises: [JSONValue] = []
-        for index in 0..<max(serverExercises.count, localExercises.count) {
-            guard index < serverExercises.count else { exercises.append(localExercises[index]); continue }
-            guard index < localExercises.count, case .object(var exercise) = serverExercises[index] else { exercises.append(serverExercises[index]); continue }
-            let theirs = serverExercises[index]["performed"].arrayValue, ours = localExercises[index]["performed"].arrayValue
-            var sets: [JSONValue] = []
-            for j in 0..<max(theirs.count, ours.count) {
-                if j >= ours.count { sets.append(theirs[j]); continue }
-                guard j < theirs.count, case .object(var set) = ours[j] else { sets.append(ours[j]); continue }
-                if theirs[j]["done"].boolValue == true { set["done"] = .bool(true) }
-                sets.append(.object(set))
+        for (index, exerciseValue) in local["exercises"].arrayValue.enumerated() {
+            guard case .object(var exercise) = exerciseValue else { exercises.append(exerciseValue); continue }
+            let serverSets = index < serverExercises.count ? serverExercises[index]["performed"].arrayValue : []
+            let sets: [JSONValue] = (exercise["performed"]?.arrayValue ?? []).enumerated().map { (pair: (offset: Int, element: JSONValue)) -> JSONValue in
+                let j = pair.offset, value = pair.element
+                guard case .object(var set) = value else { return value }
+                let theirs: JSONValue?
+                if let id = set["id"]?.stringValue { theirs = theirsByID[id] } else { theirs = j < serverSets.count && serverSets[j]["id"].stringValue == nil ? serverSets[j] : nil }
+                guard let theirDone = theirs?["done"].boolValue else { return value }
+                if let baseByID, let id = set["id"]?.stringValue {
+                    if let was = baseByID[id]?["done"].boolValue, was != theirDone { set["done"] = .bool(theirDone) }
+                    else if baseByID[id] == nil, theirDone { set["done"] = .bool(true) }
+                } else if theirDone { set["done"] = .bool(true) }
+                return .object(set)
             }
             exercise["performed"] = .array(sets)
-            if localExercises[index]["skipped"].boolValue == true { exercise["skipped"] = .bool(true) }
             exercises.append(.object(exercise))
         }
         result["exercises"] = .array(exercises)
-        if server["status"].stringValue == "active", let status = mine["status"], status.stringValue != "active" {
-            result["status"] = status; result["endedAt"] = mine["endedAt"] ?? .null
+        if local["status"].stringValue == "active", let status = server["status"].stringValue, status != "active" {
+            result["status"] = .string(status); result["endedAt"] = server["endedAt"]
         }
-        if server["appleHealth"] == .null, let health = mine["appleHealth"], health != .null { result["appleHealth"] = health }
-        if let feedback = mine["feedback"], server["feedback"] == .null { result["feedback"] = feedback }
+        if local["appleHealth"] == .null, server["appleHealth"] != .null { result["appleHealth"] = server["appleHealth"] }
+        if local["feedback"] == .null, server["feedback"] != .null { result["feedback"] = server["feedback"] }
         return .object(result)
     }
 

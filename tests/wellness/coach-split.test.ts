@@ -48,7 +48,13 @@ describe("trainee-designed split", () => {
     const p = makeProgram({ plans: [dayA, dayB] }, prefs, "2026-12-16", [old("a", 0), old("b", 1), old("c", 2)]);
     expect(p.changes.map((c) => [c.id, c.expectedVersion, c.data.archived])).toEqual([["a", 3, false], ["b", 3, false], ["c", 3, true]]);
     expect(p.changes[0].data.programId).toBe("11111111-1111-4111-8111-111111111111");
-    expect(p.changes[0].data.startDate).toBe("2026-11-01");
+    // Two templates instead of three: the rotation changed, so every template counts from the new start.
+    expect(p.changes.filter((c) => !c.data.archived).map((c) => c.data.startDate)).toEqual(["2026-12-16", "2026-12-16"]);
+  });
+  it("keeps one shared start when the rotation is unchanged", () => {
+    const old = (id: string, cycleIndex: number) => ({ id, version: 3, data: { name: "old", exercises: [], days: prefs.days, trainingDays: prefs.days, archived: false, notes: "", programId: "11111111-1111-4111-8111-111111111111", cycleIndex, startDate: "2026-11-01" } });
+    const p = makeProgram({ plans: [dayA, dayB] }, prefs, "2026-12-16", [old("a", 0), old("b", 1)]);
+    expect(p.changes.map((c) => c.data.startDate)).toEqual(["2026-11-01", "2026-11-01"]);
   });
 });
 

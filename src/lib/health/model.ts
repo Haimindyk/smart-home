@@ -35,6 +35,8 @@ export const foodSchema = z.object({
   imagePath: z.string().min(1).max(500).optional(),
   // Starred in the personal library (personal_foods); shown first when adding food.
   favorite: z.boolean().optional(),
+  // "favorite" when the library entry exists only because it was starred (unstarring removes it).
+  savedBy: z.enum(["favorite"]).optional(),
 });
 export type Food = z.infer<typeof foodSchema>;
 export const mealItemSchema = z.object({

@@ -287,6 +287,14 @@ export function makeProgram(
     (c) => p.equipment.includes(c.equipment) && !p.avoid.includes(c.id),
   );
   const programId = base.find((b) => b.data.programId)?.data.programId ?? crypto.randomUUID();
+  // All templates of a program count training days from one start: the old one when the rotation is unchanged (same
+  // number of templates and the same days), else today, for every template.
+  const sortedDays = (d: number[] | undefined) => JSON.stringify([...(d ?? [])].sort((x, y) => x - y));
+  const sameDays = (d: number[] | undefined) => sortedDays(d) === sortedDays(p.days);
+  const programStart =
+    base.length === expected && base.length > 0 && base.every((b) => b.data.startDate && b.data.startDate === base[0].data.startDate && sameDays(b.data.trainingDays ?? b.data.days))
+      ? base[0].data.startDate!
+      : startDate;
   const changes: PlanChange[] = r.plans.map((raw, index) => {
     const plan = record(raw);
     if (
@@ -364,7 +372,7 @@ export function makeProgram(
         split,
         cycleIndex: index,
         cycleLength: expected,
-        startDate: previous?.data.startDate ?? startDate,
+        startDate: programStart,
         trainingDays: p.days,
       },
     };

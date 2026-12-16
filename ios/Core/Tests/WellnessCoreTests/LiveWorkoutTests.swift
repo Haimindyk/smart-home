@@ -31,6 +31,20 @@ final class LiveWorkoutTests: XCTestCase {
         XCTAssertEqual(sets[1]["weight"].doubleValue, 42.5); XCTAssertEqual(sets[1]["reps"].doubleValue, 9)
     }
 
+    func testMergeKeepsLocalEditsAndTakesOnlyServerTicks() {
+        func idSet(_ id: String, _ done: Bool) -> JSONValue { .object(["id": .string(id), "reps": .number(8), "weight": .number(40), "done": .bool(done)]) }
+        // Both started from: two sets, the first ticked.
+        let base = session([idSet("a", true), idSet("b", false), idSet("c", false)])
+        // The watch ticked "b"; the iPhone swapped the exercise, un-ticked "a" and removed "c".
+        let server = session([idSet("a", true), idSet("b", true), idSet("c", false)])
+        guard case .object(var local) = session([idSet("a", false), idSet("b", false)]), case .object(var ex) = local["exercises"]!.arrayValue[0] else { return XCTFail() }
+        ex["name"] = .string("Dumbbell press"); ex["supersetNext"] = .bool(true); local["exercises"] = .array([.object(ex)])
+        let merged = LiveWorkout.merge(local: .object(local), server: server, base: base)
+        let e = merged["exercises"].arrayValue[0]
+        XCTAssertEqual(e["name"].stringValue, "Dumbbell press"); XCTAssertEqual(e["supersetNext"].boolValue, true)
+        XCTAssertEqual(e["performed"].arrayValue.map { $0["done"].boolValue }, [false, true])
+    }
+
     func testMergeKeepsFinishAndAppleHealth() {
         let health = LiveWorkout.appleHealth(uuid: UUID(), sourceName: "Apple Watch", activityType: 50, duration: 3000, energyKcal: 310, distanceMeters: nil)
         let server = session([set(8, 40, true)], status: "active")
