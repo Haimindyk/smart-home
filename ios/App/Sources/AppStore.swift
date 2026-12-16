@@ -796,6 +796,41 @@ final class AppStore: ObservableObject {
             if session?.owner == owner { goals.removeAll { $0.id == savedGoal.id }; goals.append(savedGoal) }
         }
     }
+    /// Saves a new calorie target from today (adaptive expenditure suggestion), macros by the objective rules.
+    func applyCalorieTarget(_ kcal: Int) async -> Bool {
+        guard (1000...6000).contains(kcal) else { return false }
+        let current = goal
+        let old = current["kcal"].doubleValue.map { _ in (Int(current["protein"].doubleValue ?? 0), Int(current["carbs"].doubleValue ?? 0), Int(current["fat"].doubleValue ?? 0)) }
+        let m = GoalCalculator.macros(kcal: kcal, profile: goalProfile, current: old)
+        let date = Self.dateKey(Date(), zone: timeZone)
+        let payload: JSONValue = .object(["date": .string(date), "kcal": .number(Double(kcal)), "protein": .number(Double(m.protein)), "carbs": .number(Double(m.carbs)), "fat": .number(Double(m.fat)), "method": .string("calculated")])
+        let existing = goals.first { $0.data["date"].stringValue == date }
+        return await write("לא הצלחנו לעדכן את היעד.") { backend, owner in
+            let saved = try await backend.save(table: "nutrition_goals", owner: owner, payload: payload, existing: existing)
+            if session?.owner == owner { goals.removeAll { $0.id == saved.id }; goals.append(saved) }
+        }
+    }
+    /// The last 28 full days (today is still being logged) for the adaptive expenditure estimate.
+    func expenditureEstimate() -> Expenditure.Result {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
+        let today = cal.startOfDay(for: Date())
+        var intake: [String: Double] = [:]
+        for meal in meals { if let d = meal.data["date"].stringValue { intake[d, default: 0] += nutrientTotal(meals: [meal], nutrient: "kcal") } }
+        var weights: [String: Double] = [:]
+        for row in weightLogs { if let d = row.data["date"].stringValue, let kg = row.data["weight"].doubleValue { weights[d] = kg } }
+        let days: [Expenditure.Day] = (1...28).compactMap { offset in
+            guard let day = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let key = Self.dateKey(day, zone: timeZone)
+            return .init(date: key, intake: intake[key], weight: weights[key], credit: Double(activityCredit(on: day)))
+        }
+        let todayKey = Self.dateKey(today, zone: timeZone)
+        let rule = GoalCalculator.objectiveRules[goalProfile.objective] ?? GoalCalculator.objectiveRules["maintain"]!
+        let prior = GoalCalculator.maintenanceKcal(goalProfile, on: todayKey) ?? goal["kcal"].doubleValue.map { $0 / rule.kcal }
+        return Expenditure.estimate(days: days, prior: prior, objective: goalProfile.objective)
+    }
+    var loggingStreak: Int {
+        Expenditure.streak(loggedDates: Set(meals.compactMap { $0.data["date"].stringValue }), today: Self.dateKey(Date(), zone: timeZone))
+    }
     var goalHistory: [HealthRow] { goals.sorted { ($0.data["date"].stringValue ?? "") > ($1.data["date"].stringValue ?? "") } }
 
     // MARK: - Workout plans

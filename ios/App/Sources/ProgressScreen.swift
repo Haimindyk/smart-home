@@ -8,6 +8,7 @@ struct ProgressScreen: View {
     @State private var addingWeight = false
     @State private var addingMeasurements = false
     @State private var measureKind = "waist"
+    @State private var applyingTarget = false
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = store.timeZone; return c }
     private func parse(_ key: String?) -> Date? {
         guard let key else { return nil }
@@ -37,7 +38,15 @@ struct ProgressScreen: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("ההתקדמות שלך").font(.hb(.title, .bold))
+                    HStack {
+                        Text("ההתקדמות שלך").font(.hb(.title, .bold))
+                        Spacer()
+                        if store.loggingStreak > 0 {
+                            Label("\(store.loggingStreak) ימים ברצף", systemImage: "flame.fill").font(.hb(.subheadline, .bold)).foregroundStyle(Color.kcalAmberText)
+                                .padding(.horizontal, 12).padding(.vertical, 6).background(Color.kcalAmber.opacity(0.15), in: Capsule())
+                                .accessibilityLabel("רצף תיעוד: \(store.loggingStreak) ימים")
+                        }
+                    }
                     HStack(spacing: 12) {
                         stat("ממוצע יומי", average > 0 ? "\(Int(average.rounded()))" : "—", "קק״ל", .kcalAmberText)
                         stat("ימים עם תיעוד", "\(loggedDays)", "מתוך 7", .proteinBlueText)
@@ -61,21 +70,113 @@ struct ProgressScreen: View {
                                 .frame(height: 180)
                         } else {
                             if let delta { Text(String(format: "%+.1f ק״ג מאז %@", delta, weights.first!.date.formatted(.dateTime.day().month(.abbreviated)))).font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary) }
+                            if let latest = trend.last?.kg { Text(String(format: "משקל מגמה: %.1f ק״ג (הקו המקווקו מחליק תנודות יומיות של מים ומלח)", latest)).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).environment(\.layoutDirection, .rightToLeft) }
                             let low = (weights.map(\.kg).min() ?? 0) - 1, high = (weights.map(\.kg).max() ?? 0) + 1
                             Chart(weights, id: \.date) { point in
                                 AreaMark(x: .value("תאריך", point.date), yStart: .value("בסיס", low), yEnd: .value("ק״ג", point.kg)).foregroundStyle(LinearGradient(colors: [Color.fatCoral.opacity(0.3), .clear], startPoint: .top, endPoint: .bottom)).interpolationMethod(.catmullRom)
-                                LineMark(x: .value("תאריך", point.date), y: .value("ק״ג", point.kg)).foregroundStyle(Color.fatCoral).interpolationMethod(.catmullRom).lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
-                                PointMark(x: .value("תאריך", point.date), y: .value("ק״ג", point.kg)).foregroundStyle(Color.fatCoral)
+                                LineMark(x: .value("תאריך", point.date), y: .value("ק״ג", point.kg), series: .value("סדרה", "משקל")).foregroundStyle(Color.fatCoral).interpolationMethod(.catmullRom).lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+                                PointMark(x: .value("תאריך", point.date), y: .value("ק״ג", point.kg)).foregroundStyle(Color.fatCoral.opacity(0.5)).symbolSize(25)
+                                if let t = trendByDate[point.date] {
+                                    LineMark(x: .value("תאריך", point.date), y: .value("ק״ג", t), series: .value("סדרה", "מגמה")).foregroundStyle(Color.wellnessInk).lineStyle(StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                                }
                             }
                             .chartYScale(domain: low...high).frame(height: 180)
                         }
                     }
+                    expenditureCard
+                    muscleVolumeCard
                     measurementsCard
                 }.padding(16).padding(.bottom, 110)  // clear of the floating tab bar and add button
             }.wellnessScreen().safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }.toolbar(.hidden, for: .navigationBar).refreshable { await Task { await store.refresh() }.value }
             .sheet(isPresented: $addingWeight) { WeightSheet().presentationDetents([.height(260)]) }
             .sheet(isPresented: $addingMeasurements) { MeasurementsSheet(date: store.dateKey).presentationDetents([.large]) }
         }
+    }
+    private var trend: [(date: String, kg: Double)] {
+        Expenditure.trend(store.weightLogs.compactMap { r in r.data["date"].stringValue.flatMap { d in r.data["weight"].doubleValue.map { (date: d, kg: $0) } } })
+    }
+    private var trendByDate: [Date: Double] {
+        Dictionary(trend.compactMap { p in parse(p.date).map { ($0, p.kg) } }, uniquingKeysWith: { a, _ in a })
+    }
+    /// Measured expenditure (intake vs weight trend), like adaptive coaching apps: suggests a calorie target from real data.
+    private var expenditureCard: some View {
+        card("חילוף החומרים שלך") {
+            Group {
+                switch store.expenditureEstimate() {
+                case .collecting(let days, let weighIns, let neededDays, let neededWeighIns):
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("אוספים נתונים כדי למדוד כמה אתה באמת שורף, לפי מה שאכלת ואיך המשקל זז. אחרי כן היעד יתאים את עצמו אליך.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                        progressRow("ימים עם תיעוד מלא (28 האחרונים)", days, neededDays)
+                        progressRow("שקילות", weighIns, neededWeighIns)
+                    }
+                case .ready(let e):
+                    let current = Int(store.goal["kcal"].doubleValue ?? 0)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("\(e.tdee)").font(.hb(.largeTitle, .heavy)).monospacedDigit().foregroundStyle(Color.kcalAmberText)
+                            Text("קק״ל ביום").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                        }
+                        Text(String(format: "ממוצע אכילה %d קק״ל · מגמת משקל %+.2f ק״ג בשבוע · %d ימים, %d שקילות", e.averageIntake, e.weeklyChange, e.loggedDays, e.weighIns)).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                        ProgressView(value: e.confidence) { Text("דיוק המדידה: \(Int((e.confidence * 100).rounded()))%").font(.hb(.caption)) }.tint(Color.wellnessPrimary)
+                        if current > 0, abs(e.suggestedKcal - current) >= 50 {
+                            Text("לפי הנתונים שלך ולמטרה שבחרת, יעד מתאים הוא \(e.suggestedKcal) קק״ל (כרגע \(current)).").font(.hb(.subheadline))
+                            Button {
+                                applyingTarget = true
+                                Task { _ = await store.applyCalorieTarget(e.suggestedKcal); applyingTarget = false }
+                            } label: { Text("עדכון היעד ל־\(e.suggestedKcal)").frame(maxWidth: .infinity) }
+                                .buttonStyle(PrimaryButton()).disabled(applyingTarget)
+                        } else if current > 0 {
+                            Label("היעד שלך תואם את הנתונים. ממשיכים ככה.", systemImage: "checkmark.seal.fill").font(.hb(.subheadline)).foregroundStyle(Color.proteinBlueText)
+                        }
+                    }
+                }
+            }.environment(\.layoutDirection, .rightToLeft)
+        }
+    }
+    /// Completed sets per muscle in the last 7 days. About 10-20 hard sets a week per muscle is the range most
+    /// hypertrophy research supports; fewer than 10 is shown as low.
+    private var weeklySets: [(key: String, sets: Int)] {
+        let start = AppStore.dateKey(calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: Date())) ?? Date(), zone: store.timeZone)
+        var counts: [String: Int] = [:]
+        for session in store.workouts where (session.data["date"].stringValue ?? "") >= start && session.data["status"].stringValue != "cancelled" {
+            for e in session.data["exercises"].arrayValue {
+                let raw = e["muscle"].stringValue ?? ""
+                guard let muscle = ExerciseCatalog.all.first(where: { $0.id == e["catalogId"].stringValue })?.muscle
+                        ?? (ExerciseCatalog.muscleLabels[raw] != nil ? raw : ExerciseCatalog.muscleLabels.first { $0.value == raw }?.key) else { continue }
+                counts[muscle, default: 0] += e["performed"].arrayValue.filter { $0["done"].boolValue == true }.count
+            }
+        }
+        return ExerciseCatalog.muscleOrder.compactMap { key in counts[key].map { (key, $0) } }.filter { $0.sets > 0 }
+    }
+    private var muscleVolumeCard: some View {
+        card("סטים לכל שריר ב־7 הימים האחרונים") {
+            let rows = weeklySets
+            VStack(alignment: .leading, spacing: 8) {
+                if rows.isEmpty {
+                    Text("אחרי אימון ראשון השבוע תראה כאן כמה סטים קיבל כל שריר.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                } else {
+                    ForEach(rows, id: \.key) { row in
+                        HStack(spacing: 10) {
+                            Text(ExerciseCatalog.muscleLabels[row.key] ?? row.key).font(.hb(.subheadline)).frame(width: 84, alignment: .leading)
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.wellnessChip)
+                                    Capsule().fill(row.sets < 10 ? Color.kcalAmber : row.sets > 20 ? Color.fatCoral : Color.proteinBlue)
+                                        .frame(width: geo.size.width * min(1, Double(row.sets) / 24))
+                                }
+                            }.frame(height: 12)
+                            Text("\(row.sets)").font(.hb(.subheadline, .bold)).monospacedDigit().frame(width: 28, alignment: .trailing)
+                        }.accessibilityElement(children: .combine).accessibilityLabel("\(ExerciseCatalog.muscleLabels[row.key] ?? row.key): \(row.sets) סטים")
+                    }
+                    Text("טווח מומלץ לבניית שריר: 10–20 סטים בשבוע לכל שריר. כתום = מעט, כחול = בטווח, אדום = הרבה.").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                }
+            }.environment(\.layoutDirection, .rightToLeft)
+        }
+    }
+    private func progressRow(_ title: String, _ value: Int, _ needed: Int) -> some View {
+        ProgressView(value: Double(min(value, needed)), total: Double(needed)) {
+            HStack { Text(title); Spacer(); Text("\(min(value, needed))/\(needed)").monospacedDigit() }.font(.hb(.caption))
+        }.tint(Color.kcalAmber)
     }
     private func value(_ row: HealthRow, _ key: String) -> Double? { row.data[key].doubleValue }
     private var measurementRows: [(date: Date, row: HealthRow)] {

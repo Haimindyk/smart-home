@@ -13,6 +13,7 @@ struct ActiveWorkoutView: View {
     @State private var dirty = false
     @State private var confirmFinish = false
     @State private var demoItem: DemoRef?
+    @State private var plates = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     private var exercises: [JSONValue] { row.data["exercises"].arrayValue }
     private var doneSets: Int { exercises.flatMap { $0["performed"].arrayValue }.filter { $0["done"].boolValue == true }.count }
@@ -24,6 +25,14 @@ struct ActiveWorkoutView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack { Text("\(doneSets) מתוך \(totalSets) סטים").font(.hb(.headline, .semibold)); Spacer(); if let rest { Label("\(rest) ש׳", systemImage: "timer").font(.hb(.headline, .semibold)).monospacedDigit().foregroundStyle(Color.kcalAmber).contentTransition(.numericText(value: Double(rest))) } }
+                        if rest != nil {
+                            // Rest timer controls, like gym loggers: shorten, extend or skip.
+                            HStack(spacing: 8) {
+                                restButton("−15") { shiftRest(-15) }
+                                restButton("+15") { shiftRest(15) }
+                                restButton("דלג") { restEnd = nil; rest = nil }
+                            }
+                        }
                         ProgressView(value: Double(doneSets), total: Double(max(1, totalSets))).tint(Color.wellnessPrimary)
                     }.accessibilityElement(children: .combine)
                 }
@@ -35,6 +44,14 @@ struct ActiveWorkoutView: View {
                             }
                         }
                         if let notes = exercise["notes"].stringValue, !notes.isEmpty { Text(notes).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) }
+                        if let last = previous(exercise) { Text("פעם קודמת: \(last)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).accessibilityIdentifier("workout-previous") }
+                        if isActive {
+                            HStack {
+                                Button { changeSets(exIndex, add: true) } label: { Label("הוספת סט", systemImage: "plus") }
+                                Spacer()
+                                if exercise["performed"].arrayValue.count > 1 { Button(role: .destructive) { changeSets(exIndex, add: false) } label: { Label("הסרת סט", systemImage: "minus") } }
+                            }.font(.hb(.footnote, .semibold)).buttonStyle(.borderless)
+                        }
                     } header: {
                         HStack {
                             Text(exercise["name"].stringValue ?? "תרגיל")
@@ -54,6 +71,7 @@ struct ActiveWorkoutView: View {
                 ToolbarItem(placement: .cancellationAction) { Button(isActive ? "המשך אחר כך" : "סגור") { dismiss() } }
                 // Always reachable, not only at the bottom of a long list of sets.
                 if isActive { ToolbarItem(placement: .confirmationAction) { Button("סיום") { confirmFinish = true }.disabled(saving).accessibilityIdentifier("workout-finish") } }
+                ToolbarItem(placement: .topBarLeading) { Button { plates = true } label: { Image(systemName: "scalemass") }.accessibilityLabel("מחשבון פלטות") }
             }
             .confirmationDialog("לסיים את האימון?", isPresented: $confirmFinish, titleVisibility: .visible) {
                 Button("סיום ושמירה ליומן") { Task { await finish() } }
@@ -69,8 +87,52 @@ struct ActiveWorkoutView: View {
             .onChange(of: doneSets) { _, _ in publishLiveActivity() }
             .onChange(of: restEnd) { _, _ in publishLiveActivity() }
             .sheet(item: $demoItem) { ExerciseDemoSheet(name: $0.name, demo: $0.demo) }
+            .sheet(isPresented: $plates) { PlateCalculatorSheet().presentationDetents([.medium, .large]) }
         }
         .interactiveDismissDisabled(saving)
+    }
+    private func restButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).font(.hb(.subheadline, .bold)).frame(maxWidth: .infinity, minHeight: 36) }
+            .buttonStyle(.borderless).background(Color.wellnessChip, in: Capsule())
+    }
+    private func shiftRest(_ seconds: Int) {
+        guard let end = restEnd else { return }
+        let next = end.addingTimeInterval(Double(seconds))
+        if next.timeIntervalSinceNow <= 0 { restEnd = nil; rest = nil } else { restEnd = next; rest = Int(next.timeIntervalSinceNow.rounded(.up)) }
+    }
+    /// What was done for this exercise last time (another session, newest first): "60 ק״ג × 8, 60 × 8, 55 × 10".
+    private func previous(_ exercise: JSONValue) -> String? {
+        let catalogId = exercise["catalogId"].stringValue, name = exercise["name"].stringValue
+        let sessions = store.workouts.filter { $0.id != row.id && $0.data["status"].stringValue != "active" && $0.data["status"].stringValue != "cancelled" }
+            .sorted { ($0.data["startedAt"].stringValue ?? "") > ($1.data["startedAt"].stringValue ?? "") }
+        for session in sessions {
+            guard let match = session.data["exercises"].arrayValue.first(where: { e in (catalogId != nil && e["catalogId"].stringValue == catalogId) || (name != nil && e["name"].stringValue == name) }) else { continue }
+            let sets = match["performed"].arrayValue.filter { $0["done"].boolValue == true }
+            guard !sets.isEmpty else { continue }
+            let text = sets.prefix(5).map { s in
+                let w = s["weight"].doubleValue ?? 0, r = Int(s["reps"].doubleValue ?? 0)
+                return w > 0 ? "\(w.formatted(.number.precision(.fractionLength(0...1)))) × \(r)" : "\(r) חזרות"
+            }.joined(separator: ", ")
+            return text
+        }
+        return nil
+    }
+    /// Adds a set (copying the last one, not done) or removes the last set.
+    private func changeSets(_ exIndex: Int, add: Bool) {
+        guard case .object(var payload) = row.data, var list = payload["exercises"]?.arrayValue, list.indices.contains(exIndex),
+              case .object(var exercise) = list[exIndex], var sets = exercise["performed"]?.arrayValue else { return }
+        if add {
+            guard sets.count < 20 else { return }
+            var copy: [String: JSONValue] = ["reps": .number(sets.last?["reps"].doubleValue ?? 10), "weight": .number(sets.last?["weight"].doubleValue ?? 0), "done": .bool(false)]
+            if case .object(let last) = sets.last { for (k, v) in last where copy[k] == nil { copy[k] = v } }
+            sets.append(.object(copy))
+        } else {
+            guard sets.count > 1 else { return }
+            sets.removeLast()
+        }
+        exercise["performed"] = .array(sets); list[exIndex] = .object(exercise); payload["exercises"] = .array(list)
+        row = HealthRow(id: row.id, owner_user_id: row.owner_user_id, data: .object(payload), version: row.version, deleted_at: row.deleted_at)
+        Task { await persist() }
     }
     private func update(_ exIndex: Int, _ setIndex: Int, reps: Double, weight: Double, done: Bool, rest seconds: Int) {
         guard case .object(var payload) = row.data, var list = payload["exercises"]?.arrayValue, list.indices.contains(exIndex),
@@ -147,3 +209,40 @@ private struct SetRow: View {
 }
 
 private struct DemoRef: Identifiable { let name: String; let demo: ExerciseDemo; var id: String { demo.id } }
+
+/// Which plates to load on each side of the bar for a target weight.
+struct PlateCalculatorSheet: View {
+    @State private var target = 60.0
+    @State private var bar = 20.0
+    static let plates: [Double] = [25, 20, 15, 10, 5, 2.5, 1.25]
+    static func perSide(target: Double, bar: Double) -> (plates: [Double], leftover: Double) {
+        var side = max(0, (target - bar) / 2), result: [Double] = []
+        for plate in plates { while side + 0.0001 >= plate { result.append(plate); side -= plate } }
+        return (result, (side * 2 * 100).rounded() / 100)
+    }
+    var body: some View {
+        let r = Self.perSide(target: target, bar: bar)
+        NavigationStack {
+            Form {
+                Section {
+                    Stepper(value: $target, in: 0...400, step: 2.5) { HStack { Text("משקל כולל"); Spacer(); Text("\(target.formatted(.number.precision(.fractionLength(0...2)))) ק״ג").monospacedDigit().bold() } }
+                    Picker("מוט", selection: $bar) { Text("20 ק״ג").tag(20.0); Text("15 ק״ג").tag(15.0); Text("10 ק״ג").tag(10.0); Text("בלי מוט").tag(0.0) }.pickerStyle(.segmented)
+                }
+                Section("בכל צד") {
+                    if target < bar { Text("המשקל קטן ממשקל המוט.").foregroundStyle(Color.wellnessSecondary) }
+                    else if r.plates.isEmpty { Text("רק המוט.").foregroundStyle(Color.wellnessSecondary) }
+                    else {
+                        HStack(spacing: 6) {
+                            ForEach(Array(r.plates.enumerated()), id: \.offset) { _, plate in
+                                Text(plate.formatted(.number.precision(.fractionLength(0...2)))).font(.hb(.caption, .bold)).monospacedDigit()
+                                    .frame(width: 34, height: CGFloat(40 + plate * 2.4)).background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 6))
+                            }
+                        }.frame(maxWidth: .infinity)
+                        Text(r.plates.map { $0.formatted(.number.precision(.fractionLength(0...2))) }.joined(separator: " + ")).monospacedDigit()
+                    }
+                    if r.leftover > 0 { Text("אי אפשר להגיע בדיוק: חסרים \(r.leftover.formatted()) ק״ג.").font(.hb(.footnote)).foregroundStyle(Color.fatCoralText) }
+                }
+            }.navigationTitle("מחשבון פלטות").navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
