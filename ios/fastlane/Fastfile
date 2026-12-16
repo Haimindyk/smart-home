@@ -99,6 +99,7 @@ platform :ios do
     The health area opens from the "הבריאות שלי" card on the home screen. Apple Health access is optional and read-only.
     Apple Watch app: it signs in by itself with the same code. Type 31415926 on the watch keypad and tap "כניסה" to open sample lists, health and workouts kept on the watch only.
     Third-party AI (Guidelines 5.1.1/5.1.2): right after the first sign-in on a new install (a reinstall asks again), and before any data is sent, the app shows "לשתף מידע עם שירותי AI חיצוניים?". It names the recipient and what it receives: (1) meal analysis and the coach send meal photos or descriptions, coach messages and the relevant diary and activity data to Google LLC (Gemini API); (2) the household assistant sends the user's message, any attached photo and the household context it needs (member names, tasks, lists, events) to Google LLC (Gemini API). It also says what is never sent. The user taps "מאשר/ת שליחה ל־Google" or "לא עכשיו". With the demo code it appears after the notifications/Apple Health screen. While consent is off, the AI features send nothing and say so. Each consent can be changed at any time in Settings > "שירותי AI חיצוניים". The server also refuses meal and coach AI requests without consent. The privacy policy lists the same.
+    Siri: the app offers App Shortcuts ("תוסיפי לקניות בבית שלנו", "מה צריך לקנות בבית שלנו"); the phrases are listed in Settings > "סירי". They read and add items in the signed-in household only.
     Other external services: Supabase (sign-in, database, storage), Apple Push Notification service, Open Food Facts (barcode lookups; no personal data). No payments or paid content. The app works the same in all regions.
   NOTES
   BETA_DESCRIPTION = "K&H: the family's shared tasks, shopping, chores and calendar, with a personal space for nutrition, workouts and Apple Health activity. Thank you for testing! Send feedback from a screenshot or from the TestFlight app.".freeze
@@ -127,6 +128,29 @@ platform :ios do
     # to its page ("Can't Delete Screenshot After Submit for review") and the whole run used to fail. Its page is then
     # left as it is; the TestFlight information below is still updated.
     editable_states = %w[PREPARE_FOR_SUBMISSION DEVELOPER_REJECTED REJECTED METADATA_REJECTED INVALID_BINARY]
+    # A newer version replaces an older one still waiting for (or in) App Review: App Store Connect allows one version in
+    # flight, and deliver renames the editable version only after it leaves review. Withdraw the older one first, so
+    # 1.1.2 waiting for review becomes 1.1.3 with the new build instead of failing the run.
+    ios = Spaceship::ConnectAPI::Platform::IOS
+    in_review = %w[WAITING_FOR_REVIEW IN_REVIEW UNRESOLVED_ISSUES]
+    latest = app.get_latest_app_store_version(platform: ios)
+    latest_state = latest&.app_version_state || latest&.app_store_state
+    if latest && latest.version_string != version && in_review.include?(latest_state)
+      submission = app.get_in_progress_review_submission(platform: ios)
+      UI.user_error!("#{latest.version_string} is #{latest_state} but has no review submission to withdraw") unless submission
+      UI.important("Withdrawing #{latest.version_string} (#{latest_state}) from App Review so it can become #{version}")
+      submission.cancel_submission
+      deadline = Time.now + 10 * 60
+      loop do
+        current = app.get_app_store_versions(filter: { platform: ios, versionString: latest.version_string }).first
+        state = current&.app_version_state || current&.app_store_state
+        break if editable_states.include?(state)
+        UI.user_error!("#{latest.version_string} is still #{state} after withdrawing it from review") if Time.now > deadline
+        UI.message("#{latest.version_string} is #{state}; checking again in 15 seconds")
+        sleep(15)
+      end
+      UI.success("#{latest.version_string} withdrawn from App Review")
+    end
     store_version = app.get_app_store_versions(filter: { platform: "IOS", versionString: version }).first
     store_state = store_version&.app_version_state || store_version&.app_store_state
     page_locked = store_version && !editable_states.include?(store_state)

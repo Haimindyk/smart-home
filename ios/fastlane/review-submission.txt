@@ -8,3 +8,4 @@
 2026-12-14: version 1.1.2 (1.1.1 live): the watch app on its own, swipe-delete fix; automatic release
 2026-12-14: version 1.1.2 again, now with the meal analysis changes (Gemini first, AI meal names); the build from this merge, automatic release
 2026-12-15: version 1.1.2 again, replacing the build in review: all AI on Google Gemini (the coach works again), one consent naming Google; the build from this merge, automatic release
+2026-12-16: version 1.1.3 replaces 1.1.2 in review (1.1.2 withdrawn): Siri shortcuts, whole-unit and typed amounts for scanned products, meal parts kept separate; the build from this merge, automatic release
