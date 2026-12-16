@@ -33,8 +33,30 @@ describe("Gemini-only provider", () => {
     const body = JSON.parse(String(init?.body));
     expect(body.contents[0].parts[1].inline_data.mime_type).toBe("image/jpeg");
     expect(body.systemInstruction.parts[0].text).toContain("Schema:");
-    // The "-latest" alias may point at a model that takes another thinking setting, so it is left at its default.
-    expect(body.generationConfig.thinkingConfig).toBeUndefined();
+    // Newer models are asked to think little, so an estimate does not run out of time.
+    expect(body.generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" });
+  });
+  it("asks a model that refuses the thinking level once more without it, before moving on", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { status: "INVALID_ARGUMENT", message: "thinking level" } }), { status: 400 }))
+      .mockResolvedValueOnce(answer('{"ok":true}'));
+    expect(await createProvider(env, request).gemini("Estimate", {}, {})).toEqual({ ok: true });
+    expect(String(request.mock.calls[1][0])).toContain(GEMINI_MODELS[0]);
+    expect(JSON.parse(String(request.mock.calls[1][1]?.body)).generationConfig.thinkingConfig).toBeUndefined();
+    errors.mockRestore();
+  });
+  it("turns thinking off for 2.5 Flash", async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("{}", { status: 503 }))
+      .mockResolvedValueOnce(answer('{"ok":true}'));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    await createProvider(env, request).gemini("Estimate", {});
+    expect(String(request.mock.calls[1][0])).toContain("gemini-2.5-flash");
+    expect(JSON.parse(String(request.mock.calls[1][1]?.body)).generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0 });
+    errors.mockRestore();
   });
   it("asks for plain JSON without a schema line for the coach and chat prompts", async () => {
     const request = vi.fn<typeof fetch>(async () => answer('{"message":"ok"}'));

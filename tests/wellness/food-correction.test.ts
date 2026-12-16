@@ -55,26 +55,26 @@ describe("saved meal correction", () => {
     expect(context[0].itemRef).toBe("i0");
     expect(JSON.stringify(context)).not.toContain("db-chicken");
   });
-  it("rejects changes to a protected ingredient or duplicate refs", () => {
+  it("rejects changes to a protected ingredient and applies a duplicate ref once", () => {
     expect(() =>
       applyFoodCorrection(
         { changes: [{ ...change, itemRef: "i1" }] },
         [chicken, rice],
         "דג",
       ),
-    ).toThrow();
-    expect(() =>
-      applyFoodCorrection({ changes: [change, change] }, [chicken], "דג"),
-    ).toThrow();
+    ).toThrow("invalid_output");
+    const once = applyFoodCorrection({ changes: [change, change] }, [chicken], "דג");
+    expect(once).toHaveLength(1);
+    expect(once[0].food).toMatchObject({ name: "דג" });
   });
-  it("requires an explicit measured amount before changing a portion", () => {
-    expect(() =>
-      applyFoodCorrection(
-        { changes: [{ ...change, newQuantity: 200 }] },
-        [chicken],
-        "זה דג",
-      ),
-    ).toThrow();
+  it("keeps the logged amount unless the correction states one", () => {
+    const kept = applyFoodCorrection(
+      { changes: [{ ...change, newQuantity: 200 }] },
+      [chicken],
+      "זה דג",
+    )[0];
+    expect(kept.quantity).toBe(180);
+    expect(kept.food).toMatchObject({ name: "דג" });
     expect(
       applyFoodCorrection(
         { changes: [{ ...change, newQuantity: 200 }] },
@@ -176,13 +176,13 @@ it("preserves the amount and unit explicitly supplied for an added food", () => 
     { basis: "ml" },
     { quantityLow: 5, quantityHigh: 25 },
   ])
-    expect(() =>
+    expect(
       applyFoodCorrection(
         { changes: [], additions: [{ ...mayonnaise, ...patch }] },
         [chicken],
         "יש גם מיונז 15 גרם",
-      ),
-    ).toThrow("invalid_output");
+      )[1],
+    ).toMatchObject({ quantity: 15, quantityRange: { low: 15, high: 15 }, food: { basis: "g" } });
   expect(
     applyFoodCorrection(
       { changes: [], additions: [mayonnaise] },
@@ -227,4 +227,14 @@ it("accepts a concise ingredient correction but rejects an explicitly absent ing
       "מיונז לא היה שם",
     ),
   ).toThrow("invalid_output");
+});
+
+it("applies the usable part of an answer and leaves out an addition the person did not mention", () => {
+  const result = applyFoodCorrection(
+    { changes: [change], additions: [{ ...mayonnaise, mentionedText: "קטשופ", name: "קטשופ" }] },
+    [chicken],
+    "זה דג",
+  );
+  expect(result).toHaveLength(1);
+  expect(result[0].food).toMatchObject({ name: "דג" });
 });
