@@ -176,7 +176,7 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["מאמן AI"].waitForExistence(timeout: 5))
         capture(app, name: "native-trainer-form")
         var tries = 0
-        while !app.buttons["trainer-generate"].exists && tries < 6 { app.swipeUp(); tries += 1 }
+        while !app.buttons["trainer-generate"].exists && tries < 12 { app.swipeUp(); tries += 1 }
         XCTAssertTrue(app.buttons["trainer-generate"].exists, "The form must be able to reach its submit button")
         app.buttons["trainer-generate"].tap()
         XCTAssertTrue(app.buttons["trainer-apply"].waitForExistence(timeout: 5), "The proposal must be shown for approval before anything is saved")
@@ -590,12 +590,16 @@ final class WellnessUITests: XCTestCase {
         let app = launch("meal")
         let meal = app.buttons["meal-33333333-3333-4333-8333-333333333333"]
         XCTAssertTrue(meal.waitForExistence(timeout: 15))
+        // A swipe to the left never deletes a meal.
+        meal.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).press(forDuration: 0.1, thenDragTo: meal.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+        XCTAssertTrue(meal.waitForExistence(timeout: 2), "Swiping a meal to the left keeps it")
         let start = meal.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
         let end = meal.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
         start.press(forDuration: 0.1, thenDragTo: end)
         XCTAssertTrue(meal.waitForNonExistence(timeout: 5), "Swiping a meal to the right removes it right away")
         let undo = app.buttons["undo-meal-delete"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "An Undo button appears instead of a confirmation dialog")
+        XCTAssertTrue(undo.isHittable, "The swipe does not open the meal over the Undo button")
         capture(app, name: "native-meal-removed-undo")
         undo.tap()
         XCTAssertTrue(meal.waitForExistence(timeout: 5), "Undo brings the meal back")
@@ -705,12 +709,6 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["push-enable"].waitForExistence(timeout: 8) || app.buttons["פתיחת הגדרות המכשיר"].waitForExistence(timeout: 2), "Notification settings show the permission control")
         capture(app, name: "native-notification-settings")
     }
-    func testHomeWellnessCardOpensHealth() {
-        let app = launch("home")
-        let card = app.buttons["wellness-entry"]
-        XCTAssertTrue(card.waitForExistence(timeout: 15)); card.tap()
-        XCTAssertTrue(app.buttons["tab-workouts"].waitForExistence(timeout: 10), "Wellness card should open the health module")
-    }
     func testLoginRequiresFourDigits() {
         let app = launch("login")
         let pin = app.secureTextFields.firstMatch
@@ -729,7 +727,6 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.buttons["כניסה"].isEnabled)
         app.buttons["כניסה"].tap()
         XCTAssertTrue(app.buttons["task-toggle-b0000000-0000-4000-8000-000000000001"].waitForExistence(timeout: 15), "The demo opens the sample household")
-        XCTAssertTrue(app.buttons["wellness-entry"].exists)
     }
     /// Every open task shows a chat bubble, even before anyone wrote, so the conversation is easy to find.
     func testEveryOpenTaskOffersAConversation() {

@@ -45,6 +45,12 @@ public enum GoalCalculator {
         let usual = restingKcal(p, on: date).map { $0 * ((factors[p.activity] ?? 1.375) - 1.1) } ?? 350
         return Int(Swift.min(1000, Swift.max(0, active - usual) * 0.75).rounded())
     }
+    /// What each objective means for the daily targets (same table as the web app's calculations.ts): lose = 15% deficit
+    /// and 2 g/kg protein; maintain = 1.6 g/kg; gain = 10% surplus and 1.8 g/kg; recomp (lose fat and build muscle) =
+    /// a small 5% deficit with 2.2 g/kg protein.
+    public static let objectiveRules: [String: (kcal: Double, proteinPerKg: Double, fatShare: Double)] = [
+        "lose": (0.85, 2.0, 0.25), "maintain": (1.0, 1.6, 0.30), "gain": (1.1, 1.8, 0.25), "recomp": (0.95, 2.2, 0.25),
+    ]
     public static func calculate(_ p: Profile, on date: String) throws -> Goal {
         guard let birth = p.birthDate else { throw Failure.adultProfileRequired }
         let age = try calendarAge(birthDate: birth, on: date)
@@ -53,12 +59,15 @@ public enum GoalCalculator {
         let sexTerm: Double = physiology == "male" ? 5 : -161
         let bmr: Double = 10 * weight + 6.25 * height - 5 * Double(age) + sexTerm
         let factors: [String: Double] = ["sedentary": 1.2, "light": 1.375, "moderate": 1.55, "high": 1.725]
-        let multipliers: [String: Double] = ["lose": 0.9, "maintain": 1.0, "gain": 1.05]
+        let rule = objectiveRules[p.objective] ?? objectiveRules["maintain"]!
         let factor: Double = factors[p.activity] ?? 1.375
-        let multiplier: Double = multipliers[p.objective] ?? 1.0
-        let raw: Double = Swift.max(bmr, bmr * factor * multiplier)
+        let raw: Double = Swift.max(bmr, bmr * factor * rule.kcal)
         let kcal: Int = Int(raw.rounded())
-        let protein = Int((weight * 1.6).rounded()), fat = Int((Double(kcal) * 0.25 / 9).rounded())
+        // Protein and the fat floor follow lean mass: above a BMI of 30 they use the weight at a BMI of 27.
+        let meters = height / 100, bmi = weight / (meters * meters)
+        let leanWeight = bmi > 30 ? 27 * meters * meters : weight
+        let protein = Int((leanWeight * rule.proteinPerKg).rounded())
+        let fat = Swift.max(Int((Double(kcal) * rule.fatShare / 9).rounded()), Int((leanWeight * 0.6).rounded()))
         let carbsRaw: Double = Double(kcal - protein * 4 - fat * 9) / 4
         return Goal(date: date, kcal: kcal, protein: protein, carbs: Swift.max(0, Int(carbsRaw.rounded())), fat: fat, method: "calculated")
     }

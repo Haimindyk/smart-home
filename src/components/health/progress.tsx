@@ -8,6 +8,8 @@ import {
   workoutVolume,
 } from "@/lib/health/calculations";
 import { exerciseKey, strengthHistory } from "@/lib/health/strength";
+import { checkIn, estimateExpenditure, loggingStreak } from "@/lib/health/expenditure";
+import { objectiveRules } from "@/lib/health/calculations";
 import { useDailyMetrics } from "@/lib/health/daily-metrics";
 import { useHealthText } from "@/lib/health/i18n";
 import { Panel, SelectField, Empty, ChoiceTabs, Disclosure, round } from "./shared";
@@ -199,6 +201,19 @@ export function HealthProgress({ date }: { date: string }) {
   const allHistory = selectedKey ? strengthHistory(data.workout_sessions, exerciseKey(selectedKey)) : [];
   const strengthPoints = allHistory.filter((p) => allowed.has(p.date)).map((p) => ({ date: p.date, value: p.e1rm }));
   const record = allHistory.reduce<(typeof allHistory)[number] | null>((best, p) => (!best || p.e1rm > best.e1rm ? p : best), null);
+  // Adaptive expenditure over the 28 full days before the selected date (same algorithm as the iOS app).
+  const window28 = dateRange(date, 29).slice(0, 28);
+  const objective = data.health_profiles[0]?.data.objective ?? "maintain";
+  const currentGoal = goalForDate(data.nutrition_goals.map((g) => g.data), date);
+  const expenditure = estimateExpenditure(
+    window28.map((d) => {
+      const meals = data.meals.filter((m) => m.data.date === d);
+      return { date: d, intake: meals.length ? meals.reduce((s, m) => s + mealNutrients(m.data.items).kcal, 0) : null, weight: data.weight_logs.find((w) => w.data.date === d)?.data.weight ?? null };
+    }),
+    currentGoal ? currentGoal.kcal / (objectiveRules[objective as keyof typeof objectiveRules] ?? objectiveRules.maintain).kcal : null,
+    objective,
+  );
+  const streak = loggingStreak(new Set(data.meals.map((m) => m.data.date)), date);
   return (
     <div className="health-progress grid gap-5">
       <ChoiceTabs
@@ -226,6 +241,26 @@ export function HealthProgress({ date }: { date: string }) {
       </div>}
       {data.health_profiles[0]?.data.nutritionEnabled && (
         <>
+          <Panel title={h("חילוף החומרים שלך", "Your expenditure")}>
+            {expenditure.status === "ready" ? (
+              <>
+                <strong className="text-3xl">{expenditure.tdee}</strong> <span className="text-sm text-muted-foreground">{h("קל׳ ביום", "kcal/day")}</span>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {h("ממוצע אכילה", "Average intake")} {expenditure.averageIntake} · {h("מגמת משקל", "Weight trend")} {expenditure.weeklyChange >= 0 ? "+" : ""}{expenditure.weeklyChange.toFixed(2)} {h("ק״ג בשבוע", "kg/week")} · {h("דיוק", "Confidence")} {Math.round(expenditure.confidence * 100)}%
+                </p>
+                {currentGoal && Math.abs(expenditure.suggestedKcal - currentGoal.kcal) >= 50 && (
+                  <p className="mt-2 text-sm">{h("יעד לפי הנתונים שלך", "Target from your data")}: <strong>{expenditure.suggestedKcal}</strong> ({h("כרגע", "now")} {currentGoal.kcal}).{" "}
+                    {(() => { const next = checkIn(currentGoal.kcal, expenditure.suggestedKcal, currentGoal.date, date); return next ? h(`בצ׳ק־אין השבועי באפליקציה אפשר לעדכן ל־${next}.`, `The weekly check-in in the app can update it to ${next}.`) : h("הצ׳ק־אין הבא יוצע שבוע אחרי השינוי האחרון.", "The next check-in comes a week after the last change."); })()}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {h("אוספים נתונים", "Collecting data")}: {Math.min(expenditure.loggedDays, expenditure.neededDays)}/{expenditure.neededDays} {h("ימים מתועדים", "logged days")}, {Math.min(expenditure.weighIns, expenditure.neededWeighIns)}/{expenditure.neededWeighIns} {h("שקילות", "weigh-ins")}
+              </p>
+            )}
+            {streak > 0 && <p className="mt-2 text-xs font-semibold">{h("רצף תיעוד", "Logging streak")}: {streak} {h("ימים", "days")}</p>}
+          </Panel>
           <Chart
             title={h("קלוריות שדווחו", "Logged calories")}
             points={calories}

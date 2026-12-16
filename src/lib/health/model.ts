@@ -33,6 +33,10 @@ export const foodSchema = z.object({
   source: z.enum(["usda", "openfoodfacts", "label", "manual", "ai", "recipe"]),
   sourceId: z.string().optional(),
   imagePath: z.string().min(1).max(500).optional(),
+  // Starred in the personal library (personal_foods); shown first when adding food.
+  favorite: z.boolean().optional(),
+  // "favorite" when the library entry exists only because it was starred (unstarring removes it).
+  savedBy: z.enum(["favorite"]).optional(),
 });
 export type Food = z.infer<typeof foodSchema>;
 export const mealItemSchema = z.object({
@@ -64,6 +68,7 @@ export const exerciseSchema = z.object({
   duration: z.number().min(0).max(1440).default(0),
   distance: z.number().min(0).max(1000).default(0),
   notes: z.string().max(2000).default(""),
+  supersetNext: z.boolean().optional(),
 });
 export type Exercise = z.infer<typeof exerciseSchema>;
 export const setSchema = z.object({
@@ -110,7 +115,7 @@ export const profileSchema = z.object({
   weight: z.number().min(20).max(400).nullable().default(null),
   physiology: z.enum(["male", "female"]).nullable().default(null),
   activity: z.enum(["sedentary", "light", "moderate", "high"]).default("light"),
-  objective: z.enum(["lose", "maintain", "gain"]).default("maintain"),
+  objective: z.enum(["lose", "maintain", "gain", "recomp"]).default("maintain"),
   waterTarget: z.number().int().min(250).max(10000).default(2000),
   aiConsent: z.boolean().default(false),
   aiProviderConsent: z.boolean().default(false),
@@ -154,6 +159,16 @@ export const payloadSchemas = {
     date: dateSchema,
     weight: z.number().min(20).max(400),
   }),
+  body_measurements: z.object({
+    date: dateSchema,
+    chest: z.number().min(10).max(300).optional(),
+    waist: z.number().min(10).max(300).optional(),
+    hips: z.number().min(10).max(300).optional(),
+    neck: z.number().min(10).max(300).optional(),
+    arm: z.number().min(10).max(300).optional(),
+    thigh: z.number().min(10).max(300).optional(),
+    bodyFat: z.number().min(2).max(70).optional(),
+  }).strict().refine((d) => Object.keys(d).some((k) => k !== "date"), "at least one measurement"),
   workout_plans: z.object({
     programId:z.string().uuid().optional(),
     split:z.string().max(20).optional(),
@@ -214,6 +229,7 @@ export const emptyHealthData = (): HealthData => ({
   meals: [],
   water_logs: [],
   weight_logs: [],
+  body_measurements: [],
   workout_plans: [],
   workout_sessions: [],
 });

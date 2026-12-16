@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
-import { ArrowRight, Check, Sparkles, Target, Footprints, TrendingUp } from "lucide-react";
+import { ArrowRight, Check, Sparkles, Target, Footprints, TrendingUp, Dumbbell } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useHealthText } from "@/lib/health/i18n";
 import { ageOnDate, calculateGoal, goalForDate, localDate } from "@/lib/health/calculations";
@@ -52,6 +52,7 @@ export function ProfileJourney({profile, onChange, goals, onSave, busy}: {
       ["lose",h("ירידה מתונה במשקל", "Lose weight gradually"),h("צעדים קטנים, הרגלים שנשארים", "Small steps, lasting habits"),Footprints],
       ["maintain",h("לשמור ולהרגיש טוב", "Maintain & feel good"),h("איזון שמתאים לחיים שלך", "Balance that fits your life"),Target],
       ["gain",h("להתחזק ולבנות", "Get stronger & build"),h("לתמוך באימונים ובהתקדמות", "Fuel your training and progress"),TrendingUp],
+      ["recomp",h("ריקומפוזישן", "Recomposition"),h("לרדת בשומן ולבנות שריר במקביל", "Lose fat and build muscle together"),Dumbbell],
     ] as const).map(([key,title,subtitle,Icon])=><button key={key} aria-pressed={profile.objective===key} onClick={()=>patch({objective:key})} className={`journey-choice ${profile.objective===key?"selected":""}`}><span className="choice-icon"><Icon size={23}/></span><span className="flex-1"><strong>{title}</strong><small>{subtitle}</small></span>{profile.objective===key && <Check size={19}/>}</button>)}</div>}
     {step===1 && <div className="grid gap-5">
       <Field label={h("תאריך לידה", "Date of birth")} type="date" autoComplete="bday" max={today} value={profile.birthDate??""} onChange={e=>patch({birthDate:e.target.value||null,age:null})}/>

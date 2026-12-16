@@ -99,11 +99,17 @@ struct HChore: Identifiable, Equatable {
 
 struct HEvent: Identifiable, Equatable {
     let id: String; var title: String; var emoji: String?; var kind: String; var eventDate: String; var endDate: String?; var recurrence: String; var notes: String?
+    /// "HH:MM" (nil = all day), where, and the member ids taking part.
+    var startTime: String?; var endTime: String?; var location: String?; var participantIDs: [String] = []
     init?(_ j: JSONValue) {
         guard let id = j.str("id"), let title = j.str("title"), let date = j.str("event_date") else { return nil }
         self.id = id; self.title = title; emoji = j.str("emoji"); kind = j.str("kind") ?? "other"; eventDate = String(date.prefix(10)); endDate = j.str("end_date").map { String($0.prefix(10)) }
         recurrence = j.str("recurrence") ?? "none"; notes = j.str("notes")
+        startTime = j.str("start_time").map { String($0.prefix(5)) }; endTime = j.str("end_time").map { String($0.prefix(5)) }
+        location = j.str("location"); participantIDs = j.strings("participant_ids")
     }
+    /// "19:30–21:00", "19:30" or nil for an all-day event.
+    var timeText: String? { startTime.map { s in endTime.map { "\(s)–\($0)" } ?? s } }
     /// First occurrence on or after `from` (yearly events repeat on the same month/day; Feb 29 falls back to Feb 28).
     func nextOccurrence(from: Date, zone: TimeZone) -> Date? {
         guard let base = DateParsing.day(eventDate, zone: zone) else { return nil }

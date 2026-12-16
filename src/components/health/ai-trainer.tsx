@@ -81,7 +81,7 @@ export function AiTrainer({ date }: { date: string }) {
       if (list.includes(value))
         return { ...p, [key]: list.filter((x) => x !== value) };
       if (
-        (key === "focus" && list.length === 2) ||
+        (key === "focus" && list.length === 3) ||
         (key === "days" && list.length === 6)
       )
         return p;
@@ -314,8 +314,8 @@ export function AiTrainer({ date }: { date: string }) {
           <fieldset>
             <legend className="mb-2 text-sm font-medium">
               {h(
-                "שרירים בדגש · עד שניים",
-                "Muscle focus · up to two",
+                "שרירים בדגש · עד שלושה",
+                "Muscle focus · up to three",
               )}
             </legend>
             <div className="flex flex-wrap gap-2">

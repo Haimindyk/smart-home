@@ -37,6 +37,11 @@ type IcsItem = {
   recurrence: "none" | "yearly";
   notes: string | null;
   updatedAt: string;
+  /** "HH:MM" in the household's time zone; null = all-day. */
+  startTime?: string | null;
+  endTime?: string | null;
+  location?: string | null;
+  participants?: string[];
 };
 
 type FamilyEventRow = {
@@ -47,6 +52,10 @@ type FamilyEventRow = {
   end_date: string | null;
   recurrence: string;
   notes: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  location?: string | null;
+  participants?: string[] | null;
   updated_at: string;
 };
 
@@ -95,8 +104,28 @@ function toIsraelDateStr(iso: string): string {
   return new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Jerusalem" });
 }
 
+/** "2026-07-09" + "19:30" -> "20260709T193000" (a local time, sent with TZID). */
+function toIcsLocal(dateStr: string, time: string): string {
+  return `${toIcsDate(dateStr)}T${time.replace(":", "").slice(0, 4)}00`;
+}
+
+/** An hour after "HH:MM", on the same or the next day. */
+function hourLater(dateStr: string, time: string): { date: string; time: string } {
+  const [h, m] = time.split(":").map(Number);
+  if (h < 23) return { date: dateStr, time: `${String(h + 1).padStart(2, "0")}:${String(m).padStart(2, "0")}` };
+  const next = dayAfter(dateStr);
+  return { date: `${next.slice(0, 4)}-${next.slice(4, 6)}-${next.slice(6, 8)}`, time: `00:${String(m).padStart(2, "0")}` };
+}
+
+const TIMEZONE = [
+  "BEGIN:VTIMEZONE", "TZID:Asia/Jerusalem",
+  "BEGIN:STANDARD", "DTSTART:19701025T020000", "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU", "TZOFFSETFROM:+0300", "TZOFFSETTO:+0200", "TZNAME:IST", "END:STANDARD",
+  "BEGIN:DAYLIGHT", "DTSTART:19700327T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=23,24,25,26,27,28,29;BYDAY=FR", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0300", "TZNAME:IDT", "END:DAYLIGHT",
+  "END:VTIMEZONE",
+];
+
 function buildIcs(items: IcsItem[]): string {
-  const lines: string[] = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//K&H Family//Smart Home//HE", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:לוח שנה משפחתי"];
+  const lines: string[] = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//K&H Family//Smart Home//HE", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:לוח שנה משפחתי", ...TIMEZONE];
 
   for (const item of items) {
     const summary = item.emoji ? `${item.emoji} ${item.title}` : item.title;
@@ -104,11 +133,17 @@ function buildIcs(items: IcsItem[]): string {
       "BEGIN:VEVENT",
       `UID:${item.uid}`,
       `DTSTAMP:${toIcsTimestamp(new Date().toISOString())}`,
-      `DTSTART;VALUE=DATE:${toIcsDate(item.startDate)}`,
-      `DTEND;VALUE=DATE:${dayAfter(item.endDate)}`,
       `SUMMARY:${escapeIcsText(summary)}`
     );
-    if (item.notes) lines.push(`DESCRIPTION:${escapeIcsText(item.notes)}`);
+    if (item.startTime) {
+      const end = item.endTime ? { date: item.endDate, time: item.endTime } : hourLater(item.startDate, item.startTime);
+      lines.push(`DTSTART;TZID=Asia/Jerusalem:${toIcsLocal(item.startDate, item.startTime)}`, `DTEND;TZID=Asia/Jerusalem:${toIcsLocal(end.date, end.time)}`);
+    } else {
+      lines.push(`DTSTART;VALUE=DATE:${toIcsDate(item.startDate)}`, `DTEND;VALUE=DATE:${dayAfter(item.endDate)}`);
+    }
+    if (item.location) lines.push(`LOCATION:${escapeIcsText(item.location)}`);
+    const description = [item.participants?.length ? `משתתפים: ${item.participants.join(", ")}` : null, item.notes].filter(Boolean).join("\n");
+    if (description) lines.push(`DESCRIPTION:${escapeIcsText(description)}`);
     if (item.recurrence === "yearly") lines.push("RRULE:FREQ=YEARLY");
     lines.push(`LAST-MODIFIED:${toIcsTimestamp(item.updatedAt)}`, "END:VEVENT");
   }
@@ -153,6 +188,10 @@ Deno.serve(async (req) => {
       recurrence: e.recurrence === "yearly" ? "yearly" : "none",
       notes: e.notes,
       updatedAt: e.updated_at,
+      startTime: e.start_time ?? null,
+      endTime: e.start_time ? (e.end_time ?? null) : null,
+      location: e.location ?? null,
+      participants: e.participants ?? [],
     })),
     ...((tasks ?? []) as TaskDueRow[]).map((t): IcsItem => {
       const startDate = toIsraelDateStr(t.due_at);

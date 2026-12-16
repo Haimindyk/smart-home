@@ -31,6 +31,12 @@ final class WatchModel: ObservableObject {
     @Published private(set) var ticked: Set<String> = []
     /// Items added here, shown until the next load includes them.
     @Published private(set) var added: [WatchHousehold.Item] = []
+    /// Workout plans and recent sessions (the same rows the iPhone logs), for logging sets from the wrist.
+    @Published private(set) var plans: [HealthRow] = []
+    @Published private(set) var sessions: [HealthRow] = []
+    var activeSession: HealthRow? {
+        sessions.filter { $0.data["status"].stringValue == "active" }.max { ($0.data["startedAt"].stringValue ?? "") < ($1.data["startedAt"].stringValue ?? "") }
+    }
 
     private let backend: Backend?
     /// The App Review demo (the same 8-digit code as on the iPhone): sample pages kept on the watch, nothing sent.
@@ -88,7 +94,7 @@ final class WatchModel: ObservableObject {
         endSession()
     }
     private func endSession() {
-        demo = false; session = nil; summary = nil; household = nil; taskRows = []; ticked = []; added = []; pendingWater = 0; error = nil
+        demo = false; session = nil; summary = nil; household = nil; taskRows = []; plans = []; sessions = []; ticked = []; added = []; pendingWater = 0; error = nil
         try? FileManager.default.removeItem(at: cacheURL)
         phase = .signedOut
     }
@@ -123,8 +129,11 @@ final class WatchModel: ObservableObject {
             async let water = backend.rows(table: "water_logs", owner: owner, extra: [.init(name: "data->>date", value: "eq.\(today)")])
             async let goals = backend.rows(table: "nutrition_goals", owner: owner)
             async let workouts = backend.rows(table: "workout_sessions", owner: owner, extra: [.init(name: "data->>date", value: "gte.\(since)")])
+            async let planRows = backend.rows(table: "workout_plans", owner: owner)
             let (s, t, m, w, g, wo) = try await (sections, tasks, meals, water, goals, workouts)
+            let pl = (try? await planRows) ?? plans
             guard self.session?.owner == owner else { return }
+            sessions = wo; plans = pl.filter { $0.data["archived"].boolValue != true }
             timeZone = zone; taskRows = t
             let builtSummary = Self.summary(today: today, meals: m, water: w, goals: g, profile: profile)
             let builtHousehold = Self.household(sections: s, tasks: t, meals: m, goals: g, workouts: wo, today: today, me: session.member)
@@ -215,6 +224,51 @@ final class WatchModel: ObservableObject {
                 pendingWater = max(0, pendingWater - ml)
             } catch { pendingWater = max(0, pendingWater - ml); handle(error, message: "לא הצלחנו לשמור את המים.") }
         }
+    }
+
+    // MARK: Workouts from the wrist (same rows as the iPhone logger)
+
+    func startWorkout(_ plan: HealthRow) async -> HealthRow? {
+        guard let payload = LiveWorkout.startPayload(plan: plan, history: sessions, date: Self.dateKey(Date(), zone: timeZone), startedAt: Date()) else {
+            error = "בתוכנית הזו אין תרגילים."; return nil
+        }
+        if demo {
+            let row = HealthRow(id: UUID().uuidString.lowercased(), owner_user_id: "demo", data: payload, version: 1)
+            sessions.append(row); return row
+        }
+        guard let backend, let session else { return nil }
+        do {
+            let row = try await backend.save(table: "workout_sessions", owner: session.owner, payload: payload)
+            sessions.append(row); error = nil; return row
+        } catch { handle(error, message: "לא הצלחנו להתחיל את האימון."); return nil }
+    }
+    /// Saves a session; when the iPhone saved it meanwhile, merges with that copy (no tick is lost) and saves again.
+    func saveWorkout(_ row: HealthRow, data: JSONValue) async -> HealthRow? {
+        if demo {
+            let saved = HealthRow(id: row.id, owner_user_id: row.owner_user_id, data: data, version: row.version + 1)
+            if let i = sessions.firstIndex(where: { $0.id == row.id }) { sessions[i] = saved }
+            return saved
+        }
+        guard let backend, let session else { return nil }
+        var base = row, body = data
+        for attempt in 0..<3 {
+            do {
+                let saved = try await backend.save(table: "workout_sessions", owner: session.owner, payload: body, existing: base)
+                if let i = sessions.firstIndex(where: { $0.id == row.id }) { sessions[i] = saved }
+                error = nil; return saved
+            } catch BackendError.conflict where attempt < 2 {
+                guard let server = try? await backend.rows(table: "workout_sessions", owner: session.owner, extra: [.init(name: "id", value: "eq.\(row.id)")]).first else { break }
+                base = server; body = LiveWorkout.merge(local: body, server: server.data)
+            } catch { handle(error, message: "לא הצלחנו לשמור את הסט."); return nil }
+        }
+        error = "לא הצלחנו לשמור את הסט."; return nil
+    }
+    /// The server copy (sets ticked on the iPhone show up here).
+    func latestWorkout(_ id: String) async -> HealthRow? {
+        if demo { return sessions.first { $0.id == id } }
+        guard let backend, let session, let row = try? await backend.rows(table: "workout_sessions", owner: session.owner, extra: [.init(name: "id", value: "eq.\(id)")]).first else { return nil }
+        if let i = sessions.firstIndex(where: { $0.id == id }) { sessions[i] = row }
+        return row
     }
 
     // MARK: Building what the pages show
@@ -315,5 +369,8 @@ final class WatchModel: ObservableObject {
             meals: [.init(id: "m1", name: "שקשוקה", kind: "breakfast", kcal: 420, protein: 24), .init(id: "m2", name: "סלט עוף", kind: "lunch", kcal: 610, protein: 45)],
             protein: 69, proteinTarget: 130,
             workouts: [.init(id: "w1", name: "אימון A – חזה וגב", date: "2026-11-16", minutes: 52, sets: 18, active: false)], updatedAt: Date())
+        plans = [HealthRow(id: "c0000000-0000-4000-8000-000000000001", owner_user_id: "demo", data: .object(["name": .string("אימון A – חזה וגב"), "archived": .bool(false), "exercises": .array([
+            .object(["id": .string("d0000000-0000-4000-8000-000000000001"), "name": .string("לחיצת חזה במוט"), "kind": .string("strength"), "sets": .number(3), "reps": .number(8), "weight": .number(60), "rest": .number(90)]),
+            .object(["id": .string("d0000000-0000-4000-8000-000000000002"), "name": .string("חתירה בכבל"), "kind": .string("strength"), "sets": .number(3), "reps": .number(10), "weight": .number(45), "rest": .number(75)])])]), version: 1)]
     }
 }

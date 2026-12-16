@@ -64,10 +64,13 @@ export function calculateGoal(
     moderate: 1.55,
     high: 1.725,
   }[p.activity];
-  const multiplier = { lose: 0.9, maintain: 1, gain: 1.05 }[p.objective];
-  const kcal = Math.round(Math.max(bmr, bmr * activity * multiplier));
-  const protein = Math.round(p.weight * 1.6),
-    fat = Math.round((kcal * 0.25) / 9);
+  const rule = objectiveRules[p.objective] ?? objectiveRules.maintain;
+  const kcal = Math.round(Math.max(bmr, bmr * activity * rule.kcal));
+  // Protein and the fat floor follow lean mass: above a BMI of 30 they use the weight at a BMI of 27.
+  const bmi = p.weight / (p.height / 100) ** 2,
+    leanWeight = bmi > 30 ? 27 * (p.height / 100) ** 2 : p.weight;
+  const protein = Math.round(leanWeight * rule.proteinPerKg),
+    fat = Math.max(Math.round((kcal * rule.fatShare) / 9), Math.round(leanWeight * 0.6));
   return {
     date,
     kcal,
@@ -77,6 +80,20 @@ export function calculateGoal(
     method: "calculated",
   };
 }
+/**
+ * What each objective means for the daily targets (same table in the iOS GoalCalculator):
+ * - lose: a moderate 15% deficit with high protein (2 g/kg) to keep muscle while losing fat.
+ * - maintain: maintenance calories, 1.6 g/kg protein, 30% of energy from fat.
+ * - gain: a 10% surplus for building muscle, 1.8 g/kg protein, the extra energy mostly from carbs for training.
+ * - recomp (lose fat and build muscle at once): a small 5% deficit with the highest protein (2.2 g/kg); it works with
+ *   progressive strength training, which the AI coach plans for this objective.
+ */
+export const objectiveRules: Record<string, { kcal: number; proteinPerKg: number; fatShare: number }> = {
+  lose: { kcal: 0.85, proteinPerKg: 2.0, fatShare: 0.25 },
+  maintain: { kcal: 1, proteinPerKg: 1.6, fatShare: 0.3 },
+  gain: { kcal: 1.1, proteinPerKg: 1.8, fatShare: 0.25 },
+  recomp: { kcal: 0.95, proteinPerKg: 2.2, fatShare: 0.25 },
+};
 /** Resting energy (Mifflin-St Jeor) for an adult profile on `date`, or null while the profile is incomplete. */
 export function restingKcal(p: Partial<HealthProfile> | null | undefined, date: string) {
   if (!p) return null;

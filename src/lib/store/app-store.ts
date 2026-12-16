@@ -154,6 +154,10 @@ type AppState = {
     recurrence: FamilyEvent["recurrence"];
     emoji?: string | null;
     notes?: string | null;
+    startTime?: string | null;
+    endTime?: string | null;
+    location?: string | null;
+    participantIds?: string[];
     createdBy: string | null;
   }) => Promise<string>;
   updateFamilyEvent: (id: string, patch: Partial<FamilyEvent>) => Promise<void>;
@@ -913,6 +917,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     recurrence,
     emoji,
     notes,
+    startTime,
+    endTime,
+    location,
+    participantIds,
     createdBy,
   }) => {
     const id = crypto.randomUUID();
@@ -927,6 +935,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       end_date: endDate ?? null,
       recurrence,
       notes: notes ?? null,
+      start_time: startTime ?? null,
+      end_time: startTime ? (endTime ?? null) : null,
+      location: location ?? null,
+      participant_ids: participantIds ?? [],
       last_notified_on: null,
       deleted_at: null,
       created_by: createdBy,
@@ -949,6 +961,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           end_date: optimistic.end_date,
           recurrence,
           notes: optimistic.notes,
+          start_time: optimistic.start_time,
+          end_time: optimistic.end_time,
+          location: optimistic.location,
+          participant_ids: optimistic.participant_ids,
           created_by: createdBy,
         },
       },

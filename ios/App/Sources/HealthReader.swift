@@ -63,7 +63,8 @@ final class HealthReader {
             return AppleWorkout(id: workout.uuid, name: Self.name(workout.workoutActivityType), activityType: workout.workoutActivityType.rawValue,
                                 sourceName: workout.sourceRevision.source.name, start: workout.startDate, end: workout.endDate, duration: workout.duration,
                                 energyKcal: workout.statistics(for: energy)?.sumQuantity()?.doubleValue(for: .kilocalorie()),
-                                distanceMeters: workout.statistics(for: distanceType)?.sumQuantity()?.doubleValue(for: .meter()))
+                                distanceMeters: workout.statistics(for: distanceType)?.sumQuantity()?.doubleValue(for: .meter()),
+                                linkedSessionID: workout.metadata?[LiveWorkout.sessionMetadataKey] as? String)
         }
     }
     func todaySteps() async throws -> Double? {

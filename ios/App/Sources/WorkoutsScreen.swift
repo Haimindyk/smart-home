@@ -76,7 +76,7 @@ struct WorkoutsScreen: View {
                                 Text(statusName(workout.data["status"].stringValue)).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
                             }.wellnessCard()
                         }.buttonStyle(PressableStyle()).accessibilityIdentifier("workout-\(workout.id)")
-                        .contextMenu { if workout.data["appleHealth"] != .null { Button(role: .destructive) { toRemove = workout } label: { Label("הסרה מהיומן", systemImage: "trash") } } }
+                        .contextMenu { if workout.data["appleHealth"] != .null && workout.data["exercises"].arrayValue.isEmpty { Button(role: .destructive) { toRemove = workout } label: { Label("הסרה מהיומן", systemImage: "trash") } } }
                     }
                 }.padding(16).padding(.bottom, 110)  // clear of the floating tab bar and add button
             }.wellnessScreen().safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }.toolbar(.hidden, for: .navigationBar)
@@ -96,13 +96,16 @@ struct WorkoutsScreen: View {
 
 private struct PlanDetail: View {
     @EnvironmentObject private var store: AppStore
-    let plan: HealthRow
+    let initial: HealthRow
+    init(plan: HealthRow) { initial = plan }
+    private var plan: HealthRow { store.plans.first { $0.id == initial.id } ?? initial }
     @State private var started: HealthRow?
     @State private var demo: (name: String, demo: ExerciseDemo)?
+    @State private var swapIndex: Int?
     var body: some View {
         List {
             Section { Button { Task { started = await store.startWorkout(from: plan) } } label: { Label("התחל אימון", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(PrimaryButton()).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).disabled(store.busy).accessibilityIdentifier("start-workout") }
-            ForEach(Array(plan.data["exercises"].arrayValue.enumerated()), id: \.offset) { _, exercise in
+            ForEach(Array(plan.data["exercises"].arrayValue.enumerated()), id: \.offset) { index, exercise in
                 let found = ExerciseDemos.resolve(name: exercise["name"].stringValue ?? "", catalogId: exercise["catalogId"].stringValue)
                 Button { if let found { demo = (exercise["name"].stringValue ?? "תרגיל", found) } } label: {
                     HStack(spacing: 12) {
@@ -118,9 +121,19 @@ private struct PlanDetail: View {
                         if found != nil { Image(systemName: "play.rectangle").foregroundStyle(Color.wellnessSecondary) }
                     }.padding(.vertical, 6)
                 }.buttonStyle(.plain).accessibilityHint(found == nil ? "" : "מציג הדגמה").accessibilityIdentifier(found == nil ? "" : "demo-\(found!.id)")
+                .swipeActions(edge: .leading) { Button { swapIndex = index } label: { Label("החלפה", systemImage: "arrow.left.arrow.right") }.tint(Color.wellnessPrimary) }
+                .contextMenu { Button { swapIndex = index } label: { Label("החלפת תרגיל", systemImage: "arrow.left.arrow.right") } }
             }
         }.listStyle(.insetGrouped).wellnessList().navigationTitle(plan.data["name"].stringValue ?? "תוכנית").navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(item: $started) { ActiveWorkoutView(row: $0).environmentObject(store) }
+            .sheet(isPresented: Binding(get: { swapIndex != nil }, set: { if !$0 { swapIndex = nil } })) {
+                if let index = swapIndex {
+                    let list = plan.data["exercises"].arrayValue, e = list.indices.contains(index) ? list[index] : .null
+                    let catalogId = e["catalogId"].stringValue
+                    let muscle = ExerciseCatalog.all.first { $0.id == catalogId }?.muscle ?? (ExerciseCatalog.muscleLabels.first { $0.value == e["muscle"].stringValue }?.key ?? e["muscle"].stringValue ?? "")
+                    SwapExerciseSheet(muscle: muscle, current: catalogId, exclude: Set(list.compactMap { $0["catalogId"].stringValue })) { picked in Task { _ = await store.swapPlanExercise(plan, index: index, with: picked) } }.presentationDragIndicator(.visible)
+                }
+            }
             .sheet(item: Binding(get: { demo.map { DemoItem(name: $0.name, demo: $0.demo) } }, set: { if $0 == nil { demo = nil } })) { ExerciseDemoSheet(name: $0.name, demo: $0.demo) }
     }
 }
@@ -160,7 +173,8 @@ private struct WorkoutDetail: View {
                     }
                 }
             }
-            if workout.data["appleHealth"] != .null {
+            // Only a workout that came from Apple Health alone can be removed; one with logged sets keeps them.
+            if workout.data["appleHealth"] != .null && workout.data["exercises"].arrayValue.isEmpty {
                 Section {
                     Button("הסרת האימון מהיומן", role: .destructive) { confirmDelete = true }.disabled(store.busy)
                 } footer: { Text("האימון המקורי ב־Apple Health יישאר במכשיר, ולא ייובא שוב אוטומטית.") }

@@ -239,12 +239,14 @@ struct RefusedWritesBanner: View {
 /// so the caller can ask "delete?" and a cancel leaves the card exactly where it was.
 struct SwipeToConfirmDelete: ViewModifier {
     var slideOut = false
+    /// Only a left-to-right swipe (finger moving right on screen), and only a long, deliberate one.
+    var rightOnly = false
     let onConfirm: () -> Void
     @State private var offset: CGFloat = 0
     @State private var armed = false
     /// The drag reports screen direction, but in right-to-left layout SwiftUI mirrors `offset`; undo that so the card follows the finger.
     @Environment(\.layoutDirection) private var direction
-    private let threshold: CGFloat = 96
+    private var threshold: CGFloat { rightOnly ? 150 : 96 }
     func body(content: Content) -> some View {
         content
             .offset(x: direction == .rightToLeft ? -offset : offset)
@@ -260,9 +262,10 @@ struct SwipeToConfirmDelete: ViewModifier {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 18)
                     .onChanged { value in
-                        guard abs(value.translation.width) > abs(value.translation.height) * 1.3 else { return }
+                        guard abs(value.translation.width) > abs(value.translation.height) * (rightOnly ? 2 : 1.3) else { return }
                         SwipeGuard.mark()
-                        offset = max(-170, min(170, value.translation.width))
+                        if rightOnly && value.translation.width <= 0 { if offset != 0 { offset = 0; armed = false }; return }
+                        offset = max(-170, min(rightOnly ? 220 : 170, value.translation.width))
                         let now = abs(offset) >= threshold
                         if now != armed { armed = now }
                     }
@@ -284,4 +287,4 @@ struct SwipeToConfirmDelete: ViewModifier {
             .accessibilityAction(named: "מחיקה", onConfirm)
     }
 }
-extension View { func swipeToConfirmDelete(slideOut: Bool = false, _ onConfirm: @escaping () -> Void) -> some View { modifier(SwipeToConfirmDelete(slideOut: slideOut, onConfirm: onConfirm)) } }
+extension View { func swipeToConfirmDelete(slideOut: Bool = false, rightOnly: Bool = false, _ onConfirm: @escaping () -> Void) -> some View { modifier(SwipeToConfirmDelete(slideOut: slideOut, rightOnly: rightOnly, onConfirm: onConfirm)) } }

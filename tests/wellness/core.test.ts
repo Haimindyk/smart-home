@@ -238,10 +238,11 @@ describe("food and identity validation", () => {
     expect(adult({ birthDate: "2008-11-03" }, "2026-11-03")).toBe(true);
     expect(adult({ birthDate: "2000-02-31" }, "2026-11-03")).toBe(false);
   });
-  it("rejects duplicate training days and more than two muscle priorities", () => {
+  it("rejects duplicate training days and more than three muscle priorities", () => {
     expect(() => parsePreferences({ ...prefs, days: [0, 0] })).toThrow();
+    expect(parsePreferences({ ...prefs, focus: ["legs", "back", "core"] }).focus).toHaveLength(3);
     expect(() =>
-      parsePreferences({ ...prefs, focus: ["legs", "back", "core"] }),
+      parsePreferences({ ...prefs, focus: ["legs", "back", "core", "chest"] }),
     ).toThrow();
   });
   it("parses fenced JSON but never executes model text", () => {

@@ -130,14 +130,14 @@ struct MealCameraScreen: View {
                 if camera.hasUltraWide { zoomPicker.padding(.bottom, 14) }
                 bottomBar.padding(.bottom, 18)
             }.padding(.horizontal, 16)
-            if let phase = center.phase { analysisOverlay(phase) }
+            if let phase = center.phase, !center.isCorrection { analysisOverlay(phase) }
         }
         .statusBarHidden(false).preferredColorScheme(.dark)
         .environment(\.layoutDirection, .rightToLeft)
         .onAppear { camera.start() }
         .onDisappear { camera.stop() }
         .onChange(of: center.phase) { _, phase in
-            if phase == .ready { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { center.openResult() } }
+            if phase == .ready, !center.isCorrection { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { center.openResult() } }
         }
         .onChange(of: photoItem) { _, item in Task { await loadFromGallery(item) } }
         .sheet(isPresented: $showMore) { AddMealSheet().environmentObject(store).presentationDragIndicator(.visible) }
@@ -237,7 +237,7 @@ struct MealCameraScreen: View {
     }
     /// The AI estimate needs an adult profile and the one-time consent.
     private func gate() -> Bool {
-        if center.isBusy { return false }
+        if center.isBusy { if center.isCorrection { store.reportError("תיקון ארוחה עדיין רץ. אפשר לצלם בעוד רגע.") }; return false }
         guard store.aiEligible else { store.reportError("ה־AI זמין מגיל 18. השלם תאריך לידה בפרופיל."); return false }
         guard store.aiConsented else { showConsent = true; return false }
         return true

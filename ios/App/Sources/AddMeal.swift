@@ -51,9 +51,13 @@ struct AddMealSheet: View {
                             Text("ארוחות מועדפות").sectionTitle()
                             ForEach(store.favoriteMeals.prefix(8)) { meal in Button { Task { if await store.relogMeal(meal, kind: currentKind()) { dismiss() } } } label: { RecentRow(meal: meal) }.buttonStyle(PressableStyle()) }
                         }
-                        if !store.personalFoods.isEmpty {
-                            Text("המועדפים שלי").sectionTitle()
-                            ForEach(store.personalFoods.prefix(12)) { row in Button { picked = FoodChoice(food: row.data) } label: { FoodRow(food: row.data) }.buttonStyle(PressableStyle()) }
+                        if !store.favoriteFoods.isEmpty {
+                            Text("פריטים מועדפים").sectionTitle()
+                            ForEach(store.favoriteFoods.prefix(20)) { row in Button { picked = FoodChoice(food: row.data) } label: { FoodRow(food: row.data, favorite: true) }.buttonStyle(PressableStyle()) }
+                        }
+                        if !store.savedProducts.isEmpty {
+                            Text("מוצרים שסרקתי").sectionTitle()
+                            ForEach(store.savedProducts.prefix(12)) { row in Button { picked = FoodChoice(food: row.data) } label: { FoodRow(food: row.data) }.buttonStyle(PressableStyle()) }
                         }
                         if !store.recentMeals.isEmpty { Text("אחרונים").sectionTitle() }
                         ForEach(store.recentMeals) { meal in
@@ -124,13 +128,24 @@ private struct RecentRow: View {
 }
 
 private struct FoodRow: View {
+    @EnvironmentObject private var store: AppStore
     let food: JSONValue
+    var favorite = false
     var body: some View {
         let per = food["per100"]
+        // A search or scan result picks up the photo saved with the same product.
+        let photo = food["imagePath"].stringValue ?? store.personalRow(for: food)?.data["imagePath"].stringValue
         HStack(spacing: 14) {
-            Image(systemName: "plus").font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessOnPrimary).frame(width: 40, height: 40).background(Color.wellnessPrimary, in: Circle())
+            if let photo {
+                PrivateFoodPhoto(path: photo).frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).accessibilityHidden(true)
+            } else {
+                Image(systemName: "plus").font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessOnPrimary).frame(width: 40, height: 40).background(Color.wellnessPrimary, in: Circle())
+            }
             VStack(alignment: .leading, spacing: 5) {
-                Text(food["name"].stringValue ?? "מוצר").font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk).lineLimit(2).multilineTextAlignment(.leading)
+                HStack(spacing: 6) {
+                    if favorite { Image(systemName: "star.fill").font(.hb(.caption)).foregroundStyle(Color.kcalAmber).accessibilityLabel("מועדף") }
+                    Text(food["name"].stringValue ?? "מוצר").font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk).lineLimit(2).multilineTextAlignment(.leading)
+                }
                 Text("חלבון \(fmt(per["protein"])) ג׳ · פחמימות \(fmt(per["carbs"])) ג׳ · שומן \(fmt(per["fat"])) ג׳").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 1) { Text(fmt(per["kcal"])).font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk); Text("קק״ל ל־100").font(.hb(.caption2)).foregroundStyle(Color.wellnessSecondary) }
@@ -142,8 +157,9 @@ private struct FoodRow: View {
 private struct PortionSheet: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    let food: JSONValue
+    @State private var food: JSONValue
     let onSaved: () -> Void
+    init(food: JSONValue, onSaved: @escaping () -> Void) { _food = State(initialValue: food); self.onSaved = onSaved }
     @State private var quantity: Double = 100
     @ScaledMetric(relativeTo: .largeTitle) private var bigNumber: CGFloat = 44
     @State private var kind = "snack"
@@ -151,12 +167,18 @@ private struct PortionSheet: View {
     /// The whole package (a 330 ml bottle), when the product data lists it.
     private var unitSize: Double? { food["unitWeight"]["low"].doubleValue.flatMap { $0 > 0 ? $0 : nil } }
     private var servingSize: Double? { food["servingSize"].doubleValue.flatMap { $0 > 0 ? $0 : nil } }
+    /// The star belongs to the library entry, not to the logged meal.
+    private var mealFood: JSONValue { guard case .object(var fields) = food else { return food }; fields.removeValue(forKey: "favorite"); return .object(fields) }
     private func amount(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1))) }
     private func total(_ key: String) -> Double { (food["per100"][key].doubleValue ?? 0) * quantity / 100 }
     var body: some View {
         NavigationStack {
             ScrollView { VStack(spacing: 20) {
-                Text(food["name"].stringValue ?? "מוצר").font(.hb(.title2, .bold)).multilineTextAlignment(.center)
+                if food["barcode"].stringValue != nil { ProductPhotoCard(food: $food) }
+                HStack(alignment: .top, spacing: 12) {
+                    Text(food["name"].stringValue ?? "מוצר").font(.hb(.title2, .bold)).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                    FoodFavoriteButton(food: food)
+                }
                 HStack(spacing: 10) {
                     macro("קק״ל", total("kcal"), Color.wellnessInk); macro("חלבון", total("protein"), .proteinBlue)
                     macro("פחמימות", total("carbs"), .carbsGold); macro("שומן", total("fat"), .fatCoral)
@@ -184,13 +206,14 @@ private struct PortionSheet: View {
                 Picker("ארוחה", selection: $kind) {
                     Text("בוקר").tag("breakfast"); Text("צהריים").tag("lunch"); Text("ערב").tag("dinner"); Text("נשנוש").tag("snack")
                 }.pickerStyle(.segmented)
-                Button { Task { if await store.saveMeal(kind: kind, name: food["name"].stringValue ?? "", food: food, quantity: quantity) { dismiss(); onSaved() } } } label: {
+                Button { Task { if await store.saveMeal(kind: kind, name: food["name"].stringValue ?? "", food: mealFood, quantity: quantity) { dismiss(); onSaved() } } } label: {
                     if store.busy { ProgressView().tint(Color.wellnessOnPrimary) } else { Label("הוסף לארוחה", systemImage: "plus.circle") }
                 }.buttonStyle(PrimaryButton())
             }.padding(20) }
             .wellnessScreen().navigationTitle("פרטי מוצר").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("חזרה") { dismiss() } } }
             .onAppear {
+                food = store.savedFood(food)
                 quantity = unitSize ?? servingSize ?? 100
                 let hour = Calendar.current.component(.hour, from: Date())
                 kind = hour < 11 ? "breakfast" : hour < 16 ? "lunch" : hour < 21 ? "dinner" : "snack"

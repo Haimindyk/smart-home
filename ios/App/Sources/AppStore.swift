@@ -17,6 +17,8 @@ final class AppStore: ObservableObject {
     @Published private(set) var meals: [HealthRow] = []
     /// The meal that was just removed; shown with an Undo button for a few seconds.
     @Published var undoableMeal: HealthRow?
+    /// Meals whose delete request is still in flight (an undo waits for it).
+    private var deletingMeals: Set<String> = []
     /// Opt-in contribution of corrected meals to improve the recognition model (server policy wellness-training-v1).
     @Published private(set) var trainingEnabled = false
     @Published private(set) var trainingCount = 0
@@ -30,6 +32,7 @@ final class AppStore: ObservableObject {
     private var profileRow: HealthRow?
     @Published private(set) var waterLogs: [HealthRow] = []
     @Published private(set) var weightLogs: [HealthRow] = []
+    @Published private(set) var bodyMeasurements: [HealthRow] = []
     @Published private(set) var candidates: [AppleWorkout] = []
     @Published private(set) var steps: Double?
     /// Apple Health daily summaries ("yyyy-MM-dd" → metric → value), last 30 days, for the activity screen.
@@ -192,13 +195,15 @@ final class AppStore: ObservableObject {
             async let wt = backend.rows(table: "weight_logs", owner: owner)
             async let pf = backend.rows(table: "personal_foods", owner: owner)
             async let rc = backend.rows(table: "recipes", owner: owner)
+            async let bm = backend.rows(table: "body_measurements", owner: owner)
             let snapshot = try await (m, g, p, w, h)
             let extras = try await (wl, wt)
             let library = try await (pf, rc)
+            let measured = (try? await bm) ?? bodyMeasurements
             guard request == revision, session?.owner == owner else { return }
             diaryLoaded = true
             meals = snapshot.0; goals = snapshot.1; plans = snapshot.2; workouts = snapshot.3; profile = snapshot.4.first?.data ?? .null; profileRow = snapshot.4.first
-            waterLogs = extras.0; weightLogs = extras.1; personalFoods = library.0; recipes = library.1
+            waterLogs = extras.0; weightLogs = extras.1; personalFoods = library.0; recipes = library.1; bodyMeasurements = measured
             // Activity synced earlier (this or another phone) shows even before Health is read again.
             if let synced = try? await backend.dailyMetrics(owner: owner), session?.owner == owner {
                 dailyMetrics = synced.merging(dailyMetrics) { server, local in server.merging(local) { _, fresh in fresh } }
@@ -295,6 +300,9 @@ final class AppStore: ObservableObject {
         do {
             for workout in chosen {
                 guard session?.owner == owner, request == healthRevision else { throw BackendError.sessionChanged }
+                if try await attachToSession(workout, owner: owner, backend: backend) {
+                    saved.insert(workout.id); dismissedWorkoutIDs.remove(workout.id.uuidString.lowercased()); continue
+                }
                 let payload = try workout.payload(timeZone: zone)
                 let id = try HealthReader.rowID(workout, owner: owner)
                 try await backend.insertImportedWorkout(id: id, owner: owner, payload: payload)
@@ -323,7 +331,7 @@ final class AppStore: ObservableObject {
     func logout() async {
         if let token = PushManager.shared.deviceToken, let owner = session?.owner { try? await backend?.unregisterPushDevice(token: token, owner: owner) }
         revision += 1; healthRevision += 1
-        session = nil; meals = []; goals = []; plans = []; workouts = []; profile = .null; profileRow = nil; waterLogs = []; weightLogs = []
+        session = nil; meals = []; goals = []; plans = []; workouts = []; profile = .null; profileRow = nil; waterLogs = []; weightLogs = []; bodyMeasurements = []
         candidates = []; selection = []; dismissedSyncedFor = nil; lastAutoImportCheck = nil; steps = nil; burnedKcal = nil; healthLoaded = false; diaryLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
         busy = false; loading = false; phase = .signingOut
         await backend?.signOut()
@@ -368,12 +376,26 @@ final class AppStore: ObservableObject {
         for workout in fresh {
             guard session?.owner == owner, let payload = try? workout.payload(timeZone: zone), let id = try? HealthReader.rowID(workout, owner: owner) else { continue }
             // A failure (offline, server busy) is retried quietly on the next check.
-            do { try await backend.insertImportedWorkout(id: id, owner: owner, payload: payload); saved.insert(workout.id) } catch { break }
+            do {
+                if try await attachToSession(workout, owner: owner, backend: backend) { saved.insert(workout.id); continue }
+                try await backend.insertImportedWorkout(id: id, owner: owner, payload: payload); saved.insert(workout.id)
+            } catch { break }
         }
         guard session?.owner == owner, !saved.isEmpty else { return }
         candidates.removeAll { saved.contains($0.id) }; selection.subtract(saved)
         importMessage = saved.count == 1 ? "אימון חדש נוסף מ־Apple Health" : "\(saved.count) אימונים חדשים נוספו מ־Apple Health"
         await refresh()
+    }
+    /// An Apple Health workout recorded during a logged session (the Workout app, or this app's watch workout) is
+    /// attached to that session, so one workout has the sets and the heart-rate/energy data. False when none matches.
+    private func attachToSession(_ workout: AppleWorkout, owner: String, backend: Backend) async throws -> Bool {
+        guard let match = LiveWorkout.matchSession(start: workout.start, end: workout.end, linkedID: workout.linkedSessionID, sessions: workouts),
+              case .object(var fields) = match.data else { return false }
+        fields["appleHealth"] = LiveWorkout.appleHealth(uuid: workout.id, sourceName: workout.sourceName, activityType: workout.activityType,
+                                                        duration: workout.duration, energyKcal: workout.energyKcal, distanceMeters: workout.distanceMeters)
+        let saved = try await backend.save(table: "workout_sessions", owner: owner, payload: .object(fields), existing: match)
+        if session?.owner == owner, let index = workouts.firstIndex(where: { $0.id == saved.id }) { workouts[index] = saved }
+        return true
     }
     /// Workouts removed on another device are soft-deleted rows on the server: read them once per session so they stay removed here too.
     private func syncDismissedWorkouts(owner: String, backend: Backend) async {
@@ -439,8 +461,30 @@ final class AppStore: ObservableObject {
         guard !loggingWeight else { return false }; loggingWeight = true; defer { loggingWeight = false } // a double tap must not log it twice
         let date = dateKey
         return await write("לא הצלחנו לשמור את המשקל.") { backend, owner in
-            let row = try await backend.save(table: "weight_logs", owner: owner, payload: .object(["date": .string(date), "weight": .number((kg * 10).rounded() / 10)]))
-            if session?.owner == owner { weightLogs.append(row) }
+            // One weigh-in a day: a second one today replaces the first.
+            let existing = weightLogs.first { $0.data["date"].stringValue == date }
+            let row = try await backend.save(table: "weight_logs", owner: owner, payload: .object(["date": .string(date), "weight": .number((kg * 10).rounded() / 10)]), existing: existing)
+            if session?.owner == owner { weightLogs.removeAll { $0.id == row.id }; weightLogs.append(row) }
+        }
+    }
+    /// Body measurements in cm (bodyFat in %), one row a day: saving the same day again merges into it.
+    static let measurementKinds: [(key: String, title: String, unit: String)] = [("waist", "בטן", "ס״מ"), ("chest", "חזה", "ס״מ"), ("hips", "ירכיים/אגן", "ס״מ"), ("arm", "זרוע", "ס״מ"), ("thigh", "ירך", "ס״מ"), ("neck", "צוואר", "ס״מ"), ("bodyFat", "אחוז שומן", "%")]
+    func saveMeasurements(date: String, values: [String: Double]) async -> Bool {
+        let clean = values.filter { key, value in value.isFinite && (key == "bodyFat" ? (2...70).contains(value) : (10...300).contains(value)) }
+        guard !clean.isEmpty, clean.count == values.count else { error = "המידות חייבות להיות בין 10 ל־300 ס״מ ואחוז השומן בין 2 ל־70."; return false }
+        return await write("לא הצלחנו לשמור את המדידות.") { backend, owner in
+            let existing = bodyMeasurements.first { $0.data["date"].stringValue == date }
+            var fields = existing?.data.objectValue ?? [:]
+            fields["date"] = .string(date)
+            for (key, value) in clean { fields[key] = .number((value * 10).rounded() / 10) }
+            let row = try await backend.save(table: "body_measurements", owner: owner, payload: .object(fields), existing: existing)
+            if session?.owner == owner { bodyMeasurements.removeAll { $0.id == row.id }; bodyMeasurements.append(row) }
+        }
+    }
+    func deleteMeasurement(_ row: HealthRow) async {
+        _ = await write("לא הצלחנו למחוק את המדידה.") { backend, owner in
+            try await backend.softDelete(table: "body_measurements", row: row, owner: owner)
+            if session?.owner == owner { bodyMeasurements.removeAll { $0.id == row.id } }
         }
     }
     func searchFoods(query: String, barcode: String? = nil) async -> [JSONValue]? {
@@ -564,6 +608,68 @@ final class AppStore: ObservableObject {
         guard let owner = session?.owner, let backend else { return }
         if let row = try? await backend.save(table: "personal_foods", owner: owner, payload: food), session?.owner == owner { personalFoods.append(row) }
     }
+    /// The saved product for this food: by barcode, else by the food's own id, else by name.
+    func personalRow(for food: JSONValue) -> HealthRow? {
+        if let barcode = food["barcode"].stringValue { return personalFoods.first { $0.data["barcode"].stringValue == barcode } }
+        if let id = food["id"].stringValue, let row = personalFoods.first(where: { $0.data["id"].stringValue == id }) { return row }
+        guard let name = food["name"].stringValue, !name.isEmpty else { return nil }
+        return personalFoods.first { $0.data["name"].stringValue == name && $0.data["basis"].stringValue == food["basis"].stringValue }
+    }
+    func isFavoriteFood(_ food: JSONValue) -> Bool { personalRow(for: food)?.data["favorite"].boolValue == true }
+    /// Favorite foods first (newest first), then the other saved products.
+    var favoriteFoods: [HealthRow] { Array(personalFoods.filter { $0.data["favorite"].boolValue == true }.reversed()) }
+    var savedProducts: [HealthRow] { Array(personalFoods.filter { $0.data["favorite"].boolValue != true }.reversed()) }
+    /// The food as saved in the library (with its photo), or the food itself when it was never saved. Only a match by
+    /// barcode or id takes the library's values; a food that only shares a name (another source's "chicken breast")
+    /// keeps its own nutrition and gets just the photo and the star.
+    func savedFood(_ food: JSONValue) -> JSONValue {
+        guard let row = personalRow(for: food), case .object(var fields) = row.data else { return food }
+        let sameItem = food["barcode"].stringValue != nil || (food["id"].stringValue != nil && row.data["id"].stringValue == food["id"].stringValue)
+        guard sameItem else {
+            guard case .object(var own) = food else { return food }
+            for key in ["imagePath", "favorite"] where own[key] == nil { own[key] = fields[key] }
+            return .object(own.filter { $0.value != .null })
+        }
+        if case .object(let fresh) = food { for (key, value) in fresh where fields[key] == nil { fields[key] = value } }
+        return .object(fields)
+    }
+    /// Stars or unstars a food item. A starred food is kept in the personal library; unstarring a food that was saved
+    /// only because it was starred (marked `savedBy: favorite`) removes it again. Anything else stays, without the star.
+    func setFoodFavorite(_ food: JSONValue, _ on: Bool) async -> Bool {
+        let existing = personalRow(for: food)
+        if let existing, case .object(var fields) = existing.data {
+            if !on, existing.data["savedBy"].stringValue == "favorite", existing.data["barcode"].stringValue == nil, existing.data["imagePath"].stringValue == nil { return await removePersonalFood(existing) }
+            if on { fields["favorite"] = .bool(true) } else { fields.removeValue(forKey: "favorite") }
+            let payload = JSONValue.object(fields)
+            return await write("לא הצלחנו לעדכן את המועדפים.") { backend, owner in
+                let saved = try await backend.save(table: "personal_foods", owner: owner, payload: payload, existing: existing)
+                if session?.owner == owner, let i = personalFoods.firstIndex(where: { $0.id == existing.id }) { personalFoods[i] = saved }
+            }
+        }
+        guard on, case .object(var fields) = food else { return !on }
+        fields["favorite"] = .bool(true); fields["savedBy"] = .string("favorite")
+        if fields["id"]?.stringValue == nil { fields["id"] = .string(UUID().uuidString.lowercased()) }
+        let payload = JSONValue.object(fields)
+        return await write("לא הצלחנו לשמור במועדפים.") { backend, owner in
+            let row = try await backend.save(table: "personal_foods", owner: owner, payload: payload)
+            if session?.owner == owner { personalFoods.append(row) }
+        }
+    }
+    /// Saves a photo of a scanned product. It is kept with the product in the personal library, so the next scan of the
+    /// same barcode shows it. Returns the food with its new `imagePath`.
+    func setProductPhoto(_ food: JSONValue, jpeg: Data) async -> JSONValue? {
+        guard food["barcode"].stringValue != nil, case .object(var fields) = savedFood(food) else { return nil }
+        if fields["id"]?.stringValue == nil { fields["id"] = .string(UUID().uuidString.lowercased()) }
+        guard let owner = session?.owner, let backend else { return nil }
+        do {
+            fields["imagePath"] = .string(try await backend.uploadImage(jpeg, owner: owner))
+            let payload = JSONValue.object(fields), existing = personalRow(for: food)
+            let saved = try await backend.save(table: "personal_foods", owner: owner, payload: payload, existing: existing)
+            guard session?.owner == owner else { return nil }
+            if let existing, let i = personalFoods.firstIndex(where: { $0.id == existing.id }) { personalFoods[i] = saved } else { personalFoods.append(saved) }
+            return payload
+        } catch { if session?.owner == owner { self.error = "לא הצלחנו לשמור את התמונה. נסה שוב." }; return nil }
+    }
     func removePersonalFood(_ row: HealthRow) async -> Bool {
         await write("לא הצלחנו להסיר מהספרייה.") { backend, owner in
             try await backend.softDelete(table: "personal_foods", row: row, owner: owner)
@@ -624,9 +730,61 @@ final class AppStore: ObservableObject {
         var minutes = 45
         var focus: [String] = []
         var equipment: Set<String> = ["bodyweight", "dumbbell", "machine", "cable"]
+        /// The trainee's own split: which muscle groups each template (A, B, C…) trains. Empty = the coach decides.
+        var dayMuscles: [[String]] = []
+        /// Exercises the trainee wants in the program, and ones that do not suit them.
+        var include: [String] = []
+        var avoid: [String] = []
+        /// Where they train: "gym" (all equipment), "home" (body weight plus what they have), or "custom".
+        var location = "gym" { didSet { applyLocation() } }
+        static let allEquipment: Set<String> = ["bodyweight", "dumbbell", "barbell", "machine", "cable", "pullup"]
+        static let homeEquipment: [String] = ["dumbbell", "pullup", "barbell"]
+        init() { equipment = Self.allEquipment }
+        mutating func applyLocation() {
+            switch location {
+            case "gym": equipment = Self.allEquipment
+            case "home": equipment = equipment.intersection(Self.homeEquipment).union(["bodyweight"])
+            default: break
+            }
+        }
+        /// The preferences saved in the profile last time, so the form opens with them.
+        init(saved v: JSONValue) {
+            guard case .object = v else { return }
+            if let x = v["goal"].stringValue { goal = x }
+            if let x = v["experience"].stringValue { experience = x }
+            if let x = v["split"].stringValue, x != "custom" || !v["days"].arrayValue.isEmpty { split = x }
+            notes = v["notes"].stringValue ?? ""
+            let d = v["days"].arrayValue.compactMap { $0.doubleValue.map(Int.init) }; if !d.isEmpty { days = Set(d) }
+            if let m = v["minutes"].doubleValue { minutes = Int(m) }
+            focus = v["focus"].arrayValue.compactMap(\.stringValue)
+            let e = v["equipment"].arrayValue.compactMap(\.stringValue); if !e.isEmpty { equipment = Set(e) }
+            dayMuscles = v["dayMuscles"].arrayValue.map { $0.arrayValue.compactMap(\.stringValue) }
+            include = v["include"].arrayValue.compactMap(\.stringValue)
+            avoid = v["avoid"].arrayValue.compactMap(\.stringValue)
+            let place = v["location"].stringValue ?? (equipment == Self.allEquipment ? "gym" : "custom")
+            location = place
+        }
+        /// How many templates the split rotates through (the same rule as the server).
+        var templateCount: Int {
+            switch split {
+            case "full_body": return 1
+            case "ab": return 2
+            case "abc": return 3
+            case "custom": return days.count
+            default: return days.count <= 3 ? 1 : days.count == 4 ? 2 : 3
+            }
+        }
+        /// The day split is sent only when it is complete and matches the split; otherwise the coach decides.
+        var usableDayMuscles: [[String]]? {
+            guard ["ab", "abc", "custom"].contains(split), dayMuscles.count == templateCount, dayMuscles.allSatisfy({ !$0.isEmpty }) else { return nil }
+            return dayMuscles
+        }
         var json: JSONValue {
-            .object(["goal": .string(goal), "experience": .string(experience), "days": .array(days.sorted().map { .number(Double($0)) }), "minutes": .number(Double(minutes)),
-                     "split": .string(split), "focus": .array(focus.map { .string($0) }), "equipment": .array(equipment.sorted().map { .string($0) }), "avoid": .array([]), "notes": .string(String(notes.prefix(1000)))])
+            var fields: [String: JSONValue] = ["goal": .string(goal), "experience": .string(experience), "days": .array(days.sorted().map { .number(Double($0)) }), "minutes": .number(Double(minutes)),
+                     "split": .string(split), "focus": .array(focus.map { .string($0) }), "equipment": .array(equipment.sorted().map { .string($0) }),
+                     "location": .string(location), "avoid": .array(avoid.map { .string($0) }), "include": .array(include.filter { !avoid.contains($0) }.map { .string($0) }), "notes": .string(String(notes.prefix(1000)))]
+            if let usableDayMuscles { fields["dayMuscles"] = .array(usableDayMuscles.map { .array($0.map { .string($0) }) }) }
+            return .object(fields)
         }
     }
     /// Stores the preferences in the profile first, exactly like the web app, so the server reads the same values.
@@ -644,7 +802,7 @@ final class AppStore: ObservableObject {
     /// Saves the profile (creating it on first use) and a nutrition goal effective from `goal.date`, like the web app's "profile and targets" flow.
     func saveProfileAndGoal(birthDate: String?, height: Double?, weight: Double?, physiology: String?, activity: String, objective: String, goal: (date: String, kcal: Int, protein: Int, carbs: Int, fat: Int, method: String)) async -> Bool {
         guard goal.kcal >= 500, goal.kcal <= 10_000, goal.protein >= 0, goal.protein <= 500, goal.carbs >= 0, goal.carbs <= 1500, goal.fat >= 0, goal.fat <= 500,
-              ["manual", "calculated"].contains(goal.method), ["sedentary", "light", "moderate", "high"].contains(activity), ["lose", "maintain", "gain"].contains(objective),
+              ["manual", "calculated"].contains(goal.method), ["sedentary", "light", "moderate", "high"].contains(activity), ["lose", "maintain", "gain", "recomp"].contains(objective),
               height.map({ (80...250).contains($0) }) ?? true, weight.map({ (20...400).contains($0) }) ?? true else { error = "בדוק את הערכים שהוזנו."; return false }
         var fields: [String: JSONValue]
         if let row = profileRow, case .object(let f) = row.data { fields = f } else {
@@ -664,6 +822,41 @@ final class AppStore: ObservableObject {
             let savedGoal = try await backend.save(table: "nutrition_goals", owner: owner, payload: goalPayload, existing: existingGoal)
             if session?.owner == owner { goals.removeAll { $0.id == savedGoal.id }; goals.append(savedGoal) }
         }
+    }
+    /// Saves a new calorie target from today (adaptive expenditure suggestion), macros by the objective rules.
+    func applyCalorieTarget(_ kcal: Int) async -> Bool {
+        guard (1000...6000).contains(kcal) else { return false }
+        let current = goal
+        let old = current["kcal"].doubleValue.map { _ in (Int(current["protein"].doubleValue ?? 0), Int(current["carbs"].doubleValue ?? 0), Int(current["fat"].doubleValue ?? 0)) }
+        let m = GoalCalculator.macros(kcal: kcal, profile: goalProfile, current: old)
+        let date = Self.dateKey(Date(), zone: timeZone)
+        let payload: JSONValue = .object(["date": .string(date), "kcal": .number(Double(kcal)), "protein": .number(Double(m.protein)), "carbs": .number(Double(m.carbs)), "fat": .number(Double(m.fat)), "method": .string("calculated")])
+        let existing = goals.first { $0.data["date"].stringValue == date }
+        return await write("לא הצלחנו לעדכן את היעד.") { backend, owner in
+            let saved = try await backend.save(table: "nutrition_goals", owner: owner, payload: payload, existing: existing)
+            if session?.owner == owner { goals.removeAll { $0.id == saved.id }; goals.append(saved) }
+        }
+    }
+    /// The last 28 full days (today is still being logged) for the adaptive expenditure estimate.
+    func expenditureEstimate() -> Expenditure.Result {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
+        let today = cal.startOfDay(for: Date())
+        var intake: [String: Double] = [:]
+        for meal in meals { if let d = meal.data["date"].stringValue { intake[d, default: 0] += nutrientTotal(meals: [meal], nutrient: "kcal") } }
+        var weights: [String: Double] = [:]
+        for row in weightLogs { if let d = row.data["date"].stringValue, let kg = row.data["weight"].doubleValue { weights[d] = kg } }
+        let days: [Expenditure.Day] = (1...28).compactMap { offset in
+            guard let day = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let key = Self.dateKey(day, zone: timeZone)
+            return .init(date: key, intake: intake[key], weight: weights[key], credit: Double(activityCredit(on: day)))
+        }
+        let todayKey = Self.dateKey(today, zone: timeZone)
+        let rule = GoalCalculator.objectiveRules[goalProfile.objective] ?? GoalCalculator.objectiveRules["maintain"]!
+        let prior = GoalCalculator.maintenanceKcal(goalProfile, on: todayKey) ?? goal["kcal"].doubleValue.map { $0 / rule.kcal }
+        return Expenditure.estimate(days: days, prior: prior, objective: goalProfile.objective)
+    }
+    var loggingStreak: Int {
+        Expenditure.streak(loggedDates: Set(meals.compactMap { $0.data["date"].stringValue }), today: Self.dateKey(Date(), zone: timeZone))
     }
     var goalHistory: [HealthRow] { goals.sorted { ($0.data["date"].stringValue ?? "") > ($1.data["date"].stringValue ?? "") } }
 
@@ -698,6 +891,23 @@ final class AppStore: ObservableObject {
             if session?.owner == owner { plans.append(row) }
         }
     }
+    /// Replaces one exercise of a saved plan with a catalog exercise, keeping its sets, reps and rest (the load starts open).
+    func swapPlanExercise(_ stale: HealthRow, index: Int, with exercise: CatalogExercise) async -> Bool {
+        let row = plans.first { $0.id == stale.id } ?? stale
+        guard case .object(var fields) = row.data else { return false }
+        var list = row.data["exercises"].arrayValue
+        guard list.indices.contains(index), case .object(var e) = list[index] else { return false }
+        let hold: [String: Double] = ["Plank": 30, "Side_Bridge": 30]
+        e["catalogId"] = .string(exercise.id); e["name"] = .string(exercise.he); e["muscle"] = .string(exercise.muscle); e["equipment"] = .string(exercise.equipment)
+        e["weight"] = .number(0); e["loadUnknown"] = .bool(true); e.removeValue(forKey: "demoId")
+        if let seconds = hold[exercise.id] { e["holdSeconds"] = .number(seconds); e["reps"] = .number(1) }
+        else if e["holdSeconds"] != nil { e.removeValue(forKey: "holdSeconds"); e["reps"] = .number(10) }
+        list[index] = .object(e); fields["exercises"] = .array(list)
+        return await write("לא הצלחנו להחליף את התרגיל.") { backend, owner in
+            let saved = try await backend.save(table: "workout_plans", owner: owner, payload: .object(fields), existing: row)
+            if session?.owner == owner, let i = plans.firstIndex(where: { $0.id == row.id }) { plans[i] = saved }
+        }
+    }
     func archivePlan(_ row: HealthRow) async -> Bool {
         guard case .object(var fields) = row.data else { return false }
         fields["archived"] = .bool(true)
@@ -712,15 +922,8 @@ final class AppStore: ObservableObject {
     /// Creates an active session from a plan: one unchecked set per planned set, same shape as the web app.
     func startWorkout(from plan: HealthRow) async -> HealthRow? {
         guard !creatingTraining else { return nil }; creatingTraining = true; defer { creatingTraining = false } // a double tap must not create it twice
-        let exercises = plan.data["exercises"].arrayValue.map { exercise -> JSONValue in
-            guard case .object(var fields) = exercise else { return exercise }
-            let sets = max(1, Int(fields["sets"]?.doubleValue ?? 3)), reps = fields["reps"]?.doubleValue ?? 10, weight = fields["weight"]?.doubleValue ?? 0
-            fields["performed"] = .array((0..<sets).map { _ in .object(["id": .string(UUID().uuidString.lowercased()), "reps": .number(reps), "weight": .number(weight), "done": .bool(false), "duration": .number(0), "distance": .number(0)]) })
-            fields["skipped"] = .bool(false)
-            return .object(fields)
-        }
-        guard !exercises.isEmpty else { error = "בתוכנית הזו אין תרגילים. הוסף תרגיל ונסה שוב."; return nil }
-        let payload: JSONValue = .object(["date": .string(dateKey), "planId": .string(plan.id), "name": plan.data["name"].stringValue.map { .string($0) } ?? .string("אימון"), "status": .string("active"), "quick": .bool(false), "startedAt": .string(Self.iso(Date())), "endedAt": .null, "exercises": .array(exercises), "notes": .string("")])
+        // Same row shape as the watch and the web app; sets start at the double-progression target.
+        guard let payload = LiveWorkout.startPayload(plan: plan, history: workouts, date: dateKey, startedAt: Date()) else { error = "בתוכנית הזו אין תרגילים. הוסף תרגיל ונסה שוב."; return nil }
         var result: HealthRow?
         if backend == nil, session?.accessToken == "ui-test" {
             // Synthetic UI-test sessions never touch the network.
@@ -733,13 +936,35 @@ final class AppStore: ObservableObject {
         }
         return result
     }
+    /// The server copy of a session (the watch may have ticked sets or finished it).
+    func latestWorkout(_ id: String) async -> HealthRow? {
+        guard let owner = session?.owner, let backend else { return nil }
+        guard let row = try? await backend.rows(table: "workout_sessions", owner: owner, extra: [.init(name: "id", value: "eq.\(id)")]).first,
+              session?.owner == owner else { return nil }
+        if let index = workouts.firstIndex(where: { $0.id == id }) { workouts[index] = row }
+        return row
+    }
     /// Persists a new payload for an existing session (autosave on every change) and returns the saved row.
     func saveWorkout(_ row: HealthRow, payload: JSONValue) async -> HealthRow? {
         var result: HealthRow?
         if backend == nil, session?.accessToken == "ui-test" { return HealthRow(id: row.id, owner_user_id: row.owner_user_id, data: payload, version: row.version + 1) }
         _ = await write("לא הצלחנו לשמור את האימון. הנתונים האחרונים לא נשמרו.") { backend, owner in
-            let saved = try await backend.save(table: "workout_sessions", owner: owner, payload: payload, existing: row)
-            if session?.owner == owner, let index = workouts.firstIndex(where: { $0.id == row.id }) { workouts[index] = saved; result = saved }
+            // The watch edits the same row: on a version clash, merge with the server copy (sets ticked on either
+            // device stay ticked) and save again.
+            var base = row, body = payload
+            for attempt in 0..<3 {
+                do {
+                    let saved = try await backend.save(table: "workout_sessions", owner: owner, payload: body, existing: base)
+                    if session?.owner == owner {
+                        if let index = workouts.firstIndex(where: { $0.id == row.id }) { workouts[index] = saved }
+                        result = saved
+                    }
+                    return
+                } catch BackendError.conflict where attempt < 2 {
+                    guard let server = try await backend.rows(table: "workout_sessions", owner: owner, extra: [.init(name: "id", value: "eq.\(row.id)")]).first else { throw BackendError.conflict }
+                    base = server; body = LiveWorkout.merge(local: body, server: server.data)
+                }
+            }
         }
         return result
     }
@@ -784,6 +1009,7 @@ final class AppStore: ObservableObject {
         withAnimation(.snappy) { _ = meals.remove(at: index) }
         undoableMeal = row
         if isFixtureSession { return }
+        deletingMeals.insert(row.id); defer { deletingMeals.remove(row.id) }
         let ok = await write("לא הצלחנו למחוק את הארוחה.") { backend, owner in try await backend.softDelete(table: "meals", row: row, owner: owner) }
         if !ok {
             withAnimation(.snappy) { meals.insert(row, at: min(index, meals.count)) }
@@ -795,6 +1021,9 @@ final class AppStore: ObservableObject {
         guard let row = undoableMeal else { return }
         undoableMeal = nil
         if isFixtureSession { withAnimation(.snappy) { meals.append(row) }; return }
+        // Undo tapped while the delete is still on its way: wait for it. If it failed, the meal is already back.
+        while deletingMeals.contains(row.id) { try? await Task.sleep(for: .milliseconds(100)) }
+        if meals.contains(where: { $0.id == row.id }) { return }
         _ = await write("לא הצלחנו לשחזר את הארוחה.") { backend, owner in
             let restored = try await backend.save(table: "meals", owner: owner, payload: row.data)
             if session?.owner == owner { withAnimation(.snappy) { meals.append(restored) } }
@@ -958,33 +1187,67 @@ final class AppStore: ObservableObject {
             needsClarification: false, question: "", analysisId: "fixture-analysis", imagePath: imagePath, mealName: "חזה עוף עם אורז")
     }
     /// "Fix with AI": sends the user's correction ("this is rice, not pasta") to the server, which re-estimates the saved meal's items.
-    func correctMeal(_ staleRow: HealthRow, text: String) async -> Bool {
-        let row = meals.first(where: { $0.id == staleRow.id }) ?? staleRow
+    enum CorrectionOutcome { case done, failed(String) }
+    /// Runs one AI correction of a saved meal and stores the result. The request id makes it safe to ask again after the
+    /// app was interrupted or left: the server returns the stored answer, or says it is still busy and we wait. A meal that
+    /// already carries this correction (saved before the app was closed) counts as done.
+    func runMealCorrection(mealID: String, expectedVersion: Int, requestID: String, text: String) async -> CorrectionOutcome {
         let note = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !note.isEmpty, aiEligible, aiConsented, let owner = session?.owner, let backend, case .object(var fields) = row.data else { return false }
-        busy = true; defer { busy = false }
-        let requestID = UUID().uuidString.lowercased()
-        do {
-            let raw = try await backend.invoke("wellness-ai", body: .object(["action": .string("correct_meal"), "mealId": .string(row.id), "expectedVersion": .number(Double(row.version)), "description": .string(String(note.prefix(2000))), "requestId": .string(requestID)]), owner: owner)
-            let items = raw["items"].arrayValue
-            guard session?.owner == owner else { return false }
-            guard !items.isEmpty else { self.error = "לא הצלחנו לתקן את הארוחה. נסה לנסח אחרת."; return false }
-            fields["items"] = .array(items)
-            var estimate: [String: JSONValue] = [:]
-            if case .object(let old) = row.data["aiEstimate"] { estimate = old }
-            estimate["lastCorrectionId"] = .string(requestID)
-            fields["aiEstimate"] = .object(estimate)
-            let saved = try await backend.save(table: "meals", owner: owner, payload: .object(fields), existing: row)
-            if session?.owner == owner, let index = meals.firstIndex(where: { $0.id == row.id }) { meals[index] = saved }
-            return true
-        } catch {
-            if session?.owner == owner {
-                if case BackendError.server(let code) = error, code == 502 || code == 400 {
-                    self.error = "ה־AI לא הצליח להבין את התיקון. נסה לנסח אחרת, למשל: ״הוסף רוטב טריאקי 15 גרם״ או ״זה היה חזה עוף״."
-                } else { self.error = "התיקון לא הושלם. בדוק חיבור ונסה שוב." }
-            }
-            return false
+        guard !note.isEmpty else { return .failed("כתוב מה לתקן.") }
+        guard aiEligible, aiConsented else { return .failed("ה־AI לא זמין. בדוק את הגיל ואת ההסכמה בהגדרות.") }
+        if isFixtureSession { try? await Task.sleep(for: .seconds(2)); return .done }
+        guard let owner = session?.owner, let backend else { return .failed("לא מחובר. התחבר מחדש ונסה שוב.") }
+        /// The meal as it is now: from the loaded diary, else from the server (it may be on a day that is not loaded).
+        func current() async throws -> HealthRow? {
+            if let row = meals.first(where: { $0.id == mealID }) { return row }
+            return try await backend.rows(table: "meals", owner: owner, extra: [URLQueryItem(name: "id", value: "eq.\(mealID)")]).first
         }
+        func applied(_ row: HealthRow) -> Bool { row.data["aiEstimate"]["lastCorrectionId"].stringValue == requestID }
+        let changed = "הארוחה השתנתה בינתיים. פתח אותה ונסה לתקן שוב."
+        var busyWaits = 0, connectionRetries = 0
+        while !Task.isCancelled {
+            do {
+                if let row = try await current(), applied(row) { return .done }
+                let raw = try await backend.invoke("wellness-ai", body: .object(["action": .string("correct_meal"), "mealId": .string(mealID), "expectedVersion": .number(Double(expectedVersion)), "description": .string(String(note.prefix(2000))), "requestId": .string(requestID)]), owner: owner)
+                guard session?.owner == owner else { return .failed("") }
+                let items = raw["items"].arrayValue
+                guard !items.isEmpty else { return .failed("לא הצלחנו לתקן את הארוחה. נסה לנסח אחרת.") }
+                guard let row = try await current() else { return .failed("הארוחה נמחקה.") }
+                if applied(row) { return .done }
+                guard row.version == expectedVersion, case .object(var fields) = row.data else { return .failed(changed) }
+                fields["items"] = .array(items)
+                var estimate: [String: JSONValue] = [:]
+                if case .object(let old) = row.data["aiEstimate"] { estimate = old }
+                estimate["lastCorrectionId"] = .string(requestID)
+                fields["aiEstimate"] = .object(estimate)
+                let saved = try await backend.save(table: "meals", owner: owner, payload: .object(fields), existing: row)
+                if session?.owner == owner, let index = meals.firstIndex(where: { $0.id == mealID }) { meals[index] = saved }
+                if session?.owner == owner { publishToWatch() }
+                return .done
+            } catch let error as BackendError {
+                guard session?.owner == owner else { return .failed("") }
+                switch error {
+                case .server(409), .conflict:
+                    // 409 is either "still working on it" or "the meal changed": the meal's version tells which.
+                    if let row = try? await current() {
+                        if applied(row) { return .done }
+                        if row.version != expectedVersion { return .failed(changed) }
+                    }
+                    if busyWaits < 40 { busyWaits += 1; try? await Task.sleep(for: .seconds(3)); continue }
+                    return .failed("התיקון לוקח יותר מהרגיל. נסה שוב בעוד רגע.")
+                case .connection:
+                    if connectionRetries < 2 { connectionRetries += 1; try? await Task.sleep(for: .seconds(2)); continue }
+                    return .failed("אין חיבור יציב לשרת. בדוק את הרשת ונסה שוב.")
+                case .rateLimited, .server(429): return .failed("מכסת ה־AI היומית נגמרה. אפשר לערוך ידנית או לנסות מחר.")
+                case .server(let code) where code == 400 || code == 502:
+                    return .failed("ה־AI לא הצליח להבין את התיקון. נסה לנסח אחרת, למשל: ״הוסף רוטב טריאקי 15 גרם״ או ״זה היה חזה עוף״.")
+                case .sessionRequired, .sessionChanged: return .failed("")
+                default: return .failed("התיקון לא הושלם. נסה שוב.")
+                }
+            } catch is CancellationError { return .failed("") }
+            catch { return .failed("התיקון לא הושלם. נסה שוב.") }
+        }
+        return .failed("")
     }
     static func timeKey(_ date: Date, zone: TimeZone) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "HH:mm"; return f.string(from: date)
