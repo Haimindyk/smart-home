@@ -1012,33 +1012,67 @@ final class AppStore: ObservableObject {
             needsClarification: false, question: "", analysisId: "fixture-analysis", imagePath: imagePath, mealName: "חזה עוף עם אורז")
     }
     /// "Fix with AI": sends the user's correction ("this is rice, not pasta") to the server, which re-estimates the saved meal's items.
-    func correctMeal(_ staleRow: HealthRow, text: String) async -> Bool {
-        let row = meals.first(where: { $0.id == staleRow.id }) ?? staleRow
+    enum CorrectionOutcome { case done, failed(String) }
+    /// Runs one AI correction of a saved meal and stores the result. The request id makes it safe to ask again after the
+    /// app was interrupted or left: the server returns the stored answer, or says it is still busy and we wait. A meal that
+    /// already carries this correction (saved before the app was closed) counts as done.
+    func runMealCorrection(mealID: String, expectedVersion: Int, requestID: String, text: String) async -> CorrectionOutcome {
         let note = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !note.isEmpty, aiEligible, aiConsented, let owner = session?.owner, let backend, case .object(var fields) = row.data else { return false }
-        busy = true; defer { busy = false }
-        let requestID = UUID().uuidString.lowercased()
-        do {
-            let raw = try await backend.invoke("wellness-ai", body: .object(["action": .string("correct_meal"), "mealId": .string(row.id), "expectedVersion": .number(Double(row.version)), "description": .string(String(note.prefix(2000))), "requestId": .string(requestID)]), owner: owner)
-            let items = raw["items"].arrayValue
-            guard session?.owner == owner else { return false }
-            guard !items.isEmpty else { self.error = "לא הצלחנו לתקן את הארוחה. נסה לנסח אחרת."; return false }
-            fields["items"] = .array(items)
-            var estimate: [String: JSONValue] = [:]
-            if case .object(let old) = row.data["aiEstimate"] { estimate = old }
-            estimate["lastCorrectionId"] = .string(requestID)
-            fields["aiEstimate"] = .object(estimate)
-            let saved = try await backend.save(table: "meals", owner: owner, payload: .object(fields), existing: row)
-            if session?.owner == owner, let index = meals.firstIndex(where: { $0.id == row.id }) { meals[index] = saved }
-            return true
-        } catch {
-            if session?.owner == owner {
-                if case BackendError.server(let code) = error, code == 502 || code == 400 {
-                    self.error = "ה־AI לא הצליח להבין את התיקון. נסה לנסח אחרת, למשל: ״הוסף רוטב טריאקי 15 גרם״ או ״זה היה חזה עוף״."
-                } else { self.error = "התיקון לא הושלם. בדוק חיבור ונסה שוב." }
-            }
-            return false
+        guard !note.isEmpty else { return .failed("כתוב מה לתקן.") }
+        guard aiEligible, aiConsented else { return .failed("ה־AI לא זמין. בדוק את הגיל ואת ההסכמה בהגדרות.") }
+        if isFixtureSession { try? await Task.sleep(for: .seconds(2)); return .done }
+        guard let owner = session?.owner, let backend else { return .failed("לא מחובר. התחבר מחדש ונסה שוב.") }
+        /// The meal as it is now: from the loaded diary, else from the server (it may be on a day that is not loaded).
+        func current() async throws -> HealthRow? {
+            if let row = meals.first(where: { $0.id == mealID }) { return row }
+            return try await backend.rows(table: "meals", owner: owner, extra: [URLQueryItem(name: "id", value: "eq.\(mealID)")]).first
         }
+        func applied(_ row: HealthRow) -> Bool { row.data["aiEstimate"]["lastCorrectionId"].stringValue == requestID }
+        let changed = "הארוחה השתנתה בינתיים. פתח אותה ונסה לתקן שוב."
+        var busyWaits = 0, connectionRetries = 0
+        while !Task.isCancelled {
+            do {
+                if let row = try await current(), applied(row) { return .done }
+                let raw = try await backend.invoke("wellness-ai", body: .object(["action": .string("correct_meal"), "mealId": .string(mealID), "expectedVersion": .number(Double(expectedVersion)), "description": .string(String(note.prefix(2000))), "requestId": .string(requestID)]), owner: owner)
+                guard session?.owner == owner else { return .failed("") }
+                let items = raw["items"].arrayValue
+                guard !items.isEmpty else { return .failed("לא הצלחנו לתקן את הארוחה. נסה לנסח אחרת.") }
+                guard let row = try await current() else { return .failed("הארוחה נמחקה.") }
+                if applied(row) { return .done }
+                guard row.version == expectedVersion, case .object(var fields) = row.data else { return .failed(changed) }
+                fields["items"] = .array(items)
+                var estimate: [String: JSONValue] = [:]
+                if case .object(let old) = row.data["aiEstimate"] { estimate = old }
+                estimate["lastCorrectionId"] = .string(requestID)
+                fields["aiEstimate"] = .object(estimate)
+                let saved = try await backend.save(table: "meals", owner: owner, payload: .object(fields), existing: row)
+                if session?.owner == owner, let index = meals.firstIndex(where: { $0.id == mealID }) { meals[index] = saved }
+                if session?.owner == owner { publishToWatch() }
+                return .done
+            } catch let error as BackendError {
+                guard session?.owner == owner else { return .failed("") }
+                switch error {
+                case .server(409), .conflict:
+                    // 409 is either "still working on it" or "the meal changed": the meal's version tells which.
+                    if let row = try? await current() {
+                        if applied(row) { return .done }
+                        if row.version != expectedVersion { return .failed(changed) }
+                    }
+                    if busyWaits < 40 { busyWaits += 1; try? await Task.sleep(for: .seconds(3)); continue }
+                    return .failed("התיקון לוקח יותר מהרגיל. נסה שוב בעוד רגע.")
+                case .connection:
+                    if connectionRetries < 2 { connectionRetries += 1; try? await Task.sleep(for: .seconds(2)); continue }
+                    return .failed("אין חיבור יציב לשרת. בדוק את הרשת ונסה שוב.")
+                case .rateLimited, .server(429): return .failed("מכסת ה־AI היומית נגמרה. אפשר לערוך ידנית או לנסות מחר.")
+                case .server(let code) where code == 400 || code == 502:
+                    return .failed("ה־AI לא הצליח להבין את התיקון. נסה לנסח אחרת, למשל: ״הוסף רוטב טריאקי 15 גרם״ או ״זה היה חזה עוף״.")
+                case .sessionRequired, .sessionChanged: return .failed("")
+                default: return .failed("התיקון לא הושלם. נסה שוב.")
+                }
+            } catch is CancellationError { return .failed("") }
+            catch { return .failed("התיקון לא הושלם. נסה שוב.") }
+        }
+        return .failed("")
     }
     static func timeKey(_ date: Date, zone: TimeZone) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "HH:mm"; return f.string(from: date)

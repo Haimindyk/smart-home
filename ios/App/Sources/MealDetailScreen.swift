@@ -148,6 +148,7 @@ struct MealDetailScreen: View {
                 Button { addingIngredient = true } label: { Label("הוסף", systemImage: "plus").font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessInk).frame(minHeight: 36) }
                     .buttonStyle(PressableStyle()).accessibilityIdentifier("meal-add-ingredient")
             }.padding(.top, 6)
+            if correctingThis { correctingRow }
             if !hintHidden { hint }
             if canShareForTraining { trainingCard }
             VStack(spacing: 0) {
@@ -183,6 +184,15 @@ struct MealDetailScreen: View {
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 
+    @ObservedObject private var center = MealAnalysisCenter.shared
+    private var correctingThis: Bool { center.correctingMealID == initial.id && center.phase == .analyzing }
+    private var correctingRow: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+            Text("מעדכן את הארוחה לפי התיקון… אפשר לצאת מהמסך, זה ימשיך ברקע").font(.hb(.footnote)).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(.horizontal, 14).padding(.vertical, 10).background(Color.purple.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityElement(children: .combine).accessibilityIdentifier("meal-correcting")
+    }
     private var hint: some View {
         HStack(spacing: 10) {
             Image(systemName: "info.circle").foregroundStyle(Color.wellnessSecondary)
@@ -268,7 +278,7 @@ private struct CorrectMealSheet: View {
                         }
                     }
                 }
-                if store.busy { HStack(spacing: 10) { ProgressView(); Text("מעדכן את הארוחה… זה יכול לקחת עד דקה").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) } }
+                Text("התיקון רץ ברקע: אפשר לסגור, לעבור מסך או לצאת מהאפליקציה. תקבל הודעה כשהארוחה מתעדכנת.").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
                 HStack(spacing: 10) {
                     TextField("מה לתקן? (למשל: ׳זה אורז ולא פסטה׳)", text: $text, axis: .vertical).lineLimit(1...4).focused($focused).submitLabel(.send)
                         .font(.hb(.subheadline)).padding(.horizontal, 16).padding(.vertical, 14).accessibilityIdentifier("correction-text")
@@ -280,10 +290,12 @@ private struct CorrectMealSheet: View {
             }
         }.padding(.horizontal, 20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Color.wellnessCard)
     }
-    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.busy }
+    @ObservedObject private var center = MealAnalysisCenter.shared
+    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !center.isBusy }
     private func send() {
         guard canSend, let meal else { return }
-        Task { if await store.correctMeal(meal, text: text) { text = ""; dismiss() } }
+        if center.startCorrection(meal: meal, text: text, store: store) { text = ""; dismiss() }
+        else { store.reportError("ניתוח אחר עדיין רץ. אפשר לנסות שוב בעוד רגע.") }
     }
 }
 
