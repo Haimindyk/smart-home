@@ -907,13 +907,21 @@ final class HomeStore: ObservableObject {
     }
 
     /// `endDate`: the last day of an event that spans several days (nil for a one-day event).
-    func saveEvent(id: String?, title: String, kind: String, date: Date, endDate: Date? = nil, yearly: Bool, notes: String, emoji: String?) async {
+    func saveEvent(id: String?, title: String, kind: String, date: Date, endDate: Date? = nil, yearly: Bool, notes: String, emoji: String?,
+                   startTime: String? = nil, endTime: String? = nil, location: String = "", participants: [String] = []) async {
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.count <= 300, ["birthday", "medical", "other"].contains(kind) else { return }
         let startDay = DateParsing.dayString(date, zone: timeZone)
         let endDay = endDate.map { DateParsing.dayString($0, zone: timeZone) }.flatMap { $0 > startDay ? $0 : nil }
         var fields: [String: JSONValue] = ["title": .string(clean), "kind": .string(kind), "event_date": .string(startDay), "end_date": endDay.map { .string($0) } ?? .null, "recurrence": .string(yearly ? "yearly" : "none"),
                                            "notes": notes.isEmpty ? .null : .string(String(notes.prefix(2000))), "emoji": emoji.map { .string($0) } ?? .null]
+        // An end time needs a start, and on a one-day event it cannot be before the start ("HH:MM" compares as text).
+        let end = startTime.flatMap { s in endTime.flatMap { endDay != nil || $0 >= s ? $0 : nil } }
+        let place = location.trimmingCharacters(in: .whitespacesAndNewlines)
+        fields["start_time"] = startTime.map { .string($0) } ?? .null
+        fields["end_time"] = end.map { .string($0) } ?? .null
+        fields["location"] = place.isEmpty ? .null : .string(String(place.prefix(300)))
+        fields["participant_ids"] = .array(participants.prefix(30).map { .string($0) })
         let backup = events
         if let id {
             if let me { fields["updated_by"] = .string(me.id) }

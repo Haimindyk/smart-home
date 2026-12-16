@@ -345,7 +345,8 @@ struct CalendarScreen: View {
         case .event(let e):
             tint = e.kind == "birthday" ? .fatCoral : e.kind == "medical" ? .proteinBlue : .carbsGold
             emoji = e.emoji ?? (e.kind == "birthday" ? "🎂" : e.kind == "medical" ? "🩺" : "📌"); title = e.title; done = false
-            subtitle = (e.kind == "birthday" ? "יום הולדת" : e.kind == "medical" ? "רפואי" : "אירוע") + (e.recurrence == "yearly" ? " · כל שנה" : "") + (isRange(occ) ? " · " + rangeText(occ) : "")
+            subtitle = ([e.timeText.map { "🕒 " + $0 } ?? (e.kind == "birthday" ? "יום הולדת" : e.kind == "medical" ? "רפואי" : "אירוע"), e.location.map { "📍 " + $0 },
+                         e.recurrence == "yearly" ? "כל שנה" : nil, isRange(occ) ? rangeText(occ) : nil] as [String?]).compactMap { $0 }.joined(separator: " · ")
         case .task(let t):
             tint = .proteinBlue; emoji = t.emoji ?? "✅"; title = t.title; done = t.isCompleted
             let section = home.sections.first { $0.id == t.sectionID }?.name
@@ -358,8 +359,17 @@ struct CalendarScreen: View {
                 .frame(width: 52, height: 56).background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous)).foregroundStyle(Color.wellnessInk)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) { Text(emoji); Text(title).font(.hb(.headline, .semibold)).foregroundStyle(done ? Color.wellnessSecondary : Color.wellnessInk).strikethrough(done) }
-                Text(subtitle).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                Text(subtitle).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).lineLimit(2)
             }.frame(maxWidth: .infinity, alignment: .leading)
+            if case .event(let e) = occ.item {
+                let people = e.participantIDs.compactMap { id in home.members.first { $0.id == id } }
+                if !people.isEmpty {
+                    HStack(spacing: -8) {
+                        ForEach(people.prefix(3)) { m in MemberAvatar(member: m, size: 24).overlay(Circle().strokeBorder(Color.wellnessCard, lineWidth: 2)) }
+                        if people.count > 3 { Text("+\(people.count - 3)").font(.hb(.caption2, .bold)).frame(width: 24, height: 24).background(Color.wellnessChip, in: Circle()) }
+                    }.accessibilityElement(children: .ignore).accessibilityLabel("משתתפים: " + people.map(\.name).joined(separator: ", "))
+                }
+            }
         }.wellnessCard(padding: 12)
     }
 }
@@ -376,10 +386,55 @@ struct EventEditorSheet: View {
     @State private var yearly = false
     @State private var notes = ""
     @State private var confirmDelete = false
+    @State private var timed = false
+    @State private var startTime = Date()
+    @State private var hasEnd = false
+    @State private var endTime = Date()
+    @State private var location = ""
+    @State private var participants: [String] = []
+    @Environment(\.openURL) private var openURL
     var body: some View {
         NavigationStack {
             Form {
                 Section { TextField("כותרת", text: $title).accessibilityIdentifier("event-title"); TextField("הערות", text: $notes, axis: .vertical).lineLimit(1...5) }
+                Section {
+                    Toggle(isOn: $timed.animation()) { Label("בשעה מסוימת", systemImage: "clock") }.tint(Color.wellnessPrimary).accessibilityIdentifier("event-timed")
+                    if timed {
+                        DatePicker("מתחיל", selection: $startTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL"))
+                            .onChange(of: startTime) { old, new in if hasEnd { endTime = endTime.addingTimeInterval(new.timeIntervalSince(old)) } }
+                        Toggle("שעת סיום", isOn: $hasEnd.animation()).tint(Color.wellnessPrimary)
+                            .onChange(of: hasEnd) { _, on in if on, endTime <= startTime { endTime = startTime.addingTimeInterval(3600) } }
+                        if hasEnd { DatePicker("נגמר", selection: $endTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL")) }
+                    }
+                }
+                Section {
+                    HStack {
+                        Image(systemName: "mappin.and.ellipse").foregroundStyle(Color.wellnessSecondary)
+                        TextField("מיקום", text: $location).accessibilityIdentifier("event-location")
+                        if !location.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Button { openMaps() } label: { Image(systemName: "map") }.buttonStyle(.borderless).accessibilityLabel("פתיחה במפות")
+                        }
+                    }
+                }
+                if !home.members.isEmpty {
+                    Section("משתתפים") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(home.members) { m in
+                                    let on = participants.contains(m.id)
+                                    Button {
+                                        if on { participants.removeAll { $0 == m.id } } else { participants.append(m.id) }
+                                    } label: {
+                                        HStack(spacing: 6) { MemberAvatar(member: m, size: 24); Text(m.name).font(.hb(.subheadline, on ? .semibold : .regular)) }
+                                            .padding(.horizontal, 10).padding(.vertical, 6)
+                                            .background(on ? Color.wellnessPrimary.opacity(0.15) : Color.wellnessChip, in: Capsule())
+                                            .overlay(Capsule().strokeBorder(on ? Color.wellnessPrimary : Color.clear))
+                                    }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("event-participant-\(m.id)")
+                                }
+                            }.padding(.vertical, 2)
+                        }
+                    }
+                }
                 Section("סוג") { Picker("סוג", selection: $kind) { Text("יום הולדת").tag("birthday"); Text("רפואי").tag("medical"); Text("אחר").tag("other") }.pickerStyle(.segmented).onChange(of: kind) { _, k in if event == nil { yearly = k == "birthday" } } }
                 Section {
                     DatePicker(multiDay ? "מתחיל ב" : "תאריך", selection: $date, displayedComponents: .date).environment(\.locale, Locale(identifier: "he_IL"))
@@ -393,15 +448,38 @@ struct EventEditorSheet: View {
             .wellnessList().navigationTitle(event == nil ? "אירוע חדש" : "עריכת אירוע").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("שמירה") { Task { await home.saveEvent(id: event?.id, title: title, kind: kind, date: date, endDate: multiDay ? endDate : nil, yearly: yearly, notes: notes, emoji: event?.emoji); dismiss() } }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("event-save") }
+                ToolbarItem(placement: .confirmationAction) { Button("שמירה") { Task { await home.saveEvent(id: event?.id, title: title, kind: kind, date: date, endDate: multiDay ? endDate : nil, yearly: yearly, notes: notes, emoji: event?.emoji,
+                                                                                                        startTime: timed ? Self.hhmm(startTime) : nil, endTime: timed && hasEnd ? Self.hhmm(endTime) : nil, location: location, participants: participants); dismiss() } }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("event-save") }
             }
             .confirmationDialog("למחוק את האירוע?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { if let event { Task { await home.delete(event); dismiss() } } } }
             .onAppear {
                 guard let event else { return }
                 title = event.title; kind = event.kind; yearly = event.recurrence == "yearly"; notes = event.notes ?? ""; date = DateParsing.day(event.eventDate, zone: home.timeZone) ?? Date()
                 if let end = event.endDate.flatMap({ DateParsing.day($0, zone: home.timeZone) }), end > date { multiDay = true; endDate = end } else { endDate = date }
+                location = event.location ?? ""; participants = event.participantIDs
+                if let start = event.startTime.flatMap(Self.time) { timed = true; startTime = start }
+                if let end = event.endTime.flatMap(Self.time) { hasEnd = true; endTime = end }
             }
         }
+    }
+}
+
+extension EventEditorSheet {
+    /// "HH:MM" of a picked time (the picker's own calendar, so what the person sees is what is saved).
+    static func hhmm(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+    /// Today at "HH:MM" (only the time is used).
+    static func time(_ text: String) -> Date? {
+        let parts = text.split(separator: ":").compactMap { Int($0) }
+        guard parts.count >= 2 else { return nil }
+        return Calendar.current.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: Date())
+    }
+    func openMaps() {
+        var c = URLComponents(string: "https://maps.apple.com/")!
+        c.queryItems = [.init(name: "q", value: location.trimmingCharacters(in: .whitespaces))]
+        if let url = c.url { openURL(url) }
     }
 }
 

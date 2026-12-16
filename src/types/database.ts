@@ -402,6 +402,10 @@ export type Database = {
           title: string
           updated_at: string
           updated_by: string | null
+          end_time: string | null
+          location: string | null
+          participant_ids: string[]
+          start_time: string | null
         }
         Insert: {
           created_at?: string
@@ -418,6 +422,10 @@ export type Database = {
           title: string
           updated_at?: string
           updated_by?: string | null
+          end_time?: string | null
+          location?: string | null
+          participant_ids?: string[]
+          start_time?: string | null
         }
         Update: {
           created_at?: string
@@ -434,6 +442,10 @@ export type Database = {
           title?: string
           updated_at?: string
           updated_by?: string | null
+          end_time?: string | null
+          location?: string | null
+          participant_ids?: string[]
+          start_time?: string | null
         }
         Relationships: [
           {

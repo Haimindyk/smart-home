@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { format } from "date-fns";
-import { CalendarIcon, Trash2 } from "lucide-react";
+import { CalendarIcon, Clock, MapPin, Trash2 } from "lucide-react";
+import { MemberAvatar } from "@/components/identity/member-avatar";
 import { useAppStore } from "@/lib/store/app-store";
 import { useIdentity } from "@/lib/identity";
 import { useT } from "@/lib/i18n/store";
@@ -49,6 +50,7 @@ export function EventDialog({
   const updateFamilyEvent = useAppStore((s) => s.updateFamilyEvent);
   const deleteFamilyEvent = useAppStore((s) => s.deleteFamilyEvent);
   const actingMemberId = useIdentity((s) => s.actingMemberId);
+  const members = useAppStore((s) => s.members);
   const t = useT();
 
   const [title, setTitle] = useState(event?.title ?? "");
@@ -66,6 +68,10 @@ export function EventDialog({
   const [pickedDate, setPickedDate] = useState(!!event);
   const [recurrence, setRecurrence] = useState<boolean>(event?.recurrence === "yearly");
   const [notes, setNotes] = useState(event?.notes ?? "");
+  const [startTime, setStartTime] = useState(event?.start_time?.slice(0, 5) ?? "");
+  const [endTime, setEndTime] = useState(event?.end_time?.slice(0, 5) ?? "");
+  const [location, setLocation] = useState(event?.location ?? "");
+  const [participants, setParticipants] = useState<string[]>(event?.participant_ids ?? []);
   const [dateOpen, setDateOpen] = useState(false);
 
   const [syncedEvent, setSyncedEvent] = useState(event);
@@ -78,6 +84,10 @@ export function EventDialog({
     setPickedDate(!!event);
     setRecurrence(event?.recurrence === "yearly");
     setNotes(event?.notes ?? "");
+    setStartTime(event?.start_time?.slice(0, 5) ?? "");
+    setEndTime(event?.end_time?.slice(0, 5) ?? "");
+    setLocation(event?.location ?? "");
+    setParticipants(event?.participant_ids ?? []);
     setDateOpen(false);
   }
 
@@ -85,6 +95,10 @@ export function EventDialog({
     if (!title.trim()) return;
     const eventDate = format(date, "yyyy-MM-dd");
     const eventEndDate = endDate ? format(endDate, "yyyy-MM-dd") : null;
+    const start = startTime || null;
+    // An end time before the start on a one-day event is dropped rather than refused.
+    const end = start && endTime && (eventEndDate || endTime >= start) ? endTime : null;
+    const place = location.trim().slice(0, 300) || null;
     if (event) {
       void updateFamilyEvent(event.id, {
         title: title.trim(),
@@ -94,6 +108,10 @@ export function EventDialog({
         recurrence: recurrence ? "yearly" : "none",
         notes: notes.trim() || null,
         emoji: KIND_EMOJI[kind],
+        start_time: start,
+        end_time: end,
+        location: place,
+        participant_ids: participants,
       });
     } else {
       void createFamilyEvent({
@@ -104,6 +122,10 @@ export function EventDialog({
         recurrence: recurrence ? "yearly" : "none",
         notes: notes.trim() || null,
         emoji: KIND_EMOJI[kind],
+        startTime: start,
+        endTime: end,
+        location: place,
+        participantIds: participants,
         createdBy: actingMemberId,
       });
     }
@@ -180,6 +202,43 @@ export function EventDialog({
               />
             </div>
           )}
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="grid gap-2">
+              <Label className="gap-1"><Clock className="size-3.5" />{t("eventStartTime")}</Label>
+              <Input type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+            </div>
+            <div className="grid gap-2">
+              <Label>{t("eventEndTime")}</Label>
+              <Input type="time" value={endTime} disabled={!startTime} onChange={(e) => setEndTime(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="grid gap-2">
+            <Label className="gap-1"><MapPin className="size-3.5" />{t("eventLocation")}</Label>
+            <Input dir="auto" value={location} maxLength={300} onChange={(e) => setLocation(e.target.value)} />
+          </div>
+
+          <div className="grid gap-2">
+            <Label>{t("eventParticipants")}</Label>
+            <div className="flex flex-wrap gap-2">
+              {Object.values(members).map((m) => {
+                const on = participants.includes(m.id);
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setParticipants((p) => (on ? p.filter((x) => x !== m.id) : [...p, m.id]))}
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-sm transition ${on ? "border-primary bg-primary/10 font-semibold" : "opacity-70"}`}
+                  >
+                    <MemberAvatar member={m} className="size-5" />
+                    {m.display_name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
             <Label className="font-normal">{t("repeatsYearly")}</Label>

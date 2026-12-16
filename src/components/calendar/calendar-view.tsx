@@ -27,6 +27,7 @@ type CalendarItem = {
 export function CalendarView() {
   const familyEvents = useAppStore((s) => s.familyEvents);
   const tasks = useAppStore((s) => s.tasks);
+  const members = useAppStore((s) => s.members);
   const chores = useAppStore((s) => s.chores);
   const locale = useLocaleStore((s) => s.locale);
   const t = useT();
@@ -177,7 +178,20 @@ export function CalendarView() {
                   className="flex items-center gap-2 rounded-xl bg-muted/50 px-3 py-2 text-start text-sm transition-colors hover:bg-accent/60"
                 >
                   <span>{item.emoji ?? "📌"}</span>
-                  <span dir="auto" className="flex-1">{item.title}</span>
+                  <span className="flex flex-1 flex-col">
+                    <span dir="auto">{item.title}</span>
+                    {item.event && (item.event.start_time || item.event.location || item.event.participant_ids.length > 0) && (
+                      <span dir="auto" className="text-xs text-muted-foreground">
+                        {[
+                          item.event.start_time
+                            ? item.event.start_time.slice(0, 5) + (item.event.end_time ? `–${item.event.end_time.slice(0, 5)}` : "")
+                            : null,
+                          item.event.location,
+                          item.event.participant_ids.map((id) => members[id]?.display_name).filter(Boolean).join(", ") || null,
+                        ].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
+                  </span>
                 </button>
               )
             )
