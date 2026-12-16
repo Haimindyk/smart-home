@@ -1,4 +1,6 @@
 import SwiftUI
+import WatchKit
+import WellnessCore
 
 /// Sign-in first; then three pages, swiped sideways: the household lists (view, tick, add), health today (calories
 /// left, water, meals) and workouts.
@@ -262,6 +264,20 @@ private struct WatchWorkoutsPage: View {
             Group {
                 if let workouts = model.household?.workouts {
                     List {
+                        if let live = model.activeSession {
+                            NavigationLink { WatchLiveWorkout(id: live.id) } label: {
+                                Label { VStack(alignment: .leading) { Text("המשך אימון").font(.headline); Text(live.data["name"].stringValue ?? "").font(.caption2).foregroundStyle(.secondary).lineLimit(1) } }
+                                    icon: { Image(systemName: "figure.strengthtraining.traditional").foregroundStyle(.green) }
+                            }.accessibilityIdentifier("watch-live-workout")
+                        } else if !model.plans.isEmpty {
+                            Section("התחלת אימון") {
+                                ForEach(model.plans) { plan in
+                                    Button { Task { if let row = await model.startWorkout(plan) { started = row.id } } } label: {
+                                        Label(plan.data["name"].stringValue ?? "אימון", systemImage: "play.fill")
+                                    }
+                                }
+                            }
+                        }
                         if workouts.isEmpty { Text("עוד אין אימונים").foregroundStyle(.secondary) }
                         ForEach(workouts) { w in
                             VStack(alignment: .leading, spacing: 3) {
@@ -276,8 +292,10 @@ private struct WatchWorkoutsPage: View {
                     .refreshable { await model.refresh() }
                 } else { WatchWaiting() }
             }.navigationTitle("אימונים")
+            .navigationDestination(item: $started) { WatchLiveWorkout(id: $0) }
         }
     }
+    @State private var started: String?
     private func line(_ w: WatchHousehold.Workout) -> String {
         var parts: [String] = []
         if w.active { parts.append("פעיל עכשיו") } else if let date = Self.parse(w.date) { parts.append(date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))) }
@@ -287,5 +305,152 @@ private struct WatchWorkoutsPage: View {
     }
     private static func parse(_ key: String) -> Date? {
         let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"; return f.date(from: key)
+    }
+}
+
+// MARK: - Live workout from the wrist
+
+/// Ticks sets of the session the iPhone logger shows (the same row): works while Apple's Workout app records
+/// the heart rate and calories; that workout is attached to this session on the iPhone afterwards.
+private struct WatchLiveWorkout: View {
+    @EnvironmentObject private var model: WatchModel
+    let id: String
+    @State private var saving = false
+    @State private var restEnd: Date?
+    @State private var editing: SetRef?
+
+    struct SetRef: Identifiable, Hashable { let exercise: Int; let set: Int; var id: String { "\(exercise)-\(set)" } }
+    private var row: HealthRow? { model.sessions.first { $0.id == id } }
+
+    var body: some View {
+        Group {
+            if let row {
+                List {
+                    if let restEnd, restEnd > Date() {
+                        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                            let left = max(0, Int(restEnd.timeIntervalSince(ctx.date).rounded()))
+                            HStack {
+                                Image(systemName: "timer").foregroundStyle(.orange)
+                                Text("מנוחה \(left / 60):\(String(format: "%02d", left % 60))").monospacedDigit()
+                                Spacer()
+                                Button("דלג") { self.restEnd = nil }.font(.caption2)
+                            }
+                        }
+                    }
+                    let exercises = row.data["exercises"].arrayValue
+                    ForEach(exercises.indices, id: \.self) { i in
+                        let ex = exercises[i]
+                        Section {
+                            let sets = ex["performed"].arrayValue
+                            ForEach(sets.indices, id: \.self) { j in
+                                let s = sets[j], done = s["done"].boolValue == true
+                                HStack {
+                                    Button { toggle(row, exercise: i, set: j, done: !done) } label: {
+                                        Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? .green : .secondary).font(.title3)
+                                    }.buttonStyle(.plain).accessibilityIdentifier("watch-set-\(i)-\(j)")
+                                    Button { editing = SetRef(exercise: i, set: j) } label: {
+                                        Text(setLine(s)).monospacedDigit().foregroundStyle(done ? .secondary : .primary)
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        } header: {
+                            Text(ex["name"].stringValue ?? "").lineLimit(2)
+                        }
+                    }
+                    Section {
+                        Button { finish(row) } label: { Label("סיום אימון", systemImage: "flag.checkered") }.tint(.green)
+                    }
+                }
+                .disabled(saving)
+                .sheet(item: $editing) { ref in WatchSetEditor(id: id, ref: ref) }
+            } else { ProgressView() }
+        }
+        .navigationTitle(row?.data["name"].stringValue ?? "אימון")
+        .task(id: id) {
+            // Sets ticked on the iPhone show up here.
+            while !Task.isCancelled {
+                if !saving, editing == nil { _ = await model.latestWorkout(id) }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+        .task(id: restEnd) {
+            guard let restEnd else { return }
+            let wait = restEnd.timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            guard !Task.isCancelled, self.restEnd == restEnd else { return }
+            WKInterfaceDevice.current().play(.notification)
+            self.restEnd = nil
+        }
+    }
+
+    private func setLine(_ s: JSONValue) -> String {
+        let reps = Int(s["reps"].doubleValue ?? 0), weight = s["weight"].doubleValue ?? 0
+        return weight > 0 ? "\(reps) × \(weight.formatted(.number.precision(.fractionLength(0...1)))) ק״ג" : "\(reps) חזרות"
+    }
+    private func toggle(_ row: HealthRow, exercise: Int, set: Int, done: Bool) {
+        guard let data = LiveWorkout.updatingSet(row.data, exercise: exercise, set: set, done: done) else { return }
+        WKInterfaceDevice.current().play(.click)
+        let ex = row.data["exercises"].arrayValue[exercise]
+        if done, ex["supersetNext"].boolValue != true, let rest = ex["rest"].doubleValue, rest > 0 { restEnd = Date().addingTimeInterval(rest) }
+        save(row, data)
+    }
+    private func finish(_ row: HealthRow) {
+        save(row, LiveWorkout.finishing(row.data, at: Date())) { Task { await model.refresh() } }
+    }
+    private func save(_ row: HealthRow, _ data: JSONValue, then: (() -> Void)? = nil) {
+        saving = true
+        Task {
+            if await model.saveWorkout(row, data: data) != nil { then?() } else { WKInterfaceDevice.current().play(.failure) }
+            saving = false
+        }
+    }
+}
+
+/// Reps and weight of one set, turned with the Digital Crown.
+private struct WatchSetEditor: View {
+    @EnvironmentObject private var model: WatchModel
+    @Environment(\.dismiss) private var dismiss
+    let id: String
+    let ref: WatchLiveWorkout.SetRef
+    @State private var reps = 0.0
+    @State private var weight = 0.0
+    @State private var field = 0
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Button("חזרות") { field = 0 }.tint(field == 0 ? .green : .gray)
+                Button("ק״ג") { field = 1 }.tint(field == 1 ? .green : .gray)
+            }.font(.caption2)
+            Text(field == 0 ? "\(Int(reps))" : weight.formatted(.number.precision(.fractionLength(0...1))))
+                .font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
+                .focusable()
+                .digitalCrownRotation(field == 0 ? $reps : $weight, from: 0, through: field == 0 ? 100 : 500, by: field == 0 ? 1 : 2.5, sensitivity: .medium)
+            HStack {
+                Button { adjust(-1) } label: { Image(systemName: "minus") }
+                Button { adjust(1) } label: { Image(systemName: "plus") }
+            }
+            Button("שמירה") { save() }.tint(.green)
+        }
+        .onAppear {
+            guard !loaded, let s = set else { return }
+            reps = s["reps"].doubleValue ?? 0; weight = s["weight"].doubleValue ?? 0; loaded = true
+        }
+    }
+    private var set: JSONValue? {
+        guard let row = model.sessions.first(where: { $0.id == id }) else { return nil }
+        let ex = row.data["exercises"].arrayValue
+        guard ex.indices.contains(ref.exercise) else { return nil }
+        let sets = ex[ref.exercise]["performed"].arrayValue
+        return sets.indices.contains(ref.set) ? sets[ref.set] : nil
+    }
+    private func adjust(_ d: Double) {
+        if field == 0 { reps = max(0, reps + d) } else { weight = max(0, weight + d * 2.5) }
+    }
+    private func save() {
+        guard let row = model.sessions.first(where: { $0.id == id }),
+              let data = LiveWorkout.updatingSet(row.data, exercise: ref.exercise, set: ref.set, reps: reps.rounded(), weight: weight) else { dismiss(); return }
+        Task { _ = await model.saveWorkout(row, data: data); dismiss() }
     }
 }

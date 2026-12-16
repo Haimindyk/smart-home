@@ -14,6 +14,9 @@ struct ActiveWorkoutView: View {
     @State private var confirmFinish = false
     @State private var demoItem: DemoRef?
     @State private var plates = false
+    @State private var swapping: SwapRef?
+    @State private var swapped: (exercise: Int, pick: CatalogExercise)?
+    @State private var warmUp: WarmUpRef?
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     private var exercises: [JSONValue] { row.data["exercises"].arrayValue }
     private var doneSets: Int { exercises.flatMap { $0["performed"].arrayValue }.filter { $0["done"].boolValue == true }.count }
@@ -40,12 +43,25 @@ struct ActiveWorkoutView: View {
                     Section {
                         ForEach(Array(exercise["performed"].arrayValue.enumerated()), id: \.offset) { setIndex, set in
                             SetRow(index: setIndex, set: set, enabled: isActive) { reps, weight, done in
-                                update(exIndex, setIndex, reps: reps, weight: weight, done: done, rest: Int(exercise["rest"].doubleValue ?? 90))
+                                // In a superset the rest starts after the last exercise of the group, not between them.
+                                update(exIndex, setIndex, reps: reps, weight: weight, done: done, rest: exercise["supersetNext"].boolValue == true ? 0 : Int(exercise["rest"].doubleValue ?? 90))
                             }
                         }
                         if let notes = exercise["notes"].stringValue, !notes.isEmpty { Text(notes).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) }
                         if let last = previous(exercise) { Text("פעם קודמת: \(last)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).accessibilityIdentifier("workout-previous") }
                         if isActive {
+                            HStack(spacing: 14) {
+                                Button { swapping = SwapRef(index: exIndex) } label: { Label("החלפה", systemImage: "arrow.triangle.2.circlepath") }
+                                    .accessibilityIdentifier("workout-swap-\(exIndex)")
+                                if let working = exercise["performed"].arrayValue.compactMap({ $0["weight"].doubleValue }).max(), !TrainingInsights.warmUp(working: working).isEmpty {
+                                    Button { warmUp = WarmUpRef(name: exercise["name"].stringValue ?? "תרגיל", working: working) } label: { Label("חימום", systemImage: "flame") }
+                                }
+                                if exIndex < exercises.count - 1 {
+                                    Button { toggleSuperset(exIndex) } label: {
+                                        Label(exercise["supersetNext"].boolValue == true ? "בטל סופרסט" : "סופרסט עם הבא", systemImage: "link")
+                                    }
+                                }
+                            }.font(.hb(.footnote, .semibold)).buttonStyle(.borderless)
                             HStack {
                                 Button { changeSets(exIndex, add: true) } label: { Label("הוספת סט", systemImage: "plus") }
                                 Spacer()
@@ -54,6 +70,7 @@ struct ActiveWorkoutView: View {
                         }
                     } header: {
                         HStack {
+                            if exIndex > 0, exercises[exIndex - 1]["supersetNext"].boolValue == true { Image(systemName: "link").accessibilityLabel("סופרסט עם הקודם") }
                             Text(exercise["name"].stringValue ?? "תרגיל")
                             Spacer()
                             if let found = ExerciseDemos.resolve(name: exercise["name"].stringValue ?? "", catalogId: exercise["catalogId"].stringValue) {
@@ -97,8 +114,58 @@ struct ActiveWorkoutView: View {
             .onChange(of: restEnd) { _, _ in publishLiveActivity() }
             .sheet(item: $demoItem) { ExerciseDemoSheet(name: $0.name, demo: $0.demo) }
             .sheet(isPresented: $plates) { PlateCalculatorSheet().presentationDetents([.medium, .large]) }
+            .sheet(item: $swapping) { ref in
+                let exercise = exercises.indices.contains(ref.index) ? exercises[ref.index] : .null
+                let catalogId = exercise["catalogId"].stringValue
+                let muscle = ExerciseCatalog.all.first { $0.id == catalogId }?.muscle ?? (ExerciseCatalog.muscleLabels.first { $0.value == exercise["muscle"].stringValue }?.key ?? exercise["muscle"].stringValue ?? "")
+                SwapExerciseSheet(muscle: muscle, current: catalogId, exclude: Set(exercises.compactMap { $0["catalogId"].stringValue })) { picked in
+                    swapExercise(ref.index, with: picked)
+                    swapped = (ref.index, picked)
+                }.presentationDragIndicator(.visible)
+            }
+            .sheet(item: $warmUp) { ref in WarmUpSheet(name: ref.name, working: ref.working).presentationDetents([.medium]) }
+            .confirmationDialog("להחליף גם בתוכנית?", isPresented: Binding(get: { swapped != nil }, set: { if !$0 { swapped = nil } }), titleVisibility: .visible) {
+                Button("רק באימון הזה") { swapped = nil }
+                Button("גם בתוכנית, מהאימון הבא") {
+                    if let s = swapped { Task { await swapInPlan(s.exercise, with: s.pick) } }
+                    swapped = nil
+                }
+            } message: { Text("למשל כשהמכשיר היה תפוס: אפשר להחליף רק הפעם, או לעדכן את התוכנית.") }
         }
         .interactiveDismissDisabled(saving)
+    }
+    /// Replaces an exercise in this workout (an occupied machine): same sets and reps, the new exercise's last
+    /// weight if it was done before, else no weight.
+    private func swapExercise(_ index: Int, with pick: CatalogExercise) {
+        guard case .object(var payload) = row.data, var list = payload["exercises"]?.arrayValue, list.indices.contains(index), case .object(var e) = list[index] else { return }
+        let original = e["name"]
+        e["catalogId"] = .string(pick.id); e["name"] = .string(pick.he); e["muscle"] = .string(pick.muscle); e["equipment"] = .string(pick.equipment)
+        e.removeValue(forKey: "demoId"); e.removeValue(forKey: "alternativeDemoId")
+        let last = Progression.lastPerformance(of: .object(["catalogId": .string(pick.id)]), in: store.workouts, excluding: row.id)
+        let weight = last?.exercise["performed"].arrayValue.filter { $0["done"].boolValue == true }.compactMap { $0["weight"].doubleValue }.max() ?? 0
+        e["weight"] = .number(weight)
+        if let note = original?.stringValue { e["notes"] = .string(String("הוחלף מ־\(note)".prefix(2000))) }
+        e["performed"] = .array((e["performed"]?.arrayValue ?? []).map { set in
+            guard case .object(var s) = set, s["done"]?.boolValue != true else { return set }
+            s["weight"] = .number(weight); return .object(s)
+        })
+        list[index] = .object(e); payload["exercises"] = .array(list)
+        row = HealthRow(id: row.id, owner_user_id: row.owner_user_id, data: .object(payload), version: row.version, deleted_at: row.deleted_at)
+        Task { await persist() }
+    }
+    private func swapInPlan(_ index: Int, with pick: CatalogExercise) async {
+        guard let planId = row.data["planId"].stringValue, let plan = store.plans.first(where: { $0.id == planId }) else { return }
+        // The plan's exercise in the same place (sessions keep the plan's order).
+        let list = plan.data["exercises"].arrayValue
+        guard list.indices.contains(index) else { return }
+        _ = await store.swapPlanExercise(plan, index: index, with: pick)
+    }
+    private func toggleSuperset(_ index: Int) {
+        guard case .object(var payload) = row.data, var list = payload["exercises"]?.arrayValue, list.indices.contains(index), case .object(var e) = list[index] else { return }
+        if e["supersetNext"]?.boolValue == true { e.removeValue(forKey: "supersetNext") } else { e["supersetNext"] = .bool(true) }
+        list[index] = .object(e); payload["exercises"] = .array(list)
+        row = HealthRow(id: row.id, owner_user_id: row.owner_user_id, data: .object(payload), version: row.version, deleted_at: row.deleted_at)
+        Task { await persist() }
     }
     private func restButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Text(title).font(.hb(.subheadline, .bold)).frame(maxWidth: .infinity, minHeight: 36) }
@@ -137,6 +204,7 @@ struct ActiveWorkoutView: View {
             guard sets.count < 20 else { return }
             var copy: [String: JSONValue] = ["reps": .number(sets.last?["reps"].doubleValue ?? 10), "weight": .number(sets.last?["weight"].doubleValue ?? 0), "done": .bool(false)]
             if case .object(let last) = sets.last { for (k, v) in last where copy[k] == nil { copy[k] = v } }
+            copy["id"] = .string(UUID().uuidString.lowercased())
             sets.append(.object(copy))
         } else {
             guard sets.count > 1 else { return }
@@ -257,6 +325,30 @@ struct PlateCalculatorSheet: View {
                     if r.leftover > 0 { Text("אי אפשר להגיע בדיוק: חסרים \(r.leftover.formatted()) ק״ג.").font(.hb(.footnote)).foregroundStyle(Color.fatCoralText) }
                 }
             }.navigationTitle("מחשבון פלטות").navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+private struct SwapRef: Identifiable { let index: Int; var id: Int { index } }
+private struct WarmUpRef: Identifiable { let name: String; let working: Double; var id: String { "\(name)-\(working)" } }
+
+/// Suggested warm-up sets before the working weight (not logged as working sets).
+private struct WarmUpSheet: View {
+    let name: String
+    let working: Double
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(TrainingInsights.warmUp(working: working).enumerated()), id: \.offset) { i, set in
+                        HStack {
+                            Text("חימום \(i + 1)")
+                            Spacer()
+                            Text("\(set.weight.formatted(.number.precision(.fractionLength(0...1)))) ק״ג × \(set.reps)").monospacedDigit().bold()
+                        }
+                    }
+                } footer: { Text("סטים קלים לפני משקל העבודה (\(working.formatted(.number.precision(.fractionLength(0...1)))) ק״ג): מנוחה קצרה ביניהם, בלי להתעייף. הם לא נספרים כסטי עבודה.") }
+            }.navigationTitle("חימום · \(name)").navigationBarTitleDisplayMode(.inline)
         }
     }
 }

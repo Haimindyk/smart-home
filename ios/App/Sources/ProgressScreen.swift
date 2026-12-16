@@ -86,6 +86,7 @@ struct ProgressScreen: View {
                     }
                     expenditureCard
                     muscleVolumeCard
+                    recoveryCard
                     measurementsCard
                 }.padding(16).padding(.bottom, 110)  // clear of the floating tab bar and add button
             }.wellnessScreen().safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }.toolbar(.hidden, for: .navigationBar).refreshable { await Task { await store.refresh() }.value }
@@ -181,6 +182,52 @@ struct ProgressScreen: View {
                 }
             }.environment(\.layoutDirection, .rightToLeft)
         }
+    }
+    /// How recovered each muscle trained in the last 5 days is (like Fitbod's recovery map), from done sets.
+    private var recovery: [TrainingInsights.Recovery] {
+        let since = Date().addingTimeInterval(-5 * 86_400)
+        var trained: [TrainingInsights.Trained] = []
+        for session in store.workouts where session.data["status"].stringValue != "cancelled" {
+            guard let end = LiveWorkout.parse(session.data["endedAt"].stringValue) ?? LiveWorkout.parse(session.data["startedAt"].stringValue), end >= since else { continue }
+            for e in session.data["exercises"].arrayValue {
+                let raw = e["muscle"].stringValue ?? ""
+                guard let muscle = ExerciseCatalog.all.first(where: { $0.id == e["catalogId"].stringValue })?.muscle
+                        ?? (ExerciseCatalog.muscleLabels[raw] != nil ? raw : ExerciseCatalog.muscleLabels.first { $0.value == raw }?.key) else { continue }
+                let sets = e["performed"].arrayValue.filter { $0["done"].boolValue == true }.count
+                if sets > 0 { trained.append(.init(muscle: muscle, end: end, sets: sets)) }
+            }
+        }
+        return TrainingInsights.recovery(trained)
+    }
+    private var recoveryCard: some View {
+        card("התאוששות שרירים") {
+            let rows = recovery
+            VStack(alignment: .leading, spacing: 8) {
+                if rows.isEmpty {
+                    Text("כל השרירים מוכנים. אחרי אימון תראה כאן מתי כל שריר מוכן שוב לעבודה קשה.").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                } else {
+                    ForEach(rows, id: \.muscle) { row in
+                        HStack(spacing: 10) {
+                            Text(ExerciseCatalog.muscleLabels[row.muscle] ?? row.muscle).font(.hb(.subheadline)).frame(width: 84, alignment: .leading)
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.wellnessChip)
+                                    Capsule().fill(row.ready >= 1 ? Color.proteinBlue : row.ready >= 0.6 ? Color.kcalAmber : Color.fatCoral)
+                                        .frame(width: geo.size.width * max(0.04, row.ready))
+                                }
+                            }.frame(height: 12)
+                            Text(recoveryText(row)).font(.hb(.caption, .bold)).monospacedDigit().frame(width: 72, alignment: .trailing)
+                        }.accessibilityElement(children: .combine).accessibilityLabel("\(ExerciseCatalog.muscleLabels[row.muscle] ?? row.muscle): \(recoveryText(row))")
+                    }
+                    Text("הערכה לפי מספר הסטים והזמן שעבר: שריר שעבד קשה צריך 2–3 ימים. כחול = מוכן.").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                }
+            }.environment(\.layoutDirection, .rightToLeft)
+        }
+    }
+    private func recoveryText(_ row: TrainingInsights.Recovery) -> String {
+        if row.ready >= 1 { return "מוכן" }
+        let hours = Int(ceil(row.readyAt.timeIntervalSinceNow / 3600))
+        return hours >= 24 ? "עוד \(Int((Double(hours) / 24).rounded())) ימים" : "עוד \(max(1, hours)) ש׳"
     }
     private func progressRow(_ title: String, _ value: Int, _ needed: Int) -> some View {
         ProgressView(value: Double(min(value, needed)), total: Double(needed)) {

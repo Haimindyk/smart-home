@@ -38,6 +38,7 @@ struct TodayScreen: View {
                     DayRail()
                     CalorieCard().daySwipe(store)
                     SummaryCarousel()
+                    MicroHighlights()
                     HStack {
                         Text("הארוחות שלך").sectionTitle()
                         Spacer()
@@ -412,5 +413,45 @@ extension AppStore {
     func moveDay(_ amount: Int) {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = timeZone
         if let date = calendar.date(byAdding: .day, value: amount, to: selectedDate) { selectedDate = date }
+    }
+}
+
+/// Fiber to reach, added sugar and sodium to stay under (Cronometer-style highlights), for the selected day.
+private struct MicroHighlights: View {
+    @EnvironmentObject private var store: AppStore
+    var body: some View {
+        let meals = store.dayMeals
+        if !meals.isEmpty {
+            let target = TrainingInsights.microTargets(kcal: store.goal["kcal"].doubleValue ?? 2000)
+            let items = meals.flatMap { $0.data["items"].arrayValue }
+            HStack(spacing: 8) {
+                chip("סיבים", nutrientTotal(meals: meals, nutrient: "fiber"), target.fiber, "ג׳", goal: true, known: known(items, "fiber"))
+                chip("סוכר מוסף", nutrientTotal(meals: meals, nutrient: "sugar"), target.sugarMax, "ג׳", goal: false, known: known(items, "sugar"))
+                chip("נתרן", nutrientTotal(meals: meals, nutrient: "sodium"), target.sodiumMax, "מ״ג", goal: false, known: known(items, "sodium"))
+            }.environment(\.layoutDirection, .rightToLeft)
+        }
+    }
+    private func known(_ items: [JSONValue], _ key: String) -> Bool {
+        items.allSatisfy { $0["food"]["per100"][key].doubleValue != nil }
+    }
+    /// goal: a target to reach (green when reached); otherwise a limit (coral when passed).
+    private func chip(_ title: String, _ value: Double, _ target: Double, _ unit: String, goal: Bool, known: Bool) -> some View {
+        let ratio = target > 0 ? value / target : 0
+        let color: Color = goal ? (ratio >= 1 ? .proteinBlue : .kcalAmber) : (ratio > 1 ? .fatCoral : .proteinBlue)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+            Text("\(Int(value.rounded()))\(known ? "" : "+")/\(Int(target)) \(unit)").font(.hb(.subheadline, .bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.wellnessChip)
+                    Capsule().fill(color).frame(width: geo.size.width * min(1, ratio))
+                }
+            }.frame(height: 6)
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.wellnessHairline))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(Int(value.rounded())) מתוך \(goal ? "יעד" : "מקסימום") \(Int(target)) \(unit)\(known ? "" : ", חלק מהפריטים בלי נתון")")
     }
 }

@@ -67,14 +67,6 @@ final class HealthReader {
                                 linkedSessionID: workout.metadata?[LiveWorkout.sessionMetadataKey] as? String)
         }
     }
-    /// Opens the watch app in workout mode (heart rate, active energy, ticking sets on the wrist) for the workout just
-    /// started here. Nothing happens without a paired watch that has the app.
-    func startWatchWorkout() {
-        guard HKHealthStore.isHealthDataAvailable() else { return }
-        let configuration = HKWorkoutConfiguration()
-        configuration.activityType = .traditionalStrengthTraining; configuration.locationType = .indoor
-        store.startWatchApp(with: configuration) { _, _ in }
-    }
     func todaySteps() async throws -> Double? {
         let end = Date(); let start = Calendar.current.startOfDay(for: end)
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end)

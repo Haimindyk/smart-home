@@ -66,6 +66,7 @@ export const exerciseSchema = z.object({
   duration: z.number().min(0).max(1440).default(0),
   distance: z.number().min(0).max(1000).default(0),
   notes: z.string().max(2000).default(""),
+  supersetNext: z.boolean().optional(),
 });
 export type Exercise = z.infer<typeof exerciseSchema>;
 export const setSchema = z.object({

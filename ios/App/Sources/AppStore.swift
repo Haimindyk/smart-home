@@ -924,7 +924,6 @@ final class AppStore: ObservableObject {
             let row = try await backend.save(table: "workout_sessions", owner: owner, payload: payload)
             if session?.owner == owner { workouts.append(row); result = row }
         }
-        if result != nil { health.startWatchWorkout() }
         return result
     }
     /// The server copy of a session (the watch may have ticked sets or finished it).
