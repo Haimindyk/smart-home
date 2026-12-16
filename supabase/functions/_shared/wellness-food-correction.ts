@@ -81,35 +81,38 @@ export function correctionSchema(
     required: ["changes", "additions"],
   };
 }
+/**
+ * Applies a model's correction to the logged items. Each change or addition is checked on its own: a piece that breaks a
+ * rule (an amount the person did not write, an addition they did not mention, a food already listed) is left out, and
+ * the rest still applies. Only an answer with nothing usable is rejected, so one bad piece no longer fails the whole
+ * correction.
+ */
 export function applyFoodCorrection(
   raw: unknown,
   items: unknown[],
   correction: string,
 ) {
   const r = record(raw);
-  const additions = r.additions ?? [];
-  if (
-    !Array.isArray(r.changes) ||
-    r.changes.length > 10 ||
-    !Array.isArray(additions) ||
-    additions.length > 5 ||
-    r.changes.length + additions.length < 1 ||
-    items.length + additions.length > 100
-  )
-    throw new Error("invalid_output");
+  const changes = Array.isArray(r.changes) ? r.changes.slice(0, 10) : [];
+  const additions = Array.isArray(r.additions) ? r.additions.slice(0, 5) : [];
   const allowed = correctionContext(items),
     seen = new Set<string>();
   if (!allowed.length) throw new Error("invalid_output");
   const result = items.map((i) => ({ ...record(i) }));
-  for (const change of r.changes) {
+  const skipped: string[] = [];
+  let applied = 0;
+  for (const change of changes) {
     const c = record(change),
       ref = text(c.itemRef, 20),
       original = allowed.find((i) => i.itemRef === ref);
-    if (!original || seen.has(ref)) throw new Error("invalid_output");
-    seen.add(ref);
+    if (!original || seen.has(ref)) {
+      skipped.push("unknown_item");
+      continue;
+    }
+    // An amount the person did not write is ignored: the logged amount stays.
     let quantity = original.quantity;
     if (c.newQuantity !== null && c.newQuantity !== undefined) {
-      const proposed = number(c.newQuantity, 0.1, 10000);
+      const proposed = Number(c.newQuantity);
       const units =
         original.basis === "ml"
           ? /([0-9]+(?:[.,][0-9]+)?)\s*(?:מ[״"]?ל|ml\b)/gi
@@ -117,8 +120,8 @@ export function applyFoodCorrection(
       const explicit = [...correction.matchAll(units)].some(
         (match) => Number(match[1].replace(",", ".")) === proposed,
       );
-      if (!explicit) throw new Error("invalid_output");
-      quantity = proposed;
+      if (explicit && proposed >= 0.1 && proposed <= 10000) quantity = proposed;
+      else skipped.push("unstated_amount");
     }
     const sameIdentity = text(c.name, 200) === original.name;
     const nutrientCorrection =
@@ -126,19 +129,32 @@ export function applyFoodCorrection(
         correction,
       );
     const keepFood = sameIdentity && !nutrientCorrection;
-    const parsed = parseNutrition({
-      items: [
-        {
-          name: c.name,
-          quantity,
-          basis: original.basis,
-          per100: keepFood ? original.per100 : c.per100,
-          assumption: c.assumption,
-        },
-      ],
-      needsClarification: false,
-      question: "",
-    }).items[0];
+    let parsed;
+    try {
+      parsed = parseNutrition({
+        items: [
+          {
+            name: c.name,
+            quantity,
+            basis: original.basis,
+            per100: keepFood ? original.per100 : c.per100,
+            assumption: c.assumption,
+          },
+        ],
+        needsClarification: false,
+        question: "",
+      }).items[0];
+    } catch {
+      skipped.push("invalid_change");
+      continue;
+    }
+    // A change that keeps the same food at the same amount changes nothing.
+    if (keepFood && quantity === original.quantity) {
+      skipped.push("no_change");
+      continue;
+    }
+    seen.add(ref);
+    applied++;
     const index = Number(ref.slice(1)),
       item = result[index];
     result[index] = {
@@ -169,29 +185,20 @@ export function applyFoodCorrection(
   for (const rawAddition of additions) {
     const a = record(rawAddition),
       mention = normalized(text(a.mentionedText, 200)),
-      position = description.indexOf(mention);
+      position = mention ? description.indexOf(mention) : -1;
+    const before = position < 0 ? "" : description.slice(0, position),
+      after = position < 0 ? "" : description.slice(position + mention.length);
     if (
       position < 0 ||
       !/[a-zא-ת]{2}/i.test(mention) ||
       /^(?:גם|יש|עוד|לא|בלי|ללא|אין|also|add|missing|food)$/i.test(mention) ||
-      /(?:אין|בלי|ללא|לא|\bno|\bwithout|\bnot)(?:\s+[a-zא-ת]+){0,3}\s*$/i.test(
-        description.slice(0, position),
-      )
-    )
-      throw new Error("invalid_output");
-    const parsed = parseNutrition({
-      items: [a],
-      needsClarification: false,
-      question: "",
-    }).items[0];
-    const after = description.slice(position + mention.length),
-      before = description.slice(0, position);
-    if (
-      /^\s*(?:לא\s+(?:היה|היו|נמצא|נמצאה|קיים|קיימת)|אין(?:\s|$)|was not|is not|not present)/i.test(
-        after,
-      )
-    )
-      throw new Error("invalid_output");
+      /(?:אין|בלי|ללא|לא|\bno|\bwithout|\bnot)(?:\s+[a-zא-ת]+){0,3}\s*$/i.test(before) ||
+      /^\s*(?:לא\s+(?:היה|היו|נמצא|נמצאה|קיים|קיימת)|אין(?:\s|$)|was not|is not|not present)/i.test(after)
+    ) {
+      skipped.push("unmentioned_addition");
+      continue;
+    }
+    // An amount the person wrote next to the ingredient is the amount, whatever the model answered.
     const explicit =
       after.match(
         /^\s*(?::|–|-)?\s*([0-9]+(?:[.,][0-9]+)?)\s*(גרם|grams?|g|ג|מיליליטר|מל|ml)(?=\s|[,.;:]|$)/i,
@@ -199,24 +206,37 @@ export function applyFoodCorrection(
       before.match(
         /([0-9]+(?:[.,][0-9]+)?)\s*(גרם|grams?|g|ג|מיליליטר|מל|ml)\s*$/i,
       );
-    if (explicit) {
-      const basis = /^(?:מיליליטר|מל|ml)$/i.test(explicit[2]) ? "ml" : "g",
-        quantity = Number(explicit[1].replace(",", "."));
-      if (
-        parsed.basis !== basis ||
-        parsed.quantity !== quantity ||
-        parsed.quantityLow !== quantity ||
-        parsed.quantityHigh !== quantity
-      )
-        throw new Error("invalid_output");
+    const stated = explicit
+      ? {
+          basis: /^(?:מיליליטר|מל|ml)$/i.test(explicit[2]) ? "ml" : "g",
+          quantity: Number(explicit[1].replace(",", ".")),
+        }
+      : null;
+    let parsed;
+    try {
+      parsed = parseNutrition({
+        items: [
+          stated
+            ? { ...a, basis: stated.basis, quantity: stated.quantity, quantityLow: stated.quantity, quantityHigh: stated.quantity }
+            : a,
+        ],
+        needsClarification: false,
+        question: "",
+      }).items[0];
+    } catch {
+      skipped.push("invalid_addition");
+      continue;
     }
     if (
       result.some(
         (i) =>
           normalized(String(record(i.food).name)) === normalized(parsed.name),
       )
-    )
-      throw new Error("invalid_output");
+    ) {
+      skipped.push("duplicate_addition");
+      continue;
+    }
+    applied++;
     result.push({
       id: crypto.randomUUID(),
       quantity: parsed.quantity,
@@ -231,5 +251,8 @@ export function applyFoodCorrection(
       assumption: `נוסף לפי התיאור שלך. ${parsed.assumption}`,
     });
   }
+  if (skipped.length)
+    console.warn(JSON.stringify({ event: "meal_correction_parts_skipped", reasons: skipped, applied }));
+  if (!applied || result.length > 100) throw new Error("invalid_output");
   return result;
 }
