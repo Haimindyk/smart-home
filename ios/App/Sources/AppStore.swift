@@ -683,7 +683,18 @@ final class AppStore: ObservableObject {
         /// Exercises the trainee wants in the program, and ones that do not suit them.
         var include: [String] = []
         var avoid: [String] = []
-        init() {}
+        /// Where they train: "gym" (all equipment), "home" (body weight plus what they have), or "custom".
+        var location = "gym" { didSet { applyLocation() } }
+        static let allEquipment: Set<String> = ["bodyweight", "dumbbell", "barbell", "machine", "cable", "pullup"]
+        static let homeEquipment: [String] = ["dumbbell", "pullup", "barbell"]
+        init() { equipment = Self.allEquipment }
+        mutating func applyLocation() {
+            switch location {
+            case "gym": equipment = Self.allEquipment
+            case "home": equipment = equipment.intersection(Self.homeEquipment).union(["bodyweight"])
+            default: break
+            }
+        }
         /// The preferences saved in the profile last time, so the form opens with them.
         init(saved v: JSONValue) {
             guard case .object = v else { return }
@@ -698,6 +709,8 @@ final class AppStore: ObservableObject {
             dayMuscles = v["dayMuscles"].arrayValue.map { $0.arrayValue.compactMap(\.stringValue) }
             include = v["include"].arrayValue.compactMap(\.stringValue)
             avoid = v["avoid"].arrayValue.compactMap(\.stringValue)
+            let place = v["location"].stringValue ?? (equipment == Self.allEquipment ? "gym" : "custom")
+            location = place
         }
         /// How many templates the split rotates through (the same rule as the server).
         var templateCount: Int {
@@ -717,7 +730,7 @@ final class AppStore: ObservableObject {
         var json: JSONValue {
             var fields: [String: JSONValue] = ["goal": .string(goal), "experience": .string(experience), "days": .array(days.sorted().map { .number(Double($0)) }), "minutes": .number(Double(minutes)),
                      "split": .string(split), "focus": .array(focus.map { .string($0) }), "equipment": .array(equipment.sorted().map { .string($0) }),
-                     "avoid": .array(avoid.map { .string($0) }), "include": .array(include.filter { !avoid.contains($0) }.map { .string($0) }), "notes": .string(String(notes.prefix(1000)))]
+                     "location": .string(location), "avoid": .array(avoid.map { .string($0) }), "include": .array(include.filter { !avoid.contains($0) }.map { .string($0) }), "notes": .string(String(notes.prefix(1000)))]
             if let usableDayMuscles { fields["dayMuscles"] = .array(usableDayMuscles.map { .array($0.map { .string($0) }) }) }
             return .object(fields)
         }
@@ -789,6 +802,23 @@ final class AppStore: ObservableObject {
         return await write("לא הצלחנו לשמור את התוכנית.") { backend, owner in
             let row = try await backend.save(table: "workout_plans", owner: owner, payload: payload)
             if session?.owner == owner { plans.append(row) }
+        }
+    }
+    /// Replaces one exercise of a saved plan with a catalog exercise, keeping its sets, reps and rest (the load starts open).
+    func swapPlanExercise(_ stale: HealthRow, index: Int, with exercise: CatalogExercise) async -> Bool {
+        let row = plans.first { $0.id == stale.id } ?? stale
+        guard case .object(var fields) = row.data else { return false }
+        var list = row.data["exercises"].arrayValue
+        guard list.indices.contains(index), case .object(var e) = list[index] else { return false }
+        let hold: [String: Double] = ["Plank": 30, "Side_Bridge": 30]
+        e["catalogId"] = .string(exercise.id); e["name"] = .string(exercise.he); e["muscle"] = .string(exercise.muscle); e["equipment"] = .string(exercise.equipment)
+        e["weight"] = .number(0); e["loadUnknown"] = .bool(true); e.removeValue(forKey: "demoId")
+        if let seconds = hold[exercise.id] { e["holdSeconds"] = .number(seconds); e["reps"] = .number(1) }
+        else if e["holdSeconds"] != nil { e.removeValue(forKey: "holdSeconds"); e["reps"] = .number(10) }
+        list[index] = .object(e); fields["exercises"] = .array(list)
+        return await write("לא הצלחנו להחליף את התרגיל.") { backend, owner in
+            let saved = try await backend.save(table: "workout_plans", owner: owner, payload: .object(fields), existing: row)
+            if session?.owner == owner, let i = plans.firstIndex(where: { $0.id == row.id }) { plans[i] = saved }
         }
     }
     func archivePlan(_ row: HealthRow) async -> Bool {

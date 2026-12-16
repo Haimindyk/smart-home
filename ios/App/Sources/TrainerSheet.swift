@@ -19,6 +19,8 @@ struct TrainerSheet: View {
     @State private var proposal: JSONValue?
     @State private var requestID = ""
     @State private var choosingExercises = false
+    @State private var swapping: SwapTarget?
+    private struct SwapTarget: Identifiable { let changeId: String; let exerciseId: String; let catalogId: String?; let muscle: String; let exclude: Set<String>; var id: String { changeId + exerciseId } }
     private let dayNames = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"]
     private let letters = ["A", "B", "C", "D", "E", "F"]
     private let muscles = ExerciseCatalog.muscleOrder
@@ -57,6 +59,9 @@ struct TrainerSheet: View {
             .wellnessScreen().navigationTitle("מאמן AI").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
             .sheet(isPresented: $choosingExercises) { ExerciseWishesSheet(prefs: $prefs).presentationDragIndicator(.visible) }
+            .sheet(item: $swapping) { target in
+                SwapExerciseSheet(muscle: target.muscle, current: target.catalogId, exclude: target.exclude, equipment: prefs.equipment) { picked in Task { await swap(target, to: picked) } }.presentationDragIndicator(.visible)
+            }
             .onAppear {
                 guard !loaded else { return }; loaded = true
                 prefs = AppStore.TrainingPreferences(saved: store.profile["trainingPreferences"])
@@ -111,8 +116,17 @@ struct TrainerSheet: View {
             if ownSplit, ["ab", "abc", "custom"].contains(prefs.split) { daySplitSection }
             Section { FlowChips(items: muscles, selected: { prefs.focus.contains($0) }, label: { ExerciseCatalog.muscleLabels[$0] ?? $0 }) { m in
                 if let i = prefs.focus.firstIndex(of: m) { prefs.focus.remove(at: i) } else if prefs.focus.count < 3 { prefs.focus.append(m) } } } header: { Text("דגש (עד 3)") }
-            Section { FlowChips(items: equipment, selected: { prefs.equipment.contains($0) }, label: { ExerciseCatalog.equipmentLabels[$0] ?? $0 }) { e in
-                if prefs.equipment.contains(e) { prefs.equipment.remove(e) } else { prefs.equipment.insert(e) } } } header: { Text("ציוד זמין") }
+            Section {
+                Picker("איפה מתאמנים", selection: $prefs.location) { Text("חדר כושר").tag("gym"); Text("בבית").tag("home"); Text("בחירה ידנית").tag("custom") }.pickerStyle(.segmented).accessibilityIdentifier("trainer-location")
+                if prefs.location == "home" {
+                    Text("מה יש לך בבית? (משקל גוף תמיד כלול)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                    FlowChips(items: AppStore.TrainingPreferences.homeEquipment, selected: { prefs.equipment.contains($0) }, label: { ExerciseCatalog.equipmentLabels[$0] ?? $0 }) { e in
+                        if prefs.equipment.contains(e) { prefs.equipment.remove(e) } else { prefs.equipment.insert(e) } }
+                } else if prefs.location == "custom" {
+                    FlowChips(items: equipment, selected: { prefs.equipment.contains($0) }, label: { ExerciseCatalog.equipmentLabels[$0] ?? $0 }) { e in
+                        if prefs.equipment.contains(e) { prefs.equipment.remove(e) } else { prefs.equipment.insert(e) } }
+                }
+            } header: { Text("איפה מתאמנים") } footer: { Text(prefs.location == "gym" ? "המאמן יכול להשתמש בכל הציוד של חדר כושר." : prefs.location == "home" ? "המאמן ישתמש רק במשקל הגוף ובמה שסימנת." : "סמן את הציוד שזמין לך.") }
             Section {
                 Button { choosingExercises = true } label: {
                     HStack {
@@ -122,7 +136,7 @@ struct TrainerSheet: View {
                         if !prefs.avoid.isEmpty { Text("\(prefs.avoid.count) ✕").foregroundStyle(Color.fatCoralText) }
                     }
                 }.accessibilityIdentifier("trainer-exercises")
-            } footer: { Text("תרגיל שסימנת ״רוצה״ ייכנס לתוכנית, ותרגיל שסימנת ״לא מתאים״ לא יופיע.") }
+            } footer: { Text("תרגיל שסימנת ״רוצה״ ייכנס לתוכנית. במקום תרגיל שסימנת ״לא מתאים״ המאמן יבחר חלופה לאותו שריר.") }
             Section { TextField("למשל: ברך רגישה, אוהב דדליפט, בלי ריצה, מנוחות קצרות", text: $prefs.notes, axis: .vertical).lineLimit(2...6).accessibilityIdentifier("trainer-notes") }
                 header: { Text("בקשות למאמן") } footer: { Text("המאמן מתייחס לכל בקשה כאן כדרישה, ואם משהו לא אפשרי הוא יגיד.") }
             if let error { Section { Text(error).foregroundStyle(Color.fatCoralText) } }
@@ -201,7 +215,16 @@ struct TrainerSheet: View {
             Section { Label("\(change["data"]["name"].stringValue ?? "אימון") יוסר מהתוכנית (נשמר בהיסטוריה)", systemImage: "archivebox").foregroundStyle(Color.wellnessSecondary) }
         } else {
             Section {
-                ForEach(Array(change["data"]["exercises"].arrayValue.enumerated()), id: \.offset) { _, e in exerciseRow(e) }
+                ForEach(Array(change["data"]["exercises"].arrayValue.enumerated()), id: \.offset) { _, e in
+                    HStack(spacing: 8) {
+                        exerciseRow(e).frame(maxWidth: .infinity, alignment: .leading)
+                        if proposal?["kind"].stringValue == "program", let changeId = change["id"].stringValue, let exerciseId = e["id"].stringValue {
+                            Button { swapping = SwapTarget(changeId: changeId, exerciseId: exerciseId, catalogId: e["catalogId"].stringValue, muscle: e["muscle"].stringValue ?? "", exclude: Set(change["data"]["exercises"].arrayValue.compactMap { $0["catalogId"].stringValue })) } label: {
+                                Image(systemName: "arrow.left.arrow.right").font(.hb(.subheadline, .semibold)).frame(width: 40, height: 40).background(Color.wellnessChip, in: Circle())
+                            }.buttonStyle(.plain).disabled(busy).accessibilityLabel("החלפת \(e["name"].stringValue ?? "תרגיל")").accessibilityIdentifier("trainer-swap")
+                        }
+                    }
+                }
             } header: { Text(change["data"]["name"].stringValue ?? "תוכנית") } footer: {
                 if let notes = change["data"]["notes"].stringValue, !notes.isEmpty { Text(notes) }
             }
@@ -266,6 +289,15 @@ struct TrainerSheet: View {
         case .failure(let e):
             error = e == .connection ? "אין חיבור לשרת." : e == .server(400) ? "המאמן לא הצליח לבנות תוכנית שעומדת בכל הבקשות. נסה לשחרר אחת מהן (למשל פחות שרירים ביום, או יותר זמן לאימון)." : "המאמן לא זמין כרגע. אפשר לנסות שוב מאוחר יותר."
             return false
+        }
+    }
+    /// Replaces one exercise in the proposal (no AI call); the server keeps the proposal that will be saved on approval.
+    @MainActor private func swap(_ target: SwapTarget, to exercise: CatalogExercise) async {
+        guard let id = proposal?["requestId"].stringValue else { return }
+        busy = true; error = nil; defer { busy = false }
+        switch await store.call("wellness-ai", .object(["action": .string("swap"), "requestId": .string(id), "changeId": .string(target.changeId), "exerciseId": .string(target.exerciseId), "catalogId": .string(exercise.id)])) {
+        case .success(let result): if !result["changes"].arrayValue.isEmpty { proposal = result }
+        case .failure: error = "לא הצלחנו להחליף את התרגיל. אפשר לנסות שוב."
         }
     }
     @MainActor private func apply() async {
@@ -333,6 +365,49 @@ struct ExerciseWishesSheet: View {
         else if let i = prefs.avoid.firstIndex(of: id) { prefs.avoid.remove(at: i) }
         else if prefs.include.count < 12 { prefs.include.append(id) }
         else { prefs.avoid.append(id) }
+    }
+}
+
+/// Pick a replacement: exercises for the same muscle first (with the trainee's equipment), then everything else.
+struct SwapExerciseSheet: View {
+    let muscle: String
+    let current: String?
+    let exclude: Set<String>
+    var equipment: Set<String>? = nil
+    let onPick: (CatalogExercise) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var showAll = false
+    private func usable(_ e: CatalogExercise) -> Bool { e.id != current && !exclude.contains(e.id) && (equipment?.contains(e.equipment) ?? true) }
+    private var sameMuscle: [CatalogExercise] { ExerciseCatalog.all.filter { $0.muscle == muscle && usable($0) } }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    if sameMuscle.isEmpty { Text("אין עוד תרגיל לשריר הזה עם הציוד שלך.").foregroundStyle(Color.wellnessSecondary) }
+                    ForEach(sameMuscle) { row($0) }
+                } header: { Text("חלופות ל\(ExerciseCatalog.muscleLabels[muscle] ?? "אותו שריר")") }
+                if showAll {
+                    ForEach(ExerciseCatalog.muscleOrder.filter { $0 != muscle }, id: \.self) { m in
+                        let list = ExerciseCatalog.all.filter { $0.muscle == m && usable($0) }
+                        if !list.isEmpty { Section(ExerciseCatalog.muscleLabels[m] ?? m) { ForEach(list) { row($0) } } }
+                    }
+                } else {
+                    Section { Button("הצג תרגילים לשרירים אחרים") { withAnimation { showAll = true } } }
+                }
+            }
+            .wellnessList().navigationTitle("החלפת תרגיל").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
+        }
+    }
+    private func row(_ e: CatalogExercise) -> some View {
+        Button { onPick(e); dismiss() } label: {
+            HStack(spacing: 12) {
+                if let d = ExerciseDemos.resolve(name: e.he, catalogId: e.id) { ExerciseThumb(demo: d, size: 44) }
+                VStack(alignment: .leading, spacing: 3) { Text(e.he).font(.hb(.headline, .semibold)).foregroundStyle(Color.wellnessInk); Text(e.equipmentHe).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary) }
+                Spacer()
+                Image(systemName: "arrow.left.arrow.right.circle").foregroundStyle(Color.wellnessSecondary)
+            }
+        }.accessibilityElement(children: .combine).accessibilityIdentifier("swap-\(e.id)")
     }
 }
 

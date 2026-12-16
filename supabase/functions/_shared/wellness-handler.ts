@@ -13,6 +13,7 @@ import {
   effectiveSplit,
   templateCount,
   makeProgram,
+  swapProposalExercise,
   type ProgramBase,
   makeAdjustment,
   parseNutrition,
@@ -128,6 +129,34 @@ export async function handleWellness(req: Request, env: Environment) {
         throw new Error("failed");
       }
       return json(response.data);
+    }
+    if (input.action === "swap") {
+      // Replace one exercise in a proposal that is waiting for approval: no AI call, the trainee picks the exercise.
+      const id = uuid(input.requestId);
+      const job = check(
+        await admin
+          .from("wellness_ai_jobs")
+          .select("id,kind,status,result")
+          .eq("id", id)
+          .eq("owner_user_id", user.id)
+          .maybeSingle(),
+      );
+      if (!job || job.kind !== "coach" || job.status !== "complete") throw new Error("not_found");
+      const swapped = swapProposalExercise(
+        job.result,
+        text(input.changeId, 100),
+        text(input.exerciseId, 100),
+        text(input.catalogId, 100),
+      );
+      check(
+        await admin
+          .from("wellness_ai_jobs")
+          .update({ result: swapped, updated_at: new Date().toISOString() })
+          .eq("id", id)
+          .eq("owner_user_id", user.id)
+          .eq("status", "complete"),
+      );
+      return json({ ...swapped, requestId: id, analysisId: id, status: "complete" });
     }
     if (input.action === "reject") {
       check(
@@ -548,6 +577,16 @@ export async function handleWellness(req: Request, env: Environment) {
             }),
           };
         });
+      // Exercises from the previous version that the trainee now marked as not suiting them: same muscle, other exercise.
+      const replaceMuscles = [
+        ...new Set(
+          previousPlans
+            .flatMap((p) => p.exercises.map((e) => e.catalogId))
+            .filter((id): id is string => !!id && preferences!.avoid.includes(id))
+            .map((id) => wellnessExercises.find((c) => c.id === id)?.muscle)
+            .filter((m): m is string => !!m),
+        ),
+      ];
       const age = (() => {
         const birth = typeof profile.birthDate === "string" ? new Date(profile.birthDate) : null;
         if (!birth || Number.isNaN(birth.getTime())) return null;
@@ -570,7 +609,9 @@ export async function handleWellness(req: Request, env: Environment) {
         `Return {message:Hebrew,reasons:[Hebrew],plans:[{name:Hebrew,notes:Hebrew,exercises:[{catalogId,sets,reps,rest}]}]}. EXACTLY ${templates} templates for a ${split} rotation on ${preferences!.days.length} training days a week. Use ONLY catalog ids. ` +
         dayRule +
         `preferences.notes are the trainee's own requests (for example "not chest and back on the same day", "I want deadlifts", "short rest", "a sore knee"): treat each one as a requirement and follow it unless it is unsafe or the catalog/equipment cannot do it; then say so plainly in the message. ` +
-        `Every id in preferences.include must appear; never use preferences.avoid. Give preferences.focus muscles clearly more weekly sets than the rest, without neglecting the others. ` +
+        `Every id in preferences.include must appear; never use preferences.avoid. preferences.avoid lists exercises the trainee dislikes: wherever one of them would fit, use a different catalog exercise for the SAME muscle (and equipment they have) so that muscle is still trained, and name the swap in reasons. ` +
+        `${preferences!.location === "home" ? "The trainee trains at home: prefer simple setups with the listed equipment. " : preferences!.location === "gym" ? "The trainee trains in a full gym. " : ""}` +
+        `Give preferences.focus muscles clearly more weekly sets than the rest, without neglecting the others. ` +
         `Personalise with trainee (sex, age, weight, objective) and history (their recent sessions: keep exercises they already do and progress on, prefer familiar movements for a beginner, replace anything with pain feedback, and match total volume to their experience and recovery). ` +
         `${templates > 1 ? "Do not repeat the same exercise across templates unless the trainee asked for it. " : ""}` +
         `3-10 exercises per template (aim for ${targetExercises} so the session fits ${preferences!.minutes} minutes), beginner 1-3 sets, otherwise 1-5; 3-30 reps, rest 30-240 seconds. ` +
@@ -591,6 +632,8 @@ export async function handleWellness(req: Request, env: Environment) {
             ? ""
             : reason === "wrong_day_muscles"
               ? ` The previous attempt was rejected: a template trained a muscle group outside its dayMuscles, or missed one. Template i may use ONLY exercises whose catalog muscle is in dayMuscles[i], and must include each of those muscles.`
+              : reason === "missing_alternative"
+                ? ` The previous attempt was rejected: an exercise the trainee dislikes was dropped without a replacement. Add another catalog exercise for each of these muscles: ${replaceMuscles.join(", ")}.`
               : reason === "missing_requested_exercise"
                 ? ` The previous attempt was rejected: it left out an exercise from preferences.include. Every one of them must appear.`
                 : reason === "program_too_long"
@@ -608,10 +651,10 @@ export async function handleWellness(req: Request, env: Environment) {
           4000,
         );
         try {
-          program = makeProgram(raw, preferences!, startDate, programBase) as unknown as Record<string, unknown>;
+          program = makeProgram(raw, preferences!, startDate, programBase, replaceMuscles) as unknown as Record<string, unknown>;
         } catch (error) {
           lastError = error;
-          if (!["invalid_output", "program_too_long", "unbalanced_program", "wrong_day_muscles", "missing_requested_exercise"].includes((error as Error).message)) throw error;
+          if (!["invalid_output", "program_too_long", "unbalanced_program", "wrong_day_muscles", "missing_requested_exercise", "missing_alternative"].includes((error as Error).message)) throw error;
         }
       }
       if (!program) throw lastError;
@@ -766,6 +809,7 @@ export async function handleWellness(req: Request, env: Environment) {
             "program_too_long",
             "wrong_day_muscles",
             "missing_requested_exercise",
+            "missing_alternative",
           ].includes(e instanceof Error ? e.message : "")
             ? (e as Error).message
             : "failed",
@@ -785,6 +829,7 @@ export async function handleWellness(req: Request, env: Environment) {
         "program_too_long",
         "wrong_day_muscles",
         "missing_requested_exercise",
+        "missing_alternative",
         "quota_exhausted",
         "version_conflict",
         "request_conflict",

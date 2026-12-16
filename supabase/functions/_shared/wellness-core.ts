@@ -14,6 +14,8 @@ export type TrainingPreferences = {
   dayMuscles?: string[][];
   /** Exercises the trainee wants in the program. */
   include?: string[];
+  /** Where they train: a home with some equipment, a gym, or a hand-picked equipment list. */
+  location?: "home" | "gym" | "custom";
 };
 export const trainingMuscles = [
   "legs",
@@ -183,6 +185,7 @@ export function parsePreferences(value: unknown): TrainingPreferences {
     ),
     notes: text(p.notes, 1000),
   };
+  if (p.location != null) parsed.location = choices(p.location, ["home", "gym", "custom"]) as TrainingPreferences["location"];
   if (p.include != null) {
     const include = list(p.include, wellnessExercises.map((e) => e.id), 12).filter((id) => !parsed.avoid.includes(id));
     if (include.length) parsed.include = include;
@@ -269,6 +272,8 @@ export function makeProgram(
   p: TrainingPreferences,
   startDate: string,
   base: ProgramBase[] = [],
+  /** Muscles whose exercise the trainee no longer wants: each needs another exercise for the same muscle. */
+  replaceMuscles: string[] = [],
 ): CoachProposal {
   const r = record(raw),
     split = effectiveSplit(p),
@@ -397,6 +402,15 @@ export function makeProgram(
     return c && !all.some((e) => e.catalogId === id) && (!dayMuscles || dayMuscles.some((d) => d.includes(c.muscle)));
   });
   if (missing.length) throw new Error("missing_requested_exercise");
+  if (
+    replaceMuscles.some(
+      (m) =>
+        !all.some((e) => e.muscle === m) &&
+        offered.some((c) => c.muscle === m) &&
+        (!dayMuscles || dayMuscles.some((d) => d.includes(m))),
+    )
+  )
+    throw new Error("missing_alternative");
   const reasons = Array.isArray(r.reasons)
     ? r.reasons.filter((x): x is string => typeof x === "string").map((x) => x.trim().slice(0, 240)).filter(Boolean).slice(0, 6)
     : [];
@@ -406,6 +420,42 @@ export function makeProgram(
     reasons,
     changes,
   };
+}
+/**
+ * Swaps one exercise of a proposal for another catalog exercise, keeping its sets, reps and rest. Used before the
+ * proposal is approved, so the trainee can replace anything they do not want without asking the AI again.
+ */
+export function swapProposalExercise(
+  proposal: unknown,
+  changeId: string,
+  exerciseId: string,
+  catalogId: string,
+  equipment?: string[],
+): CoachProposal {
+  const r = record(proposal) as unknown as CoachProposal;
+  if (!Array.isArray(r.changes)) throw new Error("invalid_input");
+  const change = r.changes.find((c) => c.id === changeId && !c.data?.archived);
+  const c = wellnessExercises.find((e) => e.id === catalogId);
+  if (!change || !c || (equipment && !equipment.includes(c.equipment))) throw new Error("invalid_input");
+  const index = change.data.exercises.findIndex((e) => e.id === exerciseId);
+  if (index < 0 || change.data.exercises.some((e, i) => i !== index && e.catalogId === c.id)) throw new Error("invalid_input");
+  const old = change.data.exercises[index];
+  const next: PlanExercise = {
+    ...old,
+    catalogId: c.id,
+    demoId: c.demoId,
+    name: c.he,
+    muscle: c.muscle,
+    equipment: c.equipment,
+    weight: 0,
+    loadUnknown: true,
+    reps: holdExercises[c.id] ? 1 : old.holdSeconds ? 10 : old.reps,
+  };
+  if (holdExercises[c.id]) next.holdSeconds = holdExercises[c.id];
+  else delete next.holdSeconds;
+  if (!c.demoId) delete next.demoId;
+  const exercises = change.data.exercises.map((e, i) => (i === index ? next : e));
+  return { ...r, changes: r.changes.map((x) => (x === change ? { ...x, data: { ...x.data, exercises } } : x)) };
 }
 export function isPlanScheduled(
   plan: Pick<
