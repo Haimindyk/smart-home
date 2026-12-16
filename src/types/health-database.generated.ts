@@ -201,6 +201,39 @@ export type HealthGeneratedDatabase = {
         };
         Relationships: [];
       };
+      body_measurements: {
+        Row: {
+          id: string;
+          owner_user_id: string;
+          data: Json;
+          version: number;
+          last_mutation_id: string;
+          created_at: string;
+          updated_at: string;
+          deleted_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          owner_user_id?: string;
+          data: Json;
+          version?: number;
+          last_mutation_id?: string;
+          created_at?: string;
+          updated_at?: string;
+          deleted_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          owner_user_id?: string;
+          data?: Json;
+          version?: number;
+          last_mutation_id?: string;
+          created_at?: string;
+          updated_at?: string;
+          deleted_at?: string | null;
+        };
+        Relationships: [];
+      };
       weight_logs: {
         Row: {
           id: string;

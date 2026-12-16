@@ -123,6 +123,7 @@ struct ProfileGoalsSheet: View {
             choice("lose", "ירידה מתונה במשקל", subtitle: "צעדים קטנים, הרגלים שנשארים", selected: objective == "lose") { objective = "lose" }
             choice("maintain", "לשמור ולהרגיש טוב", subtitle: "איזון שמתאים לחיים שלך", selected: objective == "maintain") { objective = "maintain" }
             choice("gain", "להתחזק ולבנות", subtitle: "לתמוך באימונים ובהתקדמות", selected: objective == "gain") { objective = "gain" }
+            choice("recomp", "ריקומפוזישן", subtitle: "לרדת בשומן ולבנות שריר במקביל", selected: objective == "recomp") { objective = "recomp" }
         }
     }
     private var detailsStep: some View {

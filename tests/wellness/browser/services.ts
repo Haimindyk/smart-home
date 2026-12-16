@@ -58,6 +58,7 @@ const data: Record<string, unknown[]> = {
     },
   ],
   water_logs: [],
+  body_measurements: [],
   weight_logs: [],
   nutrition_goals: [],
   personal_foods: [],

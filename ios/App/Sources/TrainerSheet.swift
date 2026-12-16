@@ -65,6 +65,10 @@ struct TrainerSheet: View {
             .onAppear {
                 guard !loaded else { return }; loaded = true
                 prefs = AppStore.TrainingPreferences(saved: store.profile["trainingPreferences"])
+                // No coach goal chosen yet: start from the nutrition objective (gain/recomp → muscle, lose → strength to keep muscle).
+                if store.profile["trainingPreferences"]["goal"].stringValue == nil {
+                    switch store.profile["objective"].stringValue { case "gain", "recomp": prefs.goal = "muscle"; case "lose": prefs.goal = "strength"; default: break }
+                }
                 ownSplit = prefs.usableDayMuscles != nil
             }
             .onChange(of: prefs.split) { _, _ in fitDays() }

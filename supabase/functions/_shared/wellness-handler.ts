@@ -27,6 +27,14 @@ import {
   resolveCatalogExercise,
 } from "./exercise-catalog.ts";
 
+// How the nutrition objective shapes the program (the diet targets change with it too).
+const objectiveTraining: Record<string, string> = {
+  lose: "Objective lose (fat loss in a calorie deficit): keep the heavy compound lifts and their loads to hold on to muscle, moderate volume (about 10-14 hard sets per muscle per week), reps 6-12, and do not add volume the deficit cannot recover from. Say in reasons that strength work protects muscle while losing weight. ",
+  maintain: "Objective maintain: balanced strength and hypertrophy work, moderate volume. ",
+  gain: "Objective gain (muscle gain in a surplus): higher hypertrophy volume (about 14-20 hard sets per muscle per week), reps 6-15, progressive overload every week. ",
+  recomp: "Objective recomp (lose fat and build muscle at the same time, small deficit and high protein): progressive overload on compound lifts is the priority, moderate-high volume (about 12-16 hard sets per muscle per week), reps 6-12, add load or reps each week; mention in reasons that the program and the high-protein targets work together. ",
+};
+
 const uuid = (v: unknown) => {
   if (
     typeof v !== "string" ||
@@ -612,6 +620,7 @@ export async function handleWellness(req: Request, env: Environment) {
         `Every id in preferences.include must appear; never use preferences.avoid. preferences.avoid lists exercises the trainee dislikes: wherever one of them would fit, use a different catalog exercise for the SAME muscle (and equipment they have) so that muscle is still trained, and name the swap in reasons. ` +
         `${preferences!.location === "home" ? "The trainee trains at home: prefer simple setups with the listed equipment. " : preferences!.location === "gym" ? "The trainee trains in a full gym. " : ""}` +
         `Give preferences.focus muscles clearly more weekly sets than the rest, without neglecting the others. ` +
+        `${objectiveTraining[String(profile?.objective ?? "")] ?? ""}` +
         `Personalise with trainee (sex, age, weight, objective) and history (their recent sessions: keep exercises they already do and progress on, prefer familiar movements for a beginner, replace anything with pain feedback, and match total volume to their experience and recovery). ` +
         `${templates > 1 ? "Do not repeat the same exercise across templates unless the trainee asked for it. " : ""}` +
         `3-10 exercises per template (aim for ${targetExercises} so the session fits ${preferences!.minutes} minutes), beginner 1-3 sets, otherwise 1-5; 3-30 reps, rest 30-240 seconds. ` +

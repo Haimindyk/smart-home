@@ -30,6 +30,7 @@ final class AppStore: ObservableObject {
     private var profileRow: HealthRow?
     @Published private(set) var waterLogs: [HealthRow] = []
     @Published private(set) var weightLogs: [HealthRow] = []
+    @Published private(set) var bodyMeasurements: [HealthRow] = []
     @Published private(set) var candidates: [AppleWorkout] = []
     @Published private(set) var steps: Double?
     /// Apple Health daily summaries ("yyyy-MM-dd" → metric → value), last 30 days, for the activity screen.
@@ -192,13 +193,15 @@ final class AppStore: ObservableObject {
             async let wt = backend.rows(table: "weight_logs", owner: owner)
             async let pf = backend.rows(table: "personal_foods", owner: owner)
             async let rc = backend.rows(table: "recipes", owner: owner)
+            async let bm = backend.rows(table: "body_measurements", owner: owner)
             let snapshot = try await (m, g, p, w, h)
             let extras = try await (wl, wt)
             let library = try await (pf, rc)
+            let measured = (try? await bm) ?? bodyMeasurements
             guard request == revision, session?.owner == owner else { return }
             diaryLoaded = true
             meals = snapshot.0; goals = snapshot.1; plans = snapshot.2; workouts = snapshot.3; profile = snapshot.4.first?.data ?? .null; profileRow = snapshot.4.first
-            waterLogs = extras.0; weightLogs = extras.1; personalFoods = library.0; recipes = library.1
+            waterLogs = extras.0; weightLogs = extras.1; personalFoods = library.0; recipes = library.1; bodyMeasurements = measured
             // Activity synced earlier (this or another phone) shows even before Health is read again.
             if let synced = try? await backend.dailyMetrics(owner: owner), session?.owner == owner {
                 dailyMetrics = synced.merging(dailyMetrics) { server, local in server.merging(local) { _, fresh in fresh } }
@@ -323,7 +326,7 @@ final class AppStore: ObservableObject {
     func logout() async {
         if let token = PushManager.shared.deviceToken, let owner = session?.owner { try? await backend?.unregisterPushDevice(token: token, owner: owner) }
         revision += 1; healthRevision += 1
-        session = nil; meals = []; goals = []; plans = []; workouts = []; profile = .null; profileRow = nil; waterLogs = []; weightLogs = []
+        session = nil; meals = []; goals = []; plans = []; workouts = []; profile = .null; profileRow = nil; waterLogs = []; weightLogs = []; bodyMeasurements = []
         candidates = []; selection = []; dismissedSyncedFor = nil; lastAutoImportCheck = nil; steps = nil; burnedKcal = nil; healthLoaded = false; diaryLoaded = false; importMessage = nil; error = nil; dailyMetrics = [:]
         busy = false; loading = false; phase = .signingOut
         await backend?.signOut()
@@ -439,8 +442,30 @@ final class AppStore: ObservableObject {
         guard !loggingWeight else { return false }; loggingWeight = true; defer { loggingWeight = false } // a double tap must not log it twice
         let date = dateKey
         return await write("לא הצלחנו לשמור את המשקל.") { backend, owner in
-            let row = try await backend.save(table: "weight_logs", owner: owner, payload: .object(["date": .string(date), "weight": .number((kg * 10).rounded() / 10)]))
-            if session?.owner == owner { weightLogs.append(row) }
+            // One weigh-in a day: a second one today replaces the first.
+            let existing = weightLogs.first { $0.data["date"].stringValue == date }
+            let row = try await backend.save(table: "weight_logs", owner: owner, payload: .object(["date": .string(date), "weight": .number((kg * 10).rounded() / 10)]), existing: existing)
+            if session?.owner == owner { weightLogs.removeAll { $0.id == row.id }; weightLogs.append(row) }
+        }
+    }
+    /// Body measurements in cm (bodyFat in %), one row a day: saving the same day again merges into it.
+    static let measurementKinds: [(key: String, title: String, unit: String)] = [("waist", "בטן", "ס״מ"), ("chest", "חזה", "ס״מ"), ("hips", "ירכיים/אגן", "ס״מ"), ("arm", "זרוע", "ס״מ"), ("thigh", "ירך", "ס״מ"), ("neck", "צוואר", "ס״מ"), ("bodyFat", "אחוז שומן", "%")]
+    func saveMeasurements(date: String, values: [String: Double]) async -> Bool {
+        let clean = values.filter { key, value in value.isFinite && (key == "bodyFat" ? (2...70).contains(value) : (10...300).contains(value)) }
+        guard !clean.isEmpty, clean.count == values.count else { error = "המידות חייבות להיות בין 10 ל־300 ס״מ ואחוז השומן בין 2 ל־70."; return false }
+        return await write("לא הצלחנו לשמור את המדידות.") { backend, owner in
+            let existing = bodyMeasurements.first { $0.data["date"].stringValue == date }
+            var fields = existing?.data.objectValue ?? [:]
+            fields["date"] = .string(date)
+            for (key, value) in clean { fields[key] = .number((value * 10).rounded() / 10) }
+            let row = try await backend.save(table: "body_measurements", owner: owner, payload: .object(fields), existing: existing)
+            if session?.owner == owner { bodyMeasurements.removeAll { $0.id == row.id }; bodyMeasurements.append(row) }
+        }
+    }
+    func deleteMeasurement(_ row: HealthRow) async {
+        _ = await write("לא הצלחנו למחוק את המדידה.") { backend, owner in
+            try await backend.softDelete(table: "body_measurements", row: row, owner: owner)
+            if session?.owner == owner { bodyMeasurements.removeAll { $0.id == row.id } }
         }
     }
     func searchFoods(query: String, barcode: String? = nil) async -> [JSONValue]? {
@@ -750,7 +775,7 @@ final class AppStore: ObservableObject {
     /// Saves the profile (creating it on first use) and a nutrition goal effective from `goal.date`, like the web app's "profile and targets" flow.
     func saveProfileAndGoal(birthDate: String?, height: Double?, weight: Double?, physiology: String?, activity: String, objective: String, goal: (date: String, kcal: Int, protein: Int, carbs: Int, fat: Int, method: String)) async -> Bool {
         guard goal.kcal >= 500, goal.kcal <= 10_000, goal.protein >= 0, goal.protein <= 500, goal.carbs >= 0, goal.carbs <= 1500, goal.fat >= 0, goal.fat <= 500,
-              ["manual", "calculated"].contains(goal.method), ["sedentary", "light", "moderate", "high"].contains(activity), ["lose", "maintain", "gain"].contains(objective),
+              ["manual", "calculated"].contains(goal.method), ["sedentary", "light", "moderate", "high"].contains(activity), ["lose", "maintain", "gain", "recomp"].contains(objective),
               height.map({ (80...250).contains($0) }) ?? true, weight.map({ (20...400).contains($0) }) ?? true else { error = "בדוק את הערכים שהוזנו."; return false }
         var fields: [String: JSONValue]
         if let row = profileRow, case .object(let f) = row.data { fields = f } else {
