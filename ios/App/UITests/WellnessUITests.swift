@@ -176,7 +176,7 @@ final class WellnessUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["מאמן AI"].waitForExistence(timeout: 5))
         capture(app, name: "native-trainer-form")
         var tries = 0
-        while !app.buttons["trainer-generate"].exists && tries < 6 { app.swipeUp(); tries += 1 }
+        while !app.buttons["trainer-generate"].exists && tries < 12 { app.swipeUp(); tries += 1 }
         XCTAssertTrue(app.buttons["trainer-generate"].exists, "The form must be able to reach its submit button")
         app.buttons["trainer-generate"].tap()
         XCTAssertTrue(app.buttons["trainer-apply"].waitForExistence(timeout: 5), "The proposal must be shown for approval before anything is saved")

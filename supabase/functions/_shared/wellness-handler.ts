@@ -11,7 +11,9 @@ import {
   text,
   parsePreferences,
   effectiveSplit,
+  templateCount,
   makeProgram,
+  type ProgramBase,
   makeAdjustment,
   parseNutrition,
   type PlanData,
@@ -235,6 +237,42 @@ export async function handleWellness(req: Request, env: Environment) {
           )
         : null;
     if (input.action === "adjust" && !plan) throw new Error("not_found");
+    // Rebuilding an existing program: its current templates, updated in place when the proposal is applied.
+    const programBase: ProgramBase[] =
+      input.action === "program" && input.programId != null
+        ? ((check(
+            await admin
+              .from("workout_plans")
+              .select("id,version,data")
+              .eq("owner_user_id", user.id)
+              .eq("data->>programId", uuid(input.programId))
+              .is("deleted_at", null),
+          ) ?? []) as ProgramBase[])
+            .filter((p) => !p.data.archived)
+            .sort((a, b) => (a.data.cycleIndex ?? 0) - (b.data.cycleIndex ?? 0))
+        : [];
+    if (input.action === "program" && input.programId != null && !programBase.length) throw new Error("not_found");
+    // What the trainee actually did lately (any plan): the coach keeps what works and swaps what hurts.
+    const recentTraining =
+      input.action === "program"
+        ? ((check(
+            await admin
+              .from("workout_sessions")
+              .select("data")
+              .eq("owner_user_id", user.id)
+              .is("deleted_at", null)
+              .order("created_at", { ascending: false })
+              .limit(20),
+          ) ?? []) as { data: SessionEvidence & { date?: string } }[]).map(({ data }) => ({
+            date: data.date,
+            feedback: data.feedback,
+            exercises: (data.exercises ?? []).filter((e) => !e.skipped).map((e) => {
+              const done = (e.performed ?? []).filter((set) => set.done);
+              const best = done.reduce((top, set) => (set.weight > top.weight || (set.weight === top.weight && set.reps > top.reps) ? set : top), { weight: 0, reps: 0 });
+              return { name: e.name, catalogId: e.catalogId, sets: done.length, best: done.length ? `${best.weight}kg x ${best.reps}` : null };
+            }),
+          }))
+        : [];
     const sessions = plan
       ? (check(
           await admin
@@ -489,39 +527,91 @@ export async function handleWellness(req: Request, env: Environment) {
       )
         throw new Error("invalid_input");
       const split = effectiveSplit(preferences!),
-        templates =
-          split === "full_body"
-            ? 1
-            : split === "ab"
-              ? 2
-              : split === "abc"
-                ? 3
-                : preferences!.days.length;
+        templates = templateCount(preferences!);
       const available = wellnessExercises.filter(
         (e) =>
           preferences!.equipment.includes(e.equipment) &&
           !preferences!.avoid.includes(e.id),
       );
+      // A revision: the previous proposal (or the program being rebuilt) and what the trainee wants changed.
+      const revision = input.revision && typeof input.revision === "object" ? (input.revision as Record<string, unknown>) : null;
+      const feedback = revision ? text(revision.feedback ?? "", 1500) : "";
+      const previousPlans = (Array.isArray(revision?.plans) ? (revision!.plans as unknown[]) : programBase.map((p) => p.data))
+        .slice(0, 6)
+        .map((raw) => {
+          const plan = record(raw);
+          return {
+            name: text(plan.name ?? "", 150),
+            exercises: (Array.isArray(plan.exercises) ? plan.exercises : []).slice(0, 12).map((e) => {
+              const x = record(e);
+              return { catalogId: typeof x.catalogId === "string" ? x.catalogId.slice(0, 100) : undefined, sets: x.sets, reps: x.reps, rest: x.rest };
+            }),
+          };
+        });
+      const age = (() => {
+        const birth = typeof profile.birthDate === "string" ? new Date(profile.birthDate) : null;
+        if (!birth || Number.isNaN(birth.getTime())) return null;
+        return Math.floor((new Date(today).getTime() - birth.getTime()) / (365.25 * 86400000));
+      })();
+      const trainee = {
+        sex: profile.physiology ?? null,
+        age,
+        weightKg: profile.weight ?? null,
+        heightCm: profile.height ?? null,
+        objective: profile.objective ?? null,
+      };
       // About 285 s per exercise (3 sets of 10 reps with 75 s rest) plus a 5 minute warm-up: tell the model how many fit.
       const targetExercises = Math.max(3, Math.min(10, Math.floor((preferences!.minutes * 60 - 300) / 285)));
+      const dayRule = preferences!.dayMuscles
+        ? `The trainee designed the split: template i trains ONLY the muscle groups in preferences.dayMuscles[i] (catalog "muscle" field) and EVERY one of them; never put another muscle group on that day. Name each template by its letter and muscles in Hebrew (e.g. "A · חזה, כתפיים, יד אחורית"). `
+        : `Design the split yourself so each day is coherent (e.g. upper/lower or push/pull/legs) and name each template by its letter and main muscles in Hebrew (e.g. "A · פלג גוף עליון"). Cover push,pull,squat,hinge,core across the program. `;
       const guidance =
-        `You plan exercise for healthy adults. Return {message:Hebrew rationale,plans:[{name:Hebrew,notes:Hebrew,exercises:[{catalogId,sets,reps,rest}]}]}. EXACTLY ${templates} templates for ${split}. Use ONLY the supplied catalog. Cover push,pull,squat,hinge,core across the program. Emphasize requested muscles without neglecting others. ` +
+        `You are an experienced strength coach writing a personal program for ONE trainee. The trainee's wishes come first. ` +
+        `Return {message:Hebrew,reasons:[Hebrew],plans:[{name:Hebrew,notes:Hebrew,exercises:[{catalogId,sets,reps,rest}]}]}. EXACTLY ${templates} templates for a ${split} rotation on ${preferences!.days.length} training days a week. Use ONLY catalog ids. ` +
+        dayRule +
+        `preferences.notes are the trainee's own requests (for example "not chest and back on the same day", "I want deadlifts", "short rest", "a sore knee"): treat each one as a requirement and follow it unless it is unsafe or the catalog/equipment cannot do it; then say so plainly in the message. ` +
+        `Every id in preferences.include must appear; never use preferences.avoid. Give preferences.focus muscles clearly more weekly sets than the rest, without neglecting the others. ` +
+        `Personalise with trainee (sex, age, weight, objective) and history (their recent sessions: keep exercises they already do and progress on, prefer familiar movements for a beginner, replace anything with pain feedback, and match total volume to their experience and recovery). ` +
+        `${templates > 1 ? "Do not repeat the same exercise across templates unless the trainee asked for it. " : ""}` +
         `3-10 exercises per template (aim for ${targetExercises} so the session fits ${preferences!.minutes} minutes), beginner 1-3 sets, otherwise 1-5; 3-30 reps, rest 30-240 seconds. ` +
-        `Order each session with the big multi-joint lifts first, then accessories, then core. Match the goal: strength 3-6 reps with 120-240 s rest; muscle gain 6-12 reps with 60-120 s; fat loss or general fitness 8-15 reps with 45-90 s; endurance 12-20 reps with 30-60 s. ` +
-        `Balance pushing and pulling volume and do not repeat the same exercise across templates unless the split has only one. Never invent starting weights. Respect avoided exercises/equipment. No rehab, diagnoses or medical prescriptions. Hebrew message: two or three short sentences explaining the structure.`;
+        `Order each session with the big multi-joint lifts first, then accessories, then core. Match the goal: strength 3-6 reps with 120-240 s rest; muscle gain 6-12 reps with 60-120 s; general fitness 8-15 reps with 45-90 s. ` +
+        `Balance pushing and pulling volume across the week. Never invent starting weights. No rehab, diagnoses or medical prescriptions. ` +
+        `message: two or three short Hebrew sentences on the structure, addressed to the trainee. reasons: up to 5 short Hebrew bullets, each saying how one of the trainee's requests or data shaped the program. plan notes: one short Hebrew tip for that day.` +
+        (previousPlans.length
+          ? ` This is a REVISION of previousProgram. Apply the trainee's feedback exactly and keep everything they did not ask to change (same exercises, order, sets and reps) unless the rules above require a change.`
+          : "");
       let program: Record<string, unknown> | undefined;
       let lastError: unknown;
-      for (let attempt = 0; attempt < 2 && !program; attempt++) {
+      const programStarted = Date.now();
+      // A third try only while there is still time for it (the function has a wall-clock limit).
+      for (let attempt = 0; attempt < 3 && !program && (attempt < 2 || Date.now() - programStarted < 70000); attempt++) {
+        const reason = (lastError as Error | undefined)?.message;
         const hint =
           attempt === 0
             ? ""
-            : ` The previous attempt was rejected (${(lastError as Error).message}). Fix it: use at most ${Math.max(3, targetExercises - 1)} exercises per template, make sure push, pull, squat, hinge and core are all covered, include every requested muscle, and use only catalog ids.`;
-        const raw = await provider.structured(guidance + hint, { preferences, catalog: available }, 3500);
+            : reason === "wrong_day_muscles"
+              ? ` The previous attempt was rejected: a template trained a muscle group outside its dayMuscles, or missed one. Template i may use ONLY exercises whose catalog muscle is in dayMuscles[i], and must include each of those muscles.`
+              : reason === "missing_requested_exercise"
+                ? ` The previous attempt was rejected: it left out an exercise from preferences.include. Every one of them must appear.`
+                : reason === "program_too_long"
+                  ? ` The previous attempt was rejected: a session was too long for ${preferences!.minutes} minutes. Use at most ${Math.max(2, targetExercises - 1)} exercises per template or fewer sets.`
+                  : ` The previous attempt was rejected (${reason}). Fix it: use at most ${Math.max(3, targetExercises - 1)} exercises per template, include every requested muscle, and use only catalog ids.`;
+        const raw = await provider.structured(
+          guidance + hint,
+          {
+            preferences,
+            trainee,
+            history: recentTraining,
+            ...(previousPlans.length ? { previousProgram: previousPlans, feedback } : {}),
+            catalog: available,
+          },
+          4000,
+        );
         try {
-          program = makeProgram(raw, preferences!, startDate) as unknown as Record<string, unknown>;
+          program = makeProgram(raw, preferences!, startDate, programBase) as unknown as Record<string, unknown>;
         } catch (error) {
           lastError = error;
-          if (!["invalid_output", "program_too_long", "unbalanced_program"].includes((error as Error).message)) throw error;
+          if (!["invalid_output", "program_too_long", "unbalanced_program", "wrong_day_muscles", "missing_requested_exercise"].includes((error as Error).message)) throw error;
         }
       }
       if (!program) throw lastError;
@@ -674,6 +764,8 @@ export async function handleWellness(req: Request, env: Environment) {
             "unbalanced_program",
             "unsafe_progression",
             "program_too_long",
+            "wrong_day_muscles",
+            "missing_requested_exercise",
           ].includes(e instanceof Error ? e.message : "")
             ? (e as Error).message
             : "failed",
@@ -691,6 +783,8 @@ export async function handleWellness(req: Request, env: Environment) {
         "unbalanced_program",
         "unsafe_progression",
         "program_too_long",
+        "wrong_day_muscles",
+        "missing_requested_exercise",
         "quota_exhausted",
         "version_conflict",
         "request_conflict",

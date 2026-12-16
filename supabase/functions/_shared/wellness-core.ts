@@ -10,7 +10,30 @@ export type TrainingPreferences = {
   equipment: string[];
   avoid: string[];
   notes: string;
+  /** The trainee's own muscle split: template i trains exactly these muscle groups (for example A chest+shoulders, B back+legs). */
+  dayMuscles?: string[][];
+  /** Exercises the trainee wants in the program. */
+  include?: string[];
 };
+export const trainingMuscles = [
+  "legs",
+  "hamstrings",
+  "glutes",
+  "chest",
+  "back",
+  "shoulders",
+  "biceps",
+  "triceps",
+  "calves",
+  "core",
+];
+/** Number of workout templates (A, B, C…) the split rotates through. */
+export function templateCount(p: TrainingPreferences): number {
+  const split = effectiveSplit(p);
+  return split === "full_body" ? 1 : split === "ab" ? 2 : split === "abc" ? 3 : p.days.length;
+}
+/** Exercises that are held for time rather than counted in reps. */
+const holdExercises: Record<string, number> = { Plank: 30, Side_Bridge: 30 };
 export type PlanExercise = {
   id: string;
   catalogId?: string;
@@ -127,7 +150,7 @@ export function parsePreferences(value: unknown): TrainingPreferences {
     6,
   ).map(Number);
   if (!days.length) throw new Error("invalid_input");
-  return {
+  const parsed: TrainingPreferences = {
     goal: choices(p.goal, [
       "strength",
       "muscle",
@@ -147,22 +170,7 @@ export function parsePreferences(value: unknown): TrainingPreferences {
       "abc",
       "custom",
     ]) as Split,
-    focus: list(
-      p.focus,
-      [
-        "legs",
-        "hamstrings",
-        "glutes",
-        "chest",
-        "back",
-        "shoulders",
-        "biceps",
-        "triceps",
-        "calves",
-        "core",
-      ],
-      2,
-    ),
+    focus: list(p.focus, trainingMuscles, 3),
     equipment: list(
       p.equipment,
       ["bodyweight", "dumbbell", "barbell", "machine", "cable", "pullup"],
@@ -171,10 +179,29 @@ export function parsePreferences(value: unknown): TrainingPreferences {
     avoid: list(
       p.avoid,
       wellnessExercises.map((e) => e.id),
-      35,
+      80,
     ),
     notes: text(p.notes, 1000),
   };
+  if (p.include != null) {
+    const include = list(p.include, wellnessExercises.map((e) => e.id), 12).filter((id) => !parsed.avoid.includes(id));
+    if (include.length) parsed.include = include;
+  }
+  if (p.dayMuscles != null) {
+    if (!Array.isArray(p.dayMuscles) || p.dayMuscles.length > 6) throw new Error("invalid_input");
+    const days = p.dayMuscles.map((d) => list(d, trainingMuscles, 10));
+    // A day split that no longer matches the chosen split (the days or the split changed since) is left out, so the
+    // coach designs the split instead of the request failing.
+    if (
+      days.length &&
+      parsed.split !== "auto" &&
+      parsed.split !== "full_body" &&
+      days.every((d) => d.length) &&
+      days.length === templateCount(parsed)
+    )
+      parsed.dayMuscles = days;
+  }
+  return parsed;
 }
 export function effectiveSplit(p: TrainingPreferences): Exclude<Split, "auto"> {
   return p.split === "auto"
@@ -235,29 +262,31 @@ export function parseNutrition(raw: unknown): NutritionEstimate {
     question: text(obj.question ?? ""),
   };
 }
+/** An existing plan of the program being rebuilt: its templates are updated in place (old versions stay in history). */
+export type ProgramBase = { id: string; version: number; data: PlanData };
 export function makeProgram(
   raw: unknown,
   p: TrainingPreferences,
   startDate: string,
+  base: ProgramBase[] = [],
 ): CoachProposal {
   const r = record(raw),
     split = effectiveSplit(p),
-    expected =
-      split === "full_body"
-        ? 1
-        : split === "ab"
-          ? 2
-          : split === "abc"
-            ? 3
-            : p.days.length;
+    expected = templateCount(p),
+    dayMuscles = p.dayMuscles?.length === expected ? p.dayMuscles : undefined;
   if (!Array.isArray(r.plans) || r.plans.length !== expected)
     throw new Error("invalid_output");
-  const programId = crypto.randomUUID();
-  const changes = r.plans.map((raw, index) => {
+  // Only require what the user's equipment and avoid list can actually provide: with bodyweight only there may be
+  // no pulling movement, and asking for one would make every attempt fail.
+  const offered = wellnessExercises.filter(
+    (c) => p.equipment.includes(c.equipment) && !p.avoid.includes(c.id),
+  );
+  const programId = base.find((b) => b.data.programId)?.data.programId ?? crypto.randomUUID();
+  const changes: PlanChange[] = r.plans.map((raw, index) => {
     const plan = record(raw);
     if (
       !Array.isArray(plan.exercises) ||
-      plan.exercises.length < 3 ||
+      plan.exercises.length < (dayMuscles ? 2 : 3) ||
       plan.exercises.length > 10
     )
       throw new Error("invalid_output");
@@ -272,6 +301,8 @@ export function makeProgram(
         !p.equipment.includes(c.equipment)
       )
         throw new Error("invalid_output");
+      // The trainee chose which muscles go on which day: nothing else may land on that day.
+      if (dayMuscles && !dayMuscles[index].includes(c.muscle)) throw new Error("wrong_day_muscles");
       ids.add(c.id);
       const sets = number(e.sets, 1, p.experience === "beginner" ? 3 : 5),
         reps = number(e.reps, 3, 30),
@@ -298,9 +329,11 @@ export function makeProgram(
         duration: 0,
         distance: 0,
         notes: "",
-        ...(c.id === "Plank" ? { holdSeconds: 30, reps: 1 } : {}),
+        ...(holdExercises[c.id] ? { holdSeconds: holdExercises[c.id], reps: 1 } : {}),
       };
     });
+    if (dayMuscles && dayMuscles[index].some((m) => !exercises.some((e) => e.muscle === m) && offered.some((c) => c.muscle === m)))
+      throw new Error("wrong_day_muscles");
     const estimatedSeconds =
       300 +
       exercises.reduce(
@@ -312,9 +345,10 @@ export function makeProgram(
         0,
       );
     if (estimatedSeconds > p.minutes * 60) throw new Error("program_too_long");
+    const previous = base[index];
     return {
-      id: crypto.randomUUID(),
-      expectedVersion: null,
+      id: previous?.id ?? crypto.randomUUID(),
+      expectedVersion: previous?.version ?? null,
       data: {
         name: text(plan.name, 150) || `${split.toUpperCase()} ${index + 1}`,
         exercises,
@@ -325,23 +359,24 @@ export function makeProgram(
         split,
         cycleIndex: index,
         cycleLength: expected,
-        startDate,
+        startDate: previous?.data.startDate ?? startDate,
         trainingDays: p.days,
       },
     };
   });
-  const all = changes.flatMap((c) => c.data.exercises),
+  // A rebuilt program with fewer templates than before: the extra old ones are archived (still restorable from history).
+  for (const old of base.slice(expected))
+    changes.push({ id: old.id, expectedVersion: old.version, data: { ...old.data, archived: true } });
+  if (changes.length > 6) throw new Error("invalid_input");
+  const all = changes.filter((c) => !c.data.archived).flatMap((c) => c.data.exercises),
     patterns = new Set<string>(
       all.map(
         (e) => wellnessExercises.find((c) => c.id === e.catalogId)!.pattern,
       ),
     );
-  // Only require what the user's equipment and avoid list can actually provide: with bodyweight only there may be
-  // no pulling movement, and asking for one would make every attempt fail.
-  const offered = wellnessExercises.filter(
-    (c) => p.equipment.includes(c.equipment) && !p.avoid.includes(c.id),
-  );
+  // A split the trainee designed is theirs: the movement-pattern balance applies only to splits the coach designed.
   if (
+    !dayMuscles &&
     !["push", "pull", "squat", "hinge", "core"].every(
       (k) => patterns.has(k) || !offered.some((c) => c.pattern === k),
     )
@@ -349,14 +384,26 @@ export function makeProgram(
     throw new Error("unbalanced_program");
   if (
     p.focus.some(
-      (m) => !all.some((e) => e.muscle === m) && offered.some((c) => c.muscle === m),
+      (m) =>
+        !all.some((e) => e.muscle === m) &&
+        offered.some((c) => c.muscle === m) &&
+        (!dayMuscles || dayMuscles.some((d) => d.includes(m))),
     )
   )
     throw new Error("unbalanced_program");
+  // Exercises the trainee asked for must be there (when their equipment allows them and their day split has room).
+  const missing = (p.include ?? []).filter((id) => {
+    const c = offered.find((c) => c.id === id);
+    return c && !all.some((e) => e.catalogId === id) && (!dayMuscles || dayMuscles.some((d) => d.includes(c.muscle)));
+  });
+  if (missing.length) throw new Error("missing_requested_exercise");
+  const reasons = Array.isArray(r.reasons)
+    ? r.reasons.filter((x): x is string => typeof x === "string").map((x) => x.trim().slice(0, 240)).filter(Boolean).slice(0, 6)
+    : [];
   return {
     kind: "program",
     message: text(r.message ?? "", 2000),
-    reasons: [],
+    reasons,
     changes,
   };
 }

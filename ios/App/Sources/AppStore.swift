@@ -678,9 +678,48 @@ final class AppStore: ObservableObject {
         var minutes = 45
         var focus: [String] = []
         var equipment: Set<String> = ["bodyweight", "dumbbell", "machine", "cable"]
+        /// The trainee's own split: which muscle groups each template (A, B, C…) trains. Empty = the coach decides.
+        var dayMuscles: [[String]] = []
+        /// Exercises the trainee wants in the program, and ones that do not suit them.
+        var include: [String] = []
+        var avoid: [String] = []
+        init() {}
+        /// The preferences saved in the profile last time, so the form opens with them.
+        init(saved v: JSONValue) {
+            guard case .object = v else { return }
+            if let x = v["goal"].stringValue { goal = x }
+            if let x = v["experience"].stringValue { experience = x }
+            if let x = v["split"].stringValue, x != "custom" || !v["days"].arrayValue.isEmpty { split = x }
+            notes = v["notes"].stringValue ?? ""
+            let d = v["days"].arrayValue.compactMap { $0.doubleValue.map(Int.init) }; if !d.isEmpty { days = Set(d) }
+            if let m = v["minutes"].doubleValue { minutes = Int(m) }
+            focus = v["focus"].arrayValue.compactMap(\.stringValue)
+            let e = v["equipment"].arrayValue.compactMap(\.stringValue); if !e.isEmpty { equipment = Set(e) }
+            dayMuscles = v["dayMuscles"].arrayValue.map { $0.arrayValue.compactMap(\.stringValue) }
+            include = v["include"].arrayValue.compactMap(\.stringValue)
+            avoid = v["avoid"].arrayValue.compactMap(\.stringValue)
+        }
+        /// How many templates the split rotates through (the same rule as the server).
+        var templateCount: Int {
+            switch split {
+            case "full_body": return 1
+            case "ab": return 2
+            case "abc": return 3
+            case "custom": return days.count
+            default: return days.count <= 3 ? 1 : days.count == 4 ? 2 : 3
+            }
+        }
+        /// The day split is sent only when it is complete and matches the split; otherwise the coach decides.
+        var usableDayMuscles: [[String]]? {
+            guard ["ab", "abc", "custom"].contains(split), dayMuscles.count == templateCount, dayMuscles.allSatisfy({ !$0.isEmpty }) else { return nil }
+            return dayMuscles
+        }
         var json: JSONValue {
-            .object(["goal": .string(goal), "experience": .string(experience), "days": .array(days.sorted().map { .number(Double($0)) }), "minutes": .number(Double(minutes)),
-                     "split": .string(split), "focus": .array(focus.map { .string($0) }), "equipment": .array(equipment.sorted().map { .string($0) }), "avoid": .array([]), "notes": .string(String(notes.prefix(1000)))])
+            var fields: [String: JSONValue] = ["goal": .string(goal), "experience": .string(experience), "days": .array(days.sorted().map { .number(Double($0)) }), "minutes": .number(Double(minutes)),
+                     "split": .string(split), "focus": .array(focus.map { .string($0) }), "equipment": .array(equipment.sorted().map { .string($0) }),
+                     "avoid": .array(avoid.map { .string($0) }), "include": .array(include.filter { !avoid.contains($0) }.map { .string($0) }), "notes": .string(String(notes.prefix(1000)))]
+            if let usableDayMuscles { fields["dayMuscles"] = .array(usableDayMuscles.map { .array($0.map { .string($0) }) }) }
+            return .object(fields)
         }
     }
     /// Stores the preferences in the profile first, exactly like the web app, so the server reads the same values.
