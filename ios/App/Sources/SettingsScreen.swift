@@ -41,6 +41,9 @@ struct SettingsScreen: View {
                         NavigationLink { NotificationSettingsScreen() } label: { row("התראות", "bell.fill", Color.fatCoral) }
                             .buttonStyle(PressableStyle()).accessibilityIdentifier("notification-settings")
                         divider
+                        NavigationLink { SiriHelpScreen() } label: { row("סירי", "mic.fill", Color.proteinBlue, detail: "״תוסיפי לקניות בבית שלנו״") }
+                            .buttonStyle(PressableStyle()).accessibilityIdentifier("siri-settings")
+                        divider
                         NavigationLink { TrainingDataScreen() } label: { row("שיפור המודל", "wand.and.stars", Color.purple, detail: "שתף תיקונים כדי שהזיהוי ישתפר") }
                             .buttonStyle(PressableStyle()).accessibilityIdentifier("training-data")
                         divider
