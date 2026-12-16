@@ -40,44 +40,7 @@ struct ActiveWorkoutView: View {
                     }.accessibilityElement(children: .combine)
                 }
                 ForEach(Array(exercises.enumerated()), id: \.offset) { exIndex, exercise in
-                    Section {
-                        ForEach(Array(exercise["performed"].arrayValue.enumerated()), id: \.offset) { setIndex, set in
-                            SetRow(index: setIndex, set: set, enabled: isActive) { reps, weight, done in
-                                // In a superset the rest starts after the last exercise of the group, not between them.
-                                update(exIndex, setIndex, reps: reps, weight: weight, done: done, rest: exercise["supersetNext"].boolValue == true ? 0 : Int(exercise["rest"].doubleValue ?? 90))
-                            }
-                        }
-                        if let notes = exercise["notes"].stringValue, !notes.isEmpty { Text(notes).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) }
-                        if let last = previous(exercise) { Text("פעם קודמת: \(last)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).accessibilityIdentifier("workout-previous") }
-                        if isActive {
-                            HStack(spacing: 14) {
-                                Button { swapping = SwapRef(index: exIndex) } label: { Label("החלפה", systemImage: "arrow.triangle.2.circlepath") }
-                                    .accessibilityIdentifier("workout-swap-\(exIndex)")
-                                if let working = exercise["performed"].arrayValue.compactMap({ $0["weight"].doubleValue }).max(), !TrainingInsights.warmUp(working: working).isEmpty {
-                                    Button { warmUp = WarmUpRef(name: exercise["name"].stringValue ?? "תרגיל", working: working) } label: { Label("חימום", systemImage: "flame") }
-                                }
-                                if exIndex < exercises.count - 1 {
-                                    Button { toggleSuperset(exIndex) } label: {
-                                        Label(exercise["supersetNext"].boolValue == true ? "בטל סופרסט" : "סופרסט עם הבא", systemImage: "link")
-                                    }
-                                }
-                            }.font(.hb(.footnote, .semibold)).buttonStyle(.borderless)
-                            HStack {
-                                Button { changeSets(exIndex, add: true) } label: { Label("הוספת סט", systemImage: "plus") }
-                                Spacer()
-                                if exercise["performed"].arrayValue.count > 1 { Button(role: .destructive) { changeSets(exIndex, add: false) } label: { Label("הסרת סט", systemImage: "minus") } }
-                            }.font(.hb(.footnote, .semibold)).buttonStyle(.borderless)
-                        }
-                    } header: {
-                        HStack {
-                            if exIndex > 0, exercises[exIndex - 1]["supersetNext"].boolValue == true { Image(systemName: "link").accessibilityLabel("סופרסט עם הקודם") }
-                            Text(exercise["name"].stringValue ?? "תרגיל")
-                            Spacer()
-                            if let found = ExerciseDemos.resolve(name: exercise["name"].stringValue ?? "", catalogId: exercise["catalogId"].stringValue) {
-                                Button { demoItem = DemoRef(name: exercise["name"].stringValue ?? "תרגיל", demo: found) } label: { Label("הדגמה", systemImage: "play.rectangle").font(.hb(.footnote, .semibold)).frame(minHeight: 44) }.accessibilityIdentifier("workout-demo-\(found.id)")
-                            }
-                        }
-                    }
+                    exerciseSection(exIndex, exercise)
                 }
                 if isActive {
                     Section { Button { confirmFinish = true } label: { Text("סיום אימון").frame(maxWidth: .infinity) }.buttonStyle(PrimaryButton()).listRowBackground(Color.clear).listRowInsets(EdgeInsets()).disabled(saving) }
@@ -112,27 +75,76 @@ struct ActiveWorkoutView: View {
             .onAppear { publishLiveActivity() }
             .onChange(of: doneSets) { _, _ in publishLiveActivity() }
             .onChange(of: restEnd) { _, _ in publishLiveActivity() }
-            .sheet(item: $demoItem) { ExerciseDemoSheet(name: $0.name, demo: $0.demo) }
-            .sheet(isPresented: $plates) { PlateCalculatorSheet().presentationDetents([.medium, .large]) }
-            .sheet(item: $swapping) { ref in
-                let exercise = exercises.indices.contains(ref.index) ? exercises[ref.index] : .null
-                let catalogId = exercise["catalogId"].stringValue
-                let muscle = ExerciseCatalog.all.first { $0.id == catalogId }?.muscle ?? (ExerciseCatalog.muscleLabels.first { $0.value == exercise["muscle"].stringValue }?.key ?? exercise["muscle"].stringValue ?? "")
-                SwapExerciseSheet(muscle: muscle, current: catalogId, exclude: Set(exercises.compactMap { $0["catalogId"].stringValue })) { picked in
-                    swapExercise(ref.index, with: picked)
-                    swapped = (ref.index, picked)
-                }.presentationDragIndicator(.visible)
-            }
-            .sheet(item: $warmUp) { ref in WarmUpSheet(name: ref.name, working: ref.working).presentationDetents([.medium]) }
-            .confirmationDialog("להחליף גם בתוכנית?", isPresented: Binding(get: { swapped != nil }, set: { if !$0 { swapped = nil } }), titleVisibility: .visible) {
-                Button("רק באימון הזה") { swapped = nil }
-                Button("גם בתוכנית, מהאימון הבא") {
-                    if let s = swapped { Task { await swapInPlan(s.exercise, with: s.pick) } }
-                    swapped = nil
-                }
-            } message: { Text("למשל כשהמכשיר היה תפוס: אפשר להחליף רק הפעם, או לעדכן את התוכנית.") }
+            .modifier(SheetsModifier(build: workoutSheets))
         }
         .interactiveDismissDisabled(saving)
+    }
+    /// The logger's sheets and dialogs (kept out of `body` so it type-checks quickly).
+    private func workoutSheets(_ content: AnyView) -> some View {
+        content
+        .sheet(item: $demoItem) { ExerciseDemoSheet(name: $0.name, demo: $0.demo) }
+        .sheet(isPresented: $plates) { PlateCalculatorSheet().presentationDetents([.medium, .large]) }
+        .sheet(item: $swapping) { ref in
+            let exercise = exercises.indices.contains(ref.index) ? exercises[ref.index] : .null
+            let catalogId = exercise["catalogId"].stringValue
+            let muscle = ExerciseCatalog.all.first { $0.id == catalogId }?.muscle ?? (ExerciseCatalog.muscleLabels.first { $0.value == exercise["muscle"].stringValue }?.key ?? exercise["muscle"].stringValue ?? "")
+            SwapExerciseSheet(muscle: muscle, current: catalogId, exclude: Set(exercises.compactMap { $0["catalogId"].stringValue })) { picked in
+                swapExercise(ref.index, with: picked)
+                swapped = (ref.index, picked)
+            }.presentationDragIndicator(.visible)
+        }
+        .sheet(item: $warmUp) { ref in WarmUpSheet(name: ref.name, working: ref.working).presentationDetents([.medium]) }
+        .confirmationDialog("להחליף גם בתוכנית?", isPresented: Binding(get: { swapped != nil }, set: { if !$0 { swapped = nil } }), titleVisibility: .visible) {
+            Button("רק באימון הזה") { swapped = nil }
+            Button("גם בתוכנית, מהאימון הבא") {
+                if let s = swapped { Task { await swapInPlan(s.exercise, with: s.pick) } }
+                swapped = nil
+            }
+        } message: { Text("למשל כשהמכשיר היה תפוס: אפשר להחליף רק הפעם, או לעדכן את התוכנית.") }
+    }
+    @ViewBuilder private func exerciseSection(_ exIndex: Int, _ exercise: JSONValue) -> some View {
+        Section {
+            ForEach(Array(exercise["performed"].arrayValue.enumerated()), id: \.offset) { setIndex, set in
+                SetRow(index: setIndex, set: set, enabled: isActive) { reps, weight, done in
+                    // In a superset the rest starts after the last exercise of the group, not between them.
+                    update(exIndex, setIndex, reps: reps, weight: weight, done: done, rest: exercise["supersetNext"].boolValue == true ? 0 : Int(exercise["rest"].doubleValue ?? 90))
+                }
+            }
+            if let notes = exercise["notes"].stringValue, !notes.isEmpty { Text(notes).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) }
+            if let last = previous(exercise) { Text("פעם קודמת: \(last)").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).accessibilityIdentifier("workout-previous") }
+            if isActive { exerciseActions(exIndex, exercise) }
+        } header: {
+            exerciseHeader(exIndex, exercise)
+        }
+    }
+    @ViewBuilder private func exerciseActions(_ exIndex: Int, _ exercise: JSONValue) -> some View {
+        HStack(spacing: 14) {
+            Button { swapping = SwapRef(index: exIndex) } label: { Label("החלפה", systemImage: "arrow.triangle.2.circlepath") }
+                .accessibilityIdentifier("workout-swap-\(exIndex)")
+            if let working = exercise["performed"].arrayValue.compactMap({ $0["weight"].doubleValue }).max(), !TrainingInsights.warmUp(working: working).isEmpty {
+                Button { warmUp = WarmUpRef(name: exercise["name"].stringValue ?? "תרגיל", working: working) } label: { Label("חימום", systemImage: "flame") }
+            }
+            if exIndex < exercises.count - 1 {
+                Button { toggleSuperset(exIndex) } label: {
+                    Label(exercise["supersetNext"].boolValue == true ? "בטל סופרסט" : "סופרסט עם הבא", systemImage: "link")
+                }
+            }
+        }.font(.hb(.footnote, .semibold)).buttonStyle(.borderless)
+        HStack {
+            Button { changeSets(exIndex, add: true) } label: { Label("הוספת סט", systemImage: "plus") }
+            Spacer()
+            if exercise["performed"].arrayValue.count > 1 { Button(role: .destructive) { changeSets(exIndex, add: false) } label: { Label("הסרת סט", systemImage: "minus") } }
+        }.font(.hb(.footnote, .semibold)).buttonStyle(.borderless)
+    }
+    @ViewBuilder private func exerciseHeader(_ exIndex: Int, _ exercise: JSONValue) -> some View {
+        HStack {
+            if exIndex > 0, exercises[exIndex - 1]["supersetNext"].boolValue == true { Image(systemName: "link").accessibilityLabel("סופרסט עם הקודם") }
+            Text(exercise["name"].stringValue ?? "תרגיל")
+            Spacer()
+            if let found = ExerciseDemos.resolve(name: exercise["name"].stringValue ?? "", catalogId: exercise["catalogId"].stringValue) {
+                Button { demoItem = DemoRef(name: exercise["name"].stringValue ?? "תרגיל", demo: found) } label: { Label("הדגמה", systemImage: "play.rectangle").font(.hb(.footnote, .semibold)).frame(minHeight: 44) }.accessibilityIdentifier("workout-demo-\(found.id)")
+            }
+        }
     }
     /// Replaces an exercise in this workout (an occupied machine): same sets and reps, the new exercise's last
     /// weight if it was done before, else no weight.
@@ -351,4 +363,10 @@ private struct WarmUpSheet: View {
             }.navigationTitle("חימום · \(name)").navigationBarTitleDisplayMode(.inline)
         }
     }
+}
+
+/// Applies a function's modifiers to a view (lets a large `body` hand its sheets to a separate function).
+private struct SheetsModifier<Result: View>: ViewModifier {
+    let build: (AnyView) -> Result
+    func body(content: Content) -> some View { build(AnyView(content)) }
 }
