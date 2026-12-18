@@ -346,7 +346,7 @@ struct CalendarScreen: View {
             tint = e.kind == "birthday" ? .fatCoral : e.kind == "medical" ? .proteinBlue : .carbsGold
             emoji = e.emoji ?? (e.kind == "birthday" ? "🎂" : e.kind == "medical" ? "🩺" : "📌"); title = e.title; done = false
             subtitle = ([e.timeText.map { "🕒 " + $0 } ?? (e.kind == "birthday" ? "יום הולדת" : e.kind == "medical" ? "רפואי" : "אירוע"), e.location.map { "📍 " + $0 },
-                         e.recurrence == "yearly" ? "כל שנה" : nil, isRange(occ) ? rangeText(occ) : nil] as [String?]).compactMap { $0 }.joined(separator: " · ")
+                         e.recurrence == "yearly" ? "כל שנה" : nil, isRange(occ) ? rangeText(occ) : nil, home.eventReminders[e.id] != nil ? "🔔" : nil] as [String?]).compactMap { $0 }.joined(separator: " · ")
         case .task(let t):
             tint = .proteinBlue; emoji = t.emoji ?? "✅"; title = t.title; done = t.isCompleted
             let section = home.sections.first { $0.id == t.sectionID }?.name
@@ -392,7 +392,13 @@ struct EventEditorSheet: View {
     @State private var endTime = Date()
     @State private var location = ""
     @State private var participants: [String] = []
+    /// Minutes before the start for my reminder, -1 for none.
+    @State private var reminder = -1
     @Environment(\.openURL) private var openURL
+    private var reminderOptions: [(Int, String)] {
+        timed ? [(-1, "ללא"), (0, "בתחילת האירוע"), (15, "15 דקות לפני"), (60, "שעה לפני"), (1440, "יום לפני")]
+              : [(-1, "ללא"), (0, "ביום האירוע ב־9:00"), (1440, "יום לפני ב־9:00"), (10080, "שבוע לפני")]
+    }
     /// 0 all day, 1 a time, 2 a time range.
     private var timeMode: Binding<Int> {
         Binding(get: { timed ? (hasEnd ? 2 : 1) : 0 }, set: { mode in
@@ -415,6 +421,13 @@ struct EventEditorSheet: View {
                         if hasEnd { DatePicker("עד שעה", selection: $endTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL")) }
                     }
                 }
+                Section {
+                    Picker(selection: $reminder) {
+                        ForEach(reminderOptions, id: \.0) { option in Text(option.1).tag(option.0) }
+                    } label: { Label("תזכורת", systemImage: reminder < 0 ? "bell.slash" : "bell") }
+                    .pickerStyle(.menu).accessibilityIdentifier("event-reminder")
+                    .onChange(of: timed) { _, _ in if !reminderOptions.contains(where: { $0.0 == reminder }) { reminder = reminder >= 1440 ? 1440 : 0 } }
+                } footer: { if reminder >= 0 { Text("התזכורת נשלחת רק אליך.") } }
                 Section {
                     HStack {
                         Image(systemName: "mappin.and.ellipse").foregroundStyle(Color.wellnessSecondary)
@@ -457,7 +470,8 @@ struct EventEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("שמירה") { Task { await home.saveEvent(id: event?.id, title: title, kind: kind, date: date, endDate: multiDay ? endDate : nil, yearly: yearly, notes: notes, emoji: event?.emoji,
-                                                                                                        startTime: timed ? Self.hhmm(startTime) : nil, endTime: timed && hasEnd ? Self.hhmm(endTime) : nil, location: location, participants: participants); dismiss() } }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("event-save") }
+                                                                                                        startTime: timed ? Self.hhmm(startTime) : nil, endTime: timed && hasEnd ? Self.hhmm(endTime) : nil, location: location, participants: participants,
+                                                                                                        reminderMinutes: .some(reminder < 0 ? nil : reminder)); dismiss() } }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("event-save") }
             }
             .confirmationDialog("למחוק את האירוע?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { if let event { Task { await home.delete(event); dismiss() } } } }
             .onAppear {
@@ -465,6 +479,7 @@ struct EventEditorSheet: View {
                 title = event.title; kind = event.kind; yearly = event.recurrence == "yearly"; notes = event.notes ?? ""; date = DateParsing.day(event.eventDate, zone: home.timeZone) ?? Date()
                 if let end = event.endDate.flatMap({ DateParsing.day($0, zone: home.timeZone) }), end > date { multiDay = true; endDate = end } else { endDate = date }
                 location = event.location ?? ""; participants = event.participantIDs
+                reminder = home.eventReminders[event.id] ?? -1
                 if let start = event.startTime.flatMap(Self.time) { timed = true; startTime = start }
                 if let end = event.endTime.flatMap(Self.time) { hasEnd = true; endTime = end }
             }

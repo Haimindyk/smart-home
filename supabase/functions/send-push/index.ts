@@ -387,23 +387,46 @@ async function sendComment(supabase: any, comment: CommentPayload): Promise<{ se
   return { sent, skipped };
 }
 
+type EventReminderPayload = {
+  kind: "event_reminder";
+  reminder_id: string;
+  member_id: string;
+  event_id: string;
+  title: string | null;
+  emoji: string | null;
+  event_date: string;
+  start_time?: string | null;
+  end_time?: string | null;
+  location?: string | null;
+  minutes_before?: number | null;
+};
+
+/** "היום 19:30" / "מחר" / "ג׳ 3.12 19:30–21:00" for a calendar event, read as Asia/Jerusalem wall time. */
+function eventWhenText(p: Pick<EventReminderPayload, "event_date" | "start_time" | "end_time">, english: boolean, now = new Date()): string {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(now);
+  const dayMs = 86_400_000;
+  const diff = Math.round((Date.parse(`${p.event_date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / dayMs);
+  const day = diff === 0 ? (english ? "today" : "היום")
+    : diff === 1 ? (english ? "tomorrow" : "מחר")
+    : new Intl.DateTimeFormat(english ? "en-GB" : "he-IL", { timeZone: "UTC", weekday: "short", day: "numeric", month: "numeric" }).format(new Date(`${p.event_date}T12:00:00Z`));
+  const hm = (t?: string | null) => (t ? t.slice(0, 5) : null);
+  const start = hm(p.start_time);
+  const end = hm(p.end_time);
+  const time = start ? (end ? `${start}–${end}` : start) : null;
+  return time ? `${day} ${time}` : day;
+}
+
+type Note = { title: string; body: string; tag: string };
+
+/** A personal note to one member on every device they have, whatever their other notification settings. */
 // deno-lint-ignore no-explicit-any
-async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{ sent: number; skipped: number }> {
+async function deliverToMember(supabase: any, memberId: string, build: (english: boolean) => Note, apns: { category?: string; data: Record<string, string> }): Promise<{ sent: number; skipped: number }> {
   const [{ data: member }, { data: subscriptions }, { data: devices }] = await Promise.all([
-    supabase.from("members").select("locale").eq("id", reminder.member_id).maybeSingle(),
-    supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").eq("member_id", reminder.member_id),
-    supabase.from("apns_devices").select("id, member_id, token, environment").eq("member_id", reminder.member_id),
+    supabase.from("members").select("locale").eq("id", memberId).maybeSingle(),
+    supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").eq("member_id", memberId),
+    supabase.from("apns_devices").select("id, member_id, token, environment").eq("member_id", memberId),
   ]);
-  const english = (member as { locale?: string | null } | null)?.locale === "en";
-  const what = [reminder.emoji, reminder.title].filter(Boolean).join(" ") || (english ? "Your task" : "המשימה שלך");
-  const when = reminder.due_at ? dueText(reminder.due_at, english) : null;
-  const note = {
-    title: reminder.repeat && reminder.repeat !== "none"
-      ? (english ? "🔁 Reminder" : "🔁 תזכורת")
-      : (english ? "⏰ Reminder" : "⏰ תזכורת"),
-    body: truncateForPush(when ? `${what} · ${when}` : what),
-    tag: `reminder-${reminder.task_id}`,
-  };
+  const note = build((member as { locale?: string | null } | null)?.locale === "en");
   let sent = 0;
   let skipped = 0;
   for (const sub of (subscriptions ?? []) as PushSubscriptionRow[]) {
@@ -422,7 +445,7 @@ async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{
   }
   for (const device of (devices ?? []) as ApnsDeviceRow[]) {
     try {
-      const result = await sendApns(device, { ...note, category: "TASK_REMINDER", data: { task_id: reminder.task_id } });
+      const result = await sendApns(device, { ...note, ...apns });
       if (result === "ok") sent++;
       else {
         if (result === "dead") await supabase.from("apns_devices").delete().eq("id", device.id);
@@ -434,6 +457,34 @@ async function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{
     }
   }
   return { sent, skipped };
+}
+
+// deno-lint-ignore no-explicit-any
+function sendReminder(supabase: any, reminder: ReminderPayload): Promise<{ sent: number; skipped: number }> {
+  return deliverToMember(supabase, reminder.member_id, (english) => {
+    const what = [reminder.emoji, reminder.title].filter(Boolean).join(" ") || (english ? "Your task" : "המשימה שלך");
+    const when = reminder.due_at ? dueText(reminder.due_at, english) : null;
+    return {
+      title: reminder.repeat && reminder.repeat !== "none"
+        ? (english ? "🔁 Reminder" : "🔁 תזכורת")
+        : (english ? "⏰ Reminder" : "⏰ תזכורת"),
+      body: truncateForPush(when ? `${what} · ${when}` : what),
+      tag: `reminder-${reminder.task_id}`,
+    };
+  }, { category: "TASK_REMINDER", data: { task_id: reminder.task_id } });
+}
+
+// deno-lint-ignore no-explicit-any
+function sendEventReminder(supabase: any, p: EventReminderPayload): Promise<{ sent: number; skipped: number }> {
+  return deliverToMember(supabase, p.member_id, (english) => {
+    const what = [p.emoji, p.title].filter(Boolean).join(" ") || (english ? "Calendar event" : "אירוע ביומן");
+    const parts = [what, eventWhenText(p, english), p.location?.trim() ? `📍 ${p.location.trim()}` : null].filter(Boolean);
+    return {
+      title: english ? "📅 Event reminder" : "📅 תזכורת לאירוע",
+      body: truncateForPush(parts.join(" · ")),
+      tag: `event-reminder-${p.event_id}`,
+    };
+  }, { data: { event_id: p.event_id } });
 }
 
 Deno.serve(async (req) => {
@@ -474,6 +525,11 @@ Deno.serve(async (req) => {
   const reminder = activity as unknown as ReminderPayload;
   if (reminder.kind === "reminder") {
     return json(await sendReminder(supabase, reminder));
+  }
+  // A reminder a member set for themselves on a calendar event (send_due_event_reminders).
+  const eventReminder = activity as unknown as EventReminderPayload;
+  if (eventReminder.kind === "event_reminder") {
+    return json(await sendEventReminder(supabase, eventReminder));
   }
   // A reminder someone suggested to a member, or the member's approval going back (notify_reminder_proposal).
   const proposal = activity as unknown as ProposalPayload;

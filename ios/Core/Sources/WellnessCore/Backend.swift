@@ -405,6 +405,29 @@ public actor Backend {
         let (_, status) = try await authorized("/rest/v1/task_reminders", method: "DELETE", expectedOwner: owner, query: [.init(name: "id", value: "eq.\(id)")])
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
+    // MARK: Calendar event reminders (event_reminders: the signed-in member's own, one per event)
+    /// Minutes before the start of each event the signed-in member asked to be reminded of, by event id.
+    public func eventReminders(owner: String) async throws -> [String: Int] {
+        let (data, status) = try await authorized("/rest/v1/event_reminders", expectedOwner: owner, query: [.init(name: "select", value: "event_id,minutes_before")])
+        guard status == 200 else { throw BackendError.server(status) }
+        var result: [String: Int] = [:]
+        for row in try json(data).arrayValue {
+            if let event = row["event_id"].stringValue { result[event] = Int(row["minutes_before"].doubleValue ?? 0) }
+        }
+        return result
+    }
+    /// Sets (or with nil removes) my reminder for an event; the server works out when to send it.
+    public func setEventReminder(eventID: String, memberID: String, minutesBefore: Int?, owner: String) async throws {
+        guard UUID(uuidString: eventID) != nil, UUID(uuidString: memberID) != nil else { throw BackendError.invalidResponse }
+        if let minutesBefore { guard (0...43200).contains(minutesBefore) else { throw BackendError.invalidResponse } }
+        let (_, deleted) = try await authorized("/rest/v1/event_reminders", method: "DELETE", expectedOwner: owner,
+                                                query: [.init(name: "event_id", value: "eq.\(eventID)"), .init(name: "member_id", value: "eq.\(memberID)")])
+        guard (200..<300).contains(deleted) else { throw BackendError.server(deleted) }
+        guard let minutesBefore else { return }
+        let (_, status) = try await authorized("/rest/v1/event_reminders", method: "POST", expectedOwner: owner,
+                                               body: .object(["event_id": .string(eventID), "member_id": .string(memberID), "minutes_before": .number(Double(minutesBefore))]))
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
     static func parseTimestamp(_ value: String?) -> Date? {
         guard let value else { return nil }
         let fractional = ISO8601DateFormatter(); fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

@@ -1,5 +1,6 @@
 import SwiftUI
 import Network
+import WellnessCore
 
 /// Shared look & feel: warm canvas, soft white cards, rounded numerals, springy touch feedback.
 private func adaptive(_ light: (Double, Double, Double), _ dark: (Double, Double, Double), lightAlpha: Double = 1, darkAlpha: Double = 1) -> Color {
@@ -288,3 +289,12 @@ struct SwipeToConfirmDelete: ViewModifier {
     }
 }
 extension View { func swipeToConfirmDelete(slideOut: Bool = false, rightOnly: Bool = false, _ onConfirm: @escaping () -> Void) -> some View { modifier(SwipeToConfirmDelete(slideOut: slideOut, rightOnly: rightOnly, onConfirm: onConfirm)) } }
+
+extension View {
+    func decimalInput(_ text: Binding<String>, integer: Int, fraction: Int) -> some View {
+        onChange(of: text.wrappedValue) { _, new in
+            let cleaned = DecimalInput.clean(new, integer: integer, fraction: fraction)
+            if cleaned != new { text.wrappedValue = cleaned }
+        }
+    }
+}
