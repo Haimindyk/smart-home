@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useIdentity } from "@/lib/identity";
 import { CalendarPlus, Plus } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
 import { useHealthText } from "@/lib/health/i18n";
@@ -8,6 +9,7 @@ import { useT, useLocaleStore } from "@/lib/i18n/store";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { EventDialog } from "@/components/calendar/event-dialog";
+import { useEventReminders } from "@/lib/reminders/event-store";
 import { SubscribeCalendarDialog } from "@/components/calendar/subscribe-calendar-dialog";
 import { nextOccurrence, dateKey, spanDays } from "@/lib/calendar/occurrences";
 import { downloadEventIcs } from "@/lib/calendar/ics-event";
@@ -28,6 +30,12 @@ export function CalendarView() {
   const familyEvents = useAppStore((s) => s.familyEvents);
   const tasks = useAppStore((s) => s.tasks);
   const members = useAppStore((s) => s.members);
+  const eventReminders = useEventReminders((s) => s.byEvent);
+  const loadEventReminders = useEventReminders((s) => s.load);
+  const actingMemberId = useIdentity((s) => s.actingMemberId);
+  useEffect(() => {
+    if (actingMemberId) void loadEventReminders(actingMemberId);
+  }, [actingMemberId, loadEventReminders]);
   const chores = useAppStore((s) => s.chores);
   const locale = useLocaleStore((s) => s.locale);
   const t = useT();
@@ -179,7 +187,10 @@ export function CalendarView() {
                 >
                   <span>{item.emoji ?? "📌"}</span>
                   <span className="flex flex-1 flex-col">
-                    <span dir="auto">{item.title}</span>
+                    <span dir="auto">
+                      {item.title}
+                      {item.event && eventReminders[item.event.id] !== undefined && <span aria-hidden className="ms-1 text-xs">🔔</span>}
+                    </span>
                     {item.event && (item.event.start_time || item.event.location || item.event.participant_ids.length > 0) && (
                       <span dir="auto" className="text-xs text-muted-foreground">
                         {[

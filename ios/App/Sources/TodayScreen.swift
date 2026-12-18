@@ -431,7 +431,7 @@ private struct MicroHighlights: View {
             let items = meals.flatMap { $0.data["items"].arrayValue }
             HStack(spacing: 8) {
                 chip("סיבים", nutrientTotal(meals: meals, nutrient: "fiber"), target.fiber, "ג׳", goal: true, known: known(items, "fiber"))
-                chip("סוכר מוסף", nutrientTotal(meals: meals, nutrient: "sugar"), target.sugarMax, "ג׳", goal: false, known: known(items, "sugar"))
+                chip("סוכר", nutrientTotal(meals: meals, nutrient: "sugar"), target.sugarMax, "ג׳", goal: false, known: known(items, "sugar"))
                 chip("נתרן", nutrientTotal(meals: meals, nutrient: "sodium"), target.sodiumMax, "מ״ג", goal: false, known: known(items, "sodium"))
             }.environment(\.layoutDirection, .rightToLeft)
         }

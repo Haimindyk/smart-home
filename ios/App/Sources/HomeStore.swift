@@ -122,7 +122,7 @@ final class HomeStore: ObservableObject {
     private var retryingQuietly = false
     func reset() {
         revision += 1; isAdmin = false; lastDeleted = nil; notice = nil; shoppingHistory = [:]; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
-        stopRealtime(); realtime = nil; reminders = [:]
+        stopRealtime(); realtime = nil; reminders = [:]; eventReminders = [:]
         snapshotFile.remove()   // household data does not stay on the phone after signing out
     }
     private func loadSnapshot(owner: String) {
@@ -305,6 +305,19 @@ final class HomeStore: ObservableObject {
     func loadReminders() async {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
         if let pending = try? await backend.pendingReminders(owner: owner), app.session?.owner == owner { reminders = Dictionary(grouping: pending, by: \.taskID) }
+        if let mine = try? await backend.eventReminders(owner: owner), app.session?.owner == owner { eventReminders = mine }
+    }
+    /// My calendar event reminders: minutes before the start (0 = at the start; all-day events count from 09:00), by event id.
+    @Published private(set) var eventReminders: [String: Int] = [:]
+    /// Sets or (nil) removes my reminder for an event. Needs a connection: the server sends it.
+    @discardableResult
+    func setEventReminder(eventID: String, minutesBefore: Int?) async -> Bool {
+        guard eventReminders[eventID] != minutesBefore else { return true }
+        guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
+        do {
+            try await backend.setEventReminder(eventID: eventID, memberID: me.id, minutesBefore: minutesBefore, owner: owner)
+            eventReminders[eventID] = minutesBefore; return true
+        } catch { self.error = "האירוע נשמר, אבל לא הצלחנו לשמור את התזכורת. בדקו חיבור ונסו שוב."; return false }
     }
     /// Adds a reminder for a task: at a time (once / "daily" / "weekly"), or `beforeDueMinutes` before its due date.
     /// Needs a connection: the server sends the reminder.
@@ -908,7 +921,7 @@ final class HomeStore: ObservableObject {
 
     /// `endDate`: the last day of an event that spans several days (nil for a one-day event).
     func saveEvent(id: String?, title: String, kind: String, date: Date, endDate: Date? = nil, yearly: Bool, notes: String, emoji: String?,
-                   startTime: String? = nil, endTime: String? = nil, location: String = "", participants: [String] = []) async {
+                   startTime: String? = nil, endTime: String? = nil, location: String = "", participants: [String] = [], reminderMinutes: Int?? = .none) async {
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.count <= 300, ["birthday", "medical", "other"].contains(kind) else { return }
         let startDay = DateParsing.dayString(date, zone: timeZone)
@@ -926,11 +939,17 @@ final class HomeStore: ObservableObject {
         if let id {
             if let me { fields["updated_by"] = .string(me.id) }
             if let i = events.firstIndex(where: { $0.id == id }), let updated = HEvent(.object(fields.merging(["id": .string(id)]) { $1 })) { events[i] = updated }
-            _ = await write("לא הצלחנו לשמור את האירוע.", rollback: { [weak self] in self?.events = backup }, [.update(table: "family_events", id: id, fields: fields)])
+            let result = await write("לא הצלחנו לשמור את האירוע.", rollback: { [weak self] in self?.events = backup }, [.update(table: "family_events", id: id, fields: fields)])
+            if case .some(let minutes) = reminderMinutes, result == .applied { await setEventReminder(eventID: id, minutesBefore: minutes) }
         } else {
             let newID = UUID().uuidString.lowercased(); fields["id"] = .string(newID); if let me { fields["created_by"] = .string(me.id) }
             if let created = HEvent(.object(fields)) { events.append(created) }
-            _ = await write("לא הצלחנו להוסיף את האירוע.", rollback: { [weak self] in self?.events = backup }, [.insert(table: "family_events", fields: fields)])
+            let result = await write("לא הצלחנו להוסיף את האירוע.", rollback: { [weak self] in self?.events = backup }, [.insert(table: "family_events", fields: fields)])
+            // The reminder row points at the event, so it can only be added once the event is on the server.
+            if case .some(.some(let minutes)) = reminderMinutes {
+                if result == .applied { await setEventReminder(eventID: newID, minutesBefore: minutes) }
+                else if result == .queued { error = "אין חיבור: האירוע יישמר כשהחיבור יחזור, את התזכורת אפשר להוסיף אחר כך." }
+            }
         }
     }
     func delete(_ event: HEvent) async {
