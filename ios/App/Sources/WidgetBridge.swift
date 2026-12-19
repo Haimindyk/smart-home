@@ -49,6 +49,11 @@ enum WidgetBridge {
         let meals = store.meals.filter { $0.data["date"].stringValue == today }
         let goal = store.goals.filter { ($0.data["date"].stringValue ?? "9999") <= today }
             .max { ($0.data["date"].stringValue ?? "") < ($1.data["date"].stringValue ?? "") }?.data ?? .null
+        // The first shopping list (in the home screen's order) with something to buy.
+        let shoppingSection = home.displaySections.first { section in
+            section.kind == "shopping" && home.tasks.contains { $0.sectionID == section.id && !$0.isCompleted && $0.parentID == nil && !$0.isNote }
+        } ?? home.displaySections.first { $0.kind == "shopping" }
+        let toBuy = shoppingSection.map { s in home.tasks(in: s.id).filter { !$0.isCompleted && $0.parentID == nil && !$0.isNote && !waiting.contains($0.id) } } ?? []
         WidgetStore.save(WidgetSnapshot(
             signedIn: true,
             tasks: shown.prefix(8).map { WidgetTask(id: $0.id, title: $0.title, emoji: $0.emoji, section: sectionNames[$0.sectionID] ?? "", due: $0.dueAt) },
@@ -56,7 +61,13 @@ enum WidgetBridge {
             date: today,
             kcal: nutrientTotal(meals: meals, nutrient: "kcal"), kcalTarget: store.kcalTarget(on: Date(), goal: goal),
             protein: nutrientTotal(meals: meals, nutrient: "protein"), proteinTarget: goal["protein"].doubleValue,
-            updatedAt: Date()))
+            updatedAt: Date(),
+            shoppingList: shoppingSection?.name, shoppingListID: shoppingSection?.id,
+            shopping: toBuy.prefix(12).map { item in
+                let amount = item.quantity.map { "×" + $0.formatted() + (item.unit.map { " " + $0 } ?? "") }
+                return WidgetTask(id: item.id, title: item.title, emoji: item.emoji, section: shoppingSection?.name ?? "", due: nil, detail: amount)
+            },
+            shoppingCount: toBuy.count))
     }
 
     // MARK: Ticks from outside the app

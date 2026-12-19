@@ -7,6 +7,7 @@ import WidgetKit
 struct KHWidgetBundle: WidgetBundle {
     var body: some Widget {
         TasksWidget()
+        ShoppingWidget()
         NutritionWidget()
         WorkoutLiveActivity()
     }
@@ -18,6 +19,7 @@ private extension Color {
     static let khAccent = Color(red: 0.482, green: 0.380, blue: 0.910)
     static let khBlue = Color(red: 0.25, green: 0.47, blue: 0.95)
     static let khAmber = Color(red: 0.96, green: 0.62, blue: 0.13)
+    static let khGreen = Color(red: 0.16, green: 0.62, blue: 0.42)
 }
 
 struct SnapshotEntry: TimelineEntry {
@@ -117,6 +119,89 @@ struct TasksWidgetView: View {
                         .font(.caption2).foregroundStyle(due < Date() ? Color.khAccent : .secondary)
                 }
             }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+// MARK: - Shopping
+
+struct ShoppingWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WidgetShared.shoppingKind, provider: SnapshotProvider()) { entry in
+            ShoppingWidgetView(entry: entry)
+                .environment(\.layoutDirection, .rightToLeft)
+                .containerBackground(.fill.tertiary, for: .widget)
+                .widgetURL(URL(string: entry.snapshot.shoppingListID.map { "khome://shopping/\($0)" } ?? "khome://home"))
+        }
+        .configurationDisplayName("רשימת קניות")
+        .description("מה צריך לקנות, עם סימון \"נקנה\" ישר מהמסך.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+struct ShoppingWidgetView: View {
+    let entry: SnapshotEntry
+    @Environment(\.widgetFamily) private var family
+    private var snapshot: WidgetSnapshot { entry.snapshot }
+    private var items: [WidgetTask] { snapshot.shopping ?? [] }
+    private var count: Int { snapshot.shoppingCount ?? items.count }
+    private var title: String { snapshot.shoppingList ?? "קניות" }
+
+    var body: some View {
+        if !snapshot.signedIn { SignedOutView() }
+        else {
+            switch family {
+            case .accessoryInline:
+                Text(count == 0 ? "🛒 הרשימה ריקה" : "🛒 \(count) לקנות: \(items.prefix(2).map(\.title).joined(separator: ", "))")
+            case .accessoryRectangular:
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("🛒 \(title) · \(count)").font(.caption2.weight(.semibold))
+                    if items.isEmpty { Text("הרשימה ריקה").font(.caption) }
+                    else { Text(items.prefix(4).map(\.title).joined(separator: ", ")).font(.caption).lineLimit(2) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            case .systemMedium:
+                VStack(alignment: .leading, spacing: 6) {
+                    header
+                    if items.isEmpty { empty } else {
+                        // Two columns: a whole short list fits at a glance.
+                        let shown = Array(items.prefix(8))
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 5) { ForEach(shown.enumerated().filter { $0.offset % 2 == 0 }.map(\.element)) { row($0) } }
+                            VStack(alignment: .leading, spacing: 5) { ForEach(shown.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)) { row($0) } }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            default:
+                VStack(alignment: .leading, spacing: family == .systemSmall ? 5 : 7) {
+                    header
+                    if items.isEmpty { empty } else {
+                        ForEach(items.prefix(family == .systemSmall ? 4 : 11)) { row($0) }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            Label(title, systemImage: "cart.fill").font(.caption.weight(.bold)).foregroundStyle(Color.khGreen).lineLimit(1)
+            Spacer()
+            if count > 0 { Text("\(count)").font(.caption.weight(.bold)).foregroundStyle(.secondary) }
+        }
+    }
+    private var empty: some View {
+        VStack { Spacer(); Text("הרשימה ריקה 🎉").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity); Spacer() }
+    }
+    private func row(_ item: WidgetTask) -> some View {
+        HStack(spacing: 6) {
+            Button(intent: CompleteTaskIntent(taskID: item.id)) {
+                Image(systemName: "circle").font(.body).foregroundStyle(Color.khGreen)
+            }.buttonStyle(.plain).accessibilityLabel("סימון \(item.title) כנקנה")
+            Text(item.display).font(family == .systemSmall ? .caption : .subheadline).lineLimit(1)
+            if family == .systemLarge, let detail = item.detail { Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
             Spacer(minLength: 0)
         }
     }
