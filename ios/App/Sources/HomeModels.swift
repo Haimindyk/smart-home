@@ -54,6 +54,8 @@ struct HTask: Identifiable, Equatable {
     var position: String; var isNote: Bool; var tags: [String]
     /// Appointments (a "medical" category): with whom and where.
     var provider: String?; var location: String?
+    /// Renewals ("renewals" categories): how many months until it comes back (12 = yearly); nil = once.
+    var repeatMonths: Int?
     /// The tag that marks a regular shopping item (shared with the web app).
     static let stapleTag = "קבוע"
     var isStaple: Bool { tags.contains(Self.stapleTag) }
@@ -66,6 +68,7 @@ struct HTask: Identifiable, Equatable {
         assigneeIDs = ids; quantity = j.num("quantity"); unit = j.str("unit"); price = j.num("price")
         position = j.str("position") ?? ""; isNote = j.flag("is_note"); tags = j.strings("tags")
         provider = j.str("provider"); location = j.str("location")
+        repeatMonths = j.num("repeat_months").map { Int($0) }
     }
 }
 

@@ -27,10 +27,13 @@ struct TaskEditorSheet: View {
     @State private var chatting = false
     @State private var provider = ""
     @State private var location = ""
+    @State private var amount = ""
+    @State private var repeatMonths: Int?
 
     private var isInfo: Bool { section.kind == "info" }
     private var isMedical: Bool { section.kind == "medical" }
     private var isDocument: Bool { section.kind == "documents" }
+    private var isRenewal: Bool { section.kind == "renewals" }
 
     var body: some View {
         NavigationStack {
@@ -47,16 +50,27 @@ struct TaskEditorSheet: View {
                         Label { TextField("איפה", text: $location) } icon: { Image(systemName: "mappin.and.ellipse").foregroundStyle(Color.kindMedical) }
                     }
                 }
+                if isRenewal {
+                    Section {
+                        Label { TextField("חברה או גוף", text: $provider) } icon: { Image(systemName: "building.2").foregroundStyle(Color.kindRenewals) }
+                        Label {
+                            TextField("סכום", text: $amount).keyboardType(.decimalPad).decimalInput($amount, integer: 6, fraction: 2)
+                        } icon: { Image(systemName: "shekelsign.circle").foregroundStyle(Color.kindRenewals) }
+                        Picker(selection: $repeatMonths) {
+                            ForEach(RenewalText.periods, id: \.name) { Text($0.name).tag($0.months) }
+                        } label: { Label("חוזר", systemImage: "arrow.clockwise").foregroundStyle(Color.wellnessInk) }
+                    }
+                }
                 if !isInfo { chatCard }
                 if !isInfo {
                     Section {
-                        DetailRow(icon: isDocument ? "hourglass" : "calendar", tint: .proteinBlue, title: isDocument ? "בתוקף עד" : "מועד", value: TaskDates.summary(hasDue ? due : nil, hasDue && hasEnd ? dueEnd : nil) ?? "ללא") { pickingDate = true }
+                        DetailRow(icon: isDocument ? "hourglass" : "calendar", tint: .proteinBlue, title: isDocument ? "בתוקף עד" : isRenewal ? "מועד החידוש" : "מועד", value: TaskDates.summary(hasDue ? due : nil, hasDue && hasEnd ? dueEnd : nil) ?? "ללא") { pickingDate = true }
                             .accessibilityIdentifier("task-date")
                         if !task.isCompleted {
                             DetailRow(icon: "bell.fill", tint: .kcalAmber, title: "תזכורת", value: reminderSummary, badge: pendingProposals > 0) { editingReminders = true }
                                 .accessibilityIdentifier("task-reminders")
                         }
-                        if !isMedical && !isDocument { priorityRow }
+                        if !isMedical && !isDocument && !isRenewal { priorityRow }
                         if !isDocument { assigneeRow }
                     }
                 }
@@ -64,9 +78,9 @@ struct TaskEditorSheet: View {
                     Section { HStack { TextField("כמות", text: $quantity).keyboardType(.decimalPad).decimalInput($quantity, integer: 4, fraction: 2); Divider(); TextField("יחידה (ק״ג, יח׳…)", text: $unit) } }
                 }
                 AttachmentsSection(taskID: task.id)
-                if !isInfo && !isDocument && task.parentID == nil { subtasks }
+                if !isInfo && !isDocument && !isRenewal && task.parentID == nil { subtasks }
             }
-            .wellnessList().navigationTitle(isInfo ? "הערה" : isMedical ? "תור" : isDocument ? "מסמך" : "משימה").navigationBarTitleDisplayMode(.inline)
+            .wellnessList().navigationTitle(isInfo ? "הערה" : isMedical ? "תור" : isDocument ? "מסמך" : isRenewal ? "חידוש" : "משימה").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("שמירה") { Task { await save() } }.bold().disabled(title.trimmingCharacters(in: .whitespaces).isEmpty) }
@@ -196,6 +210,7 @@ struct TaskEditorSheet: View {
         if let e = task.dueEndAt { hasEnd = true; dueEnd = e } else { dueEnd = due }
         assignees = Set(task.assigneeIDs); quantity = task.quantity.map { $0.formatted() } ?? ""; unit = task.unit ?? ""
         provider = task.provider ?? ""; location = task.location ?? ""
+        amount = task.price.map { $0.formatted(.number.grouping(.never)) } ?? ""; repeatMonths = task.repeatMonths
     }
     @MainActor private func save() async {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -214,6 +229,13 @@ struct TaskEditorSheet: View {
             fields["provider"] = cleanProvider.isEmpty ? .null : .string(String(cleanProvider.prefix(120)))
             fields["location"] = cleanPlace.isEmpty ? .null : .string(String(cleanPlace.prefix(200)))
         }
+        let price = Double(amount.replacingOccurrences(of: ",", with: ".")).flatMap { $0 > 0 ? $0 : nil }
+        if isRenewal {
+            fields["provider"] = cleanProvider.isEmpty ? .null : .string(String(cleanProvider.prefix(120)))
+            fields["price"] = price.map { .number($0) } ?? .null
+            if price != nil { fields["currency"] = .string("ILS") }
+            fields["repeat_months"] = repeatMonths.map { .number(Double($0)) } ?? .null
+        }
         // The sheet closes at once; the change shows right away and is saved in the background (offline it waits).
         dismiss()
         await home.update(task, fields: fields) { t in
@@ -221,6 +243,7 @@ struct TaskEditorSheet: View {
             t.assigneeIDs = ids; t.assigneeKind = ids.isEmpty ? "unassigned" : "member"
             if section.kind == "shopping" { t.quantity = qty; t.unit = unit.isEmpty ? nil : unit }
             if isMedical { t.provider = cleanProvider.isEmpty ? nil : cleanProvider; t.location = cleanPlace.isEmpty ? nil : cleanPlace }
+            if isRenewal { t.provider = cleanProvider.isEmpty ? nil : cleanProvider; t.price = price; t.repeatMonths = repeatMonths }
         }
     }
 }

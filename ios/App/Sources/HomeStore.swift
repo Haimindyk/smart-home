@@ -47,7 +47,7 @@ final class HomeStore: ObservableObject {
         let empty = Set(sections.filter { section in
             switch section.kind {
             case "chores": return !chores.contains { $0.sectionID == section.id }
-            case "info", "documents": return !tasks.contains { $0.sectionID == section.id }
+            case "info", "documents", "renewals": return !tasks.contains { $0.sectionID == section.id }
             default: return !tasks.contains { $0.sectionID == section.id && !$0.isCompleted }
             }
         }.map(\.id))
@@ -545,7 +545,7 @@ final class HomeStore: ObservableObject {
     }
 
     // MARK: Sections
-    static let sectionKinds = ["tasks", "shopping", "chores", "info", "medical", "documents"]
+    static let sectionKinds = ["tasks", "shopping", "chores", "info", "medical", "documents", "renewals"]
     /// Who sees a category. A board I am on that is not my personal one is shared with its members.
     func sharing(of section: HSection) -> HSharing {
         guard let boardID = section.boardID else { return .household }
@@ -695,7 +695,7 @@ final class HomeStore: ObservableObject {
         if isNote { fields["is_note"] = .bool(true) }
         if let quantity { fields["quantity"] = .number(quantity) }
         if let due { fields["due_at"] = .string(DateParsing.iso(due)) }
-        for (key, value) in extra where ["due_at", "provider", "location", "notes", "assignee_kind", "assignee_member_ids", "assignee_member_id", "emoji"].contains(key) { fields[key] = value }
+        for (key, value) in extra where ["due_at", "provider", "location", "notes", "assignee_kind", "assignee_member_ids", "assignee_member_id", "emoji", "price", "currency", "repeat_months"].contains(key) { fields[key] = value }
         let local = HTask(.object(fields).withDefaults)
         if let local { tasks.append(local) }
         _ = await write("לא הצלחנו להוסיף את המשימה.", rollback: { [weak self] in self?.tasks.removeAll { $0.id == id } }, [.insert(table: "tasks", fields: fields)])

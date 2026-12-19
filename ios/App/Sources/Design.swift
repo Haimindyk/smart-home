@@ -33,6 +33,7 @@ extension Color {
     static let kindInfo = Color(red: 0.055, green: 0.647, blue: 0.914)
     static let kindMedical = Color(red: 0.902, green: 0.318, blue: 0.533)
     static let kindDocuments = Color(red: 0.851, green: 0.533, blue: 0.106)
+    static let kindRenewals = Color(red: 0.180, green: 0.596, blue: 0.588)
     /// The brand accent (lavender): the home icon, the greeting name and highlights.
     static let brandTint = adaptive((0.945, 0.933, 1.0), (0.20, 0.17, 0.34))
     static let brandInk = adaptive((0.357, 0.267, 0.788), (0.725, 0.655, 1.0))

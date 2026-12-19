@@ -20,6 +20,7 @@ struct SectionEditorSheet: View {
     private static let kinds: [(id: String, name: String, icon: String)] = [
         ("tasks", "משימות", "checklist"), ("shopping", "קניות", "cart.fill"), ("chores", "מטלות", "arrow.triangle.2.circlepath"),
         ("info", "מידע", "note.text"), ("medical", "תורים וטיפולים", "cross.case.fill"), ("documents", "מסמכים", "doc.text.fill"),
+        ("renewals", "חידושים ותשלומים", "arrow.clockwise.circle.fill"),
     ]
     private var others: [HMember] { home.members.filter { $0.id != home.me?.id } }
     private var existingSharing: HSharing? { section.map { home.sharing(of: $0) } }
@@ -78,7 +79,7 @@ struct SectionEditorSheet: View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
             ForEach(Self.kinds, id: \.id) { option in
                 let on = kind == option.id
-                Button { withAnimation(.snappy) { kind = option.id; if name.trimmingCharacters(in: .whitespaces).isEmpty, option.id == "medical" || option.id == "documents" { name = option.name } } } label: {
+                Button { withAnimation(.snappy) { kind = option.id; if name.trimmingCharacters(in: .whitespaces).isEmpty, ["medical", "documents", "renewals"].contains(option.id) { name = option.name } } } label: {
                     VStack(spacing: 6) {
                         Image(systemName: option.icon).font(.system(size: 18, weight: .semibold))
                         Text(option.name).font(.hb(.caption, .semibold)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)

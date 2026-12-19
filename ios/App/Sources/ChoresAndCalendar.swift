@@ -130,6 +130,7 @@ struct QuickAddSheet: View {
         case "chores": "איזו מטלה חוזרת?"
         case "info": "מה לרשום?"
         case "medical": "איזה תור או טיפול?"
+        case "renewals": "מה צריך לחדש?"
         default: "מה צריך לעשות?"
         }
     }
@@ -139,6 +140,7 @@ struct QuickAddSheet: View {
         case "chores": "מטלה חוזרת"
         case "info": "הערה חדשה"
         case "medical": "תור חדש"
+        case "renewals": "חידוש חדש"
         default: "משימה חדשה"
         }
     }
