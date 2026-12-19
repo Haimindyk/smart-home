@@ -214,13 +214,14 @@ struct TaskEditorSheet: View {
             fields["provider"] = cleanProvider.isEmpty ? .null : .string(String(cleanProvider.prefix(120)))
             fields["location"] = cleanPlace.isEmpty ? .null : .string(String(cleanPlace.prefix(200)))
         }
+        // The sheet closes at once; the change shows right away and is saved in the background (offline it waits).
+        dismiss()
         await home.update(task, fields: fields) { t in
             t.title = cleanTitle; t.notes = notes.isEmpty ? nil : notes; t.priority = priority == 0 ? nil : priority; t.dueAt = hasDue ? due : nil; t.dueEndAt = end
             t.assigneeIDs = ids; t.assigneeKind = ids.isEmpty ? "unassigned" : "member"
             if section.kind == "shopping" { t.quantity = qty; t.unit = unit.isEmpty ? nil : unit }
             if isMedical { t.provider = cleanProvider.isEmpty ? nil : cleanProvider; t.location = cleanPlace.isEmpty ? nil : cleanPlace }
         }
-        dismiss()
     }
 }
 
@@ -284,6 +285,9 @@ struct TaskDateSheet: View {
     @Binding var due: Date
     @Binding var hasEnd: Bool
     @Binding var dueEnd: Date
+    /// Calendar events set their times in their own editor (start and end), and always have a date.
+    var allowsTime = true
+    var allowsNone = true
     @Environment(\.dismiss) private var dismiss
     @State private var start: Date?
     @State private var end: Date?
@@ -304,24 +308,27 @@ struct TaskDateSheet: View {
                     }
                     quickChips
                     calendar.wellnessCard(padding: 12)
-                    VStack(spacing: 0) {
+                    if allowsTime { VStack(spacing: 0) {
                         Toggle(isOn: $withTime.animation()) { Label(end == nil ? "שעה" : "שעת התחלה", systemImage: "clock") }.tint(Color.wellnessPrimary).accessibilityIdentifier("task-date-time")
                         if withTime {
                             DatePicker("", selection: $time, displayedComponents: .hourAndMinute).datePickerStyle(.wheel).labelsHidden().environment(\.locale, TaskDates.locale).frame(maxHeight: 150)
                         }
-                    }.wellnessCard(padding: 14)
+                    }.wellnessCard(padding: 14) }
                 }.padding(20)
             }
             .wellnessScreen().navigationTitle("מועד").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("ללא מועד") { hasDue = false; hasEnd = false; dismiss() }.disabled(!hasDue && start == nil) }
+                ToolbarItem(placement: .cancellationAction) {
+                    if allowsNone { Button("ללא מועד") { hasDue = false; hasEnd = false; dismiss() }.disabled(!hasDue && start == nil) }
+                    else { Button("ביטול") { dismiss() } }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("אישור") { apply(); dismiss() }.bold().disabled(start == nil).accessibilityIdentifier("task-date-done") }
             }
             .onAppear {
                 if hasDue {
                     start = cal.startOfDay(for: due); month = due
                     if hasEnd, !cal.isDate(due, inSameDayAs: dueEnd) { end = cal.startOfDay(for: dueEnd) }
-                    if TaskDates.hasTime(due) { withTime = true; time = due }
+                    if allowsTime, TaskDates.hasTime(due) { withTime = true; time = due }
                 }
             }
         }

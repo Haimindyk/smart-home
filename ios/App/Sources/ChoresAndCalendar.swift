@@ -392,6 +392,7 @@ struct EventEditorSheet: View {
     @State private var endTime = Date()
     @State private var location = ""
     @State private var participants: [String] = []
+    @State private var pickingDate = false
     /// Minutes before the start for my reminder, -1 for none.
     @State private var reminder = -1
     @Environment(\.openURL) private var openURL
@@ -408,10 +409,32 @@ struct EventEditorSheet: View {
             }
         })
     }
+    /// Closes at once: the event shows in the calendar right away and is saved in the background (offline it waits).
+    private func save() {
+        let home = home, id = event?.id, title = title, kind = kind, date = date, end = multiDay ? endDate : nil, yearly = yearly, notes = notes, emoji = event?.emoji
+        let start = timed ? Self.hhmm(startTime) : nil, finish = timed && hasEnd ? Self.hhmm(endTime) : nil, location = location, participants = participants
+        let minutes: Int? = reminder < 0 ? nil : reminder
+        dismiss()
+        Task { await home.saveEvent(id: id, title: title, kind: kind, date: date, endDate: end, yearly: yearly, notes: notes, emoji: emoji,
+                                    startTime: start, endTime: finish, location: location, participants: participants, reminderMinutes: .some(minutes)) }
+    }
     var body: some View {
         NavigationStack {
             Form {
                 Section { TextField("כותרת", text: $title).accessibilityIdentifier("event-title"); TextField("הערות", text: $notes, axis: .vertical).lineLimit(1...5) }
+                // The same date picker as tasks: quick days (today, tomorrow, the weekend, next week), and a second
+                // tap on the calendar makes it a range of days.
+                Section {
+                    Button { pickingDate = true } label: {
+                        HStack {
+                            Label("תאריך", systemImage: "calendar").foregroundStyle(Color.wellnessInk)
+                            Spacer()
+                            Text(TaskDates.summary(Calendar.current.startOfDay(for: date), multiDay ? endDate : nil) ?? "").foregroundStyle(Color.wellnessInk)
+                            Image(systemName: "chevron.left").font(.caption.weight(.semibold)).foregroundStyle(Color.wellnessSecondary.opacity(0.6))
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("event-date")
+                    Toggle("חוזר כל שנה", isOn: $yearly).tint(Color.wellnessPrimary)
+                }
                 Section("שעה") {
                     Picker("שעה", selection: timeMode) { Text("כל היום").tag(0); Text("שעה").tag(1); Text("טווח שעות").tag(2) }
                         .pickerStyle(.segmented).accessibilityIdentifier("event-time-mode")
@@ -457,21 +480,16 @@ struct EventEditorSheet: View {
                     }
                 }
                 Section("סוג") { Picker("סוג", selection: $kind) { Text("יום הולדת").tag("birthday"); Text("רפואי").tag("medical"); Text("אחר").tag("other") }.pickerStyle(.segmented).onChange(of: kind) { _, k in if event == nil { yearly = k == "birthday" } } }
-                Section {
-                    DatePicker(multiDay ? "מתחיל ב" : "תאריך", selection: $date, displayedComponents: .date).environment(\.locale, Locale(identifier: "he_IL"))
-                    Toggle("כמה ימים (עד תאריך)", isOn: $multiDay.animation()).tint(Color.wellnessPrimary).accessibilityIdentifier("event-multi-day")
-                        .onChange(of: multiDay) { _, on in if on, endDate <= date { endDate = Calendar.current.date(byAdding: .day, value: 1, to: date) ?? date } }
-                    if multiDay { DatePicker("נגמר ב", selection: $endDate, in: date..., displayedComponents: .date).environment(\.locale, Locale(identifier: "he_IL")) }
-                    Toggle("חוזר כל שנה", isOn: $yearly).tint(Color.wellnessPrimary)
-                }
                 if event != nil { Section { Button("מחיקה", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity) } }
             }
             .wellnessList().navigationTitle(event == nil ? "אירוע חדש" : "עריכת אירוע").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("שמירה") { Task { await home.saveEvent(id: event?.id, title: title, kind: kind, date: date, endDate: multiDay ? endDate : nil, yearly: yearly, notes: notes, emoji: event?.emoji,
-                                                                                                        startTime: timed ? Self.hhmm(startTime) : nil, endTime: timed && hasEnd ? Self.hhmm(endTime) : nil, location: location, participants: participants,
-                                                                                                        reminderMinutes: .some(reminder < 0 ? nil : reminder)); dismiss() } }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("event-save") }
+                ToolbarItem(placement: .confirmationAction) { Button("שמירה") { save() }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("event-save") }
+            }
+            .sheet(isPresented: $pickingDate) {
+                TaskDateSheet(hasDue: .constant(true), due: $date, hasEnd: $multiDay, dueEnd: $endDate, allowsTime: false, allowsNone: false)
+                    .presentationDetents([.large]).presentationDragIndicator(.visible)
             }
             .confirmationDialog("למחוק את האירוע?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { if let event { Task { await home.delete(event); dismiss() } } } }
             .onAppear {
