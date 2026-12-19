@@ -436,7 +436,7 @@ struct TaskDateSheet: View {
 enum ReminderText {
     static let locale = Locale(identifier: "he_IL")
     static let days = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]
-    static let beforeDue = [(60, "שעה לפני המועד"), (1440, "יום לפני המועד"), (2880, "יומיים לפני"), (10080, "שבוע לפני")]
+    static let beforeDue = [(0, "במועד"), (60, "שעה לפני המועד"), (1440, "יום לפני המועד"), (2880, "יומיים לפני המועד"), (10080, "שבוע לפני המועד")]
     static func describe(_ r: Backend.Reminder) -> String {
         let time = r.remindAt.formatted(.dateTime.hour().minute().locale(locale))
         if let minutes = r.beforeDueMinutes { return beforeDue.first { $0.0 == minutes }?.1 ?? "לפני המועד" }
@@ -466,17 +466,38 @@ struct TaskReminderSheet: View {
     private var all: [Backend.Reminder] { home.reminders[task.id] ?? [] }
     private var myID: String { home.me?.id ?? "" }
 
-    private var suggestions: [(label: String, icon: String, at: Date, beforeDue: Int?)] {
+    struct Suggestion { let label: String; let icon: String; let at: Date; let beforeDue: Int? }
+    /// A task with a date gets reminders counted from it ("a day before"), which move with it; an all-day date counts
+    /// from 09:00 on its day (as the server does). "In an hour" or "tomorrow" only make sense without a date, or when
+    /// the date is close.
+    private var suggestions: [Suggestion] {
         let now = Date(), c = Calendar.current
-        var list: [(label: String, icon: String, at: Date, beforeDue: Int?)] = [("בעוד שעה", "clock", now.addingTimeInterval(3600), nil)]
-        if let tonight = c.date(bySettingHour: 20, minute: 0, second: 0, of: now), tonight.timeIntervalSince(now) > 3600 { list.append(("הערב 20:00", "moon.fill", tonight, nil)) }
-        if let tomorrow = c.date(byAdding: .day, value: 1, to: now), let morning = c.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow) { list.append(("מחר 09:00", "sun.max.fill", morning, nil)) }
-        if let due = task.dueAt {
-            for (minutes, label) in ReminderText.beforeDue.prefix(2) where due.addingTimeInterval(-Double(minutes) * 60) > now {
-                list.append((label, "calendar.badge.clock", now, minutes))
+        var list: [Suggestion] = []
+        if let due = task.dueAt, due > now {
+            let timed = TaskDates.hasTime(due)
+            let base = timed ? due : (c.date(bySettingHour: 9, minute: 0, second: 0, of: due) ?? due)
+            let options: [(Int, String, String)] = timed
+                ? [(0, "בזמן המועד", "bell.fill"), (60, "שעה לפני", "clock"), (1440, "יום לפני", "calendar"), (10080, "שבוע לפני", "calendar.badge.clock")]
+                : [(0, "ביום המועד ב־9:00", "sun.max.fill"), (1440, "יום לפני ב־9:00", "calendar"), (2880, "יומיים לפני", "calendar"), (10080, "שבוע לפני", "calendar.badge.clock")]
+            for (minutes, label, icon) in options {
+                let at = base.addingTimeInterval(-Double(minutes) * 60)
+                if at > now { list.append(Suggestion(label: label, icon: icon, at: at, beforeDue: minutes)) }
             }
+            if due.timeIntervalSince(now) > 2 * 86_400 { return list }
         }
+        list.append(Suggestion(label: "בעוד שעה", icon: "clock", at: now.addingTimeInterval(3600), beforeDue: nil))
+        if let tonight = c.date(bySettingHour: 20, minute: 0, second: 0, of: now), tonight.timeIntervalSince(now) > 3600 { list.append(Suggestion(label: "הערב 20:00", icon: "moon.fill", at: tonight, beforeDue: nil)) }
+        if let tomorrow = c.date(byAdding: .day, value: 1, to: now), let morning = c.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow),
+           task.dueAt.map({ morning < $0 }) ?? true { list.append(Suggestion(label: "מחר 09:00", icon: "sun.max.fill", at: morning, beforeDue: nil)) }
         return list
+    }
+    /// The reminder of mine (or my suggestion to the chosen member) that a suggestion already set, if any.
+    private func existing(_ s: Suggestion) -> Backend.Reminder? {
+        let target = forMember.isEmpty ? myID : forMember
+        return all.first { r in
+            r.memberID == target && r.repeatRule == "none" &&
+                (s.beforeDue.map { r.beforeDueMinutes == $0 } ?? (r.beforeDueMinutes == nil && abs(r.remindAt.timeIntervalSince(s.at)) < 90))
+        }
     }
 
     var body: some View {
@@ -498,7 +519,7 @@ struct TaskReminderSheet: View {
                 }
                 let active = all.filter { ($0.status == "active" && $0.memberID == myID) || ($0.status == "proposed" && $0.proposedBy == myID && $0.memberID != myID) }
                 if !active.isEmpty {
-                    Section("מוגדר") {
+                    Section(active.count > 1 ? "מוגדרות \(active.count) תזכורות" : "מוגדר") {
                         ForEach(active) { r in
                             let waiting = r.status == "proposed"
                             HStack {
@@ -514,14 +535,19 @@ struct TaskReminderSheet: View {
                 }
                 Section {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        // Tap to add, tap again to remove: several can be on at once.
                         ForEach(suggestions, id: \.label) { s in
-                            Button { add(s.at, beforeDue: s.beforeDue) } label: {
+                            let set = existing(s)
+                            Button { if let set { run { await home.removeReminder(set) } } else { add(s.at, beforeDue: s.beforeDue) } } label: {
                                 VStack(spacing: 6) {
-                                    Image(systemName: s.icon).font(.title3).foregroundStyle(Color.kcalAmber)
-                                    Text(s.label).font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessInk).multilineTextAlignment(.center)
-                                }.frame(maxWidth: .infinity, minHeight: 72)
-                                    .background(Color.wellnessCanvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    Image(systemName: set != nil ? "checkmark.circle.fill" : s.icon).font(.title3).foregroundStyle(set != nil ? Color.wellnessOnPrimary : Color.kcalAmber)
+                                    Text(s.label).font(.hb(.subheadline, .semibold)).foregroundStyle(set != nil ? Color.wellnessOnPrimary : Color.wellnessInk).multilineTextAlignment(.center)
+                                    Text(s.at.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute().locale(ReminderText.locale)))
+                                        .font(.hb(.caption2)).foregroundStyle(set != nil ? Color.wellnessOnPrimary.opacity(0.85) : Color.wellnessSecondary)
+                                }.frame(maxWidth: .infinity, minHeight: 84).padding(.vertical, 4)
+                                    .background(set != nil ? Color.wellnessPrimary : Color.wellnessCanvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             }.buttonStyle(.plain).disabled(busy)
+                                .accessibilityAddTraits(set != nil ? .isSelected : [])
                         }
                     }.listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
                     DisclosureGroup("זמן אחר", isExpanded: $showCustom) {
@@ -534,8 +560,8 @@ struct TaskReminderSheet: View {
                         DatePicker("בשעה", selection: $repeatTime, displayedComponents: .hourAndMinute).environment(\.locale, ReminderText.locale)
                         Button("קבע תזכורת חוזרת") { add(firstRepeat(), repeatRule: repeatRule) }.disabled(busy).accessibilityIdentifier("reminder-repeat-set")
                     }
-                } header: { Text("להזכיר") } footer: {
-                    Text(forMember.isEmpty ? "התזכורת מגיעה רק אליך, פעם אחת, ואפשר לסמן ממנה \"בוצע\". אם תתעלם ממנה לא יגיעו עוד התראות." : "זו הצעה: היא תפעל רק אחרי ש\(home.member(forMember)?.name ?? "בן הבית") יאשר/תאשר אותה.")
+                } header: { Text(task.dueAt.map { $0 > Date() } == true ? "להזכיר לפני המועד · אפשר לבחור כמה" : "להזכיר · אפשר לבחור כמה") } footer: {
+                    Text(forMember.isEmpty ? (task.dueAt != nil ? "תזכורת לפני המועד זזה איתו אם משנים את התאריך. כל תזכורת מגיעה רק אליך, פעם אחת, ואפשר לסמן ממנה \"בוצע\"." : "כל תזכורת מגיעה רק אליך, פעם אחת, ואפשר לסמן ממנה \"בוצע\".") : "זו הצעה: היא תפעל רק אחרי ש\(home.member(forMember)?.name ?? "בן הבית") יאשר/תאשר אותה.")
                 }
                 let others = home.members.filter { $0.id != myID }
                 if !others.isEmpty {
@@ -550,7 +576,12 @@ struct TaskReminderSheet: View {
             .wellnessList().navigationTitle("תזכורת").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("סיום") { dismiss() }.bold() } }
             .sensoryFeedback(.success, trigger: added)
-            .task { await home.loadReminders() }
+            .task {
+                // "Another time" starts from the day before a far-off date, at 09:00, not from an hour from now.
+                if let due = task.dueAt, due.timeIntervalSinceNow > 2 * 86_400, let dayBefore = Calendar.current.date(byAdding: .day, value: -1, to: due),
+                   let morning = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: dayBefore) { custom = morning }
+                await home.loadReminders()
+            }
         }
     }
 
