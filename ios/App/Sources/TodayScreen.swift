@@ -421,7 +421,7 @@ extension AppStore {
     }
 }
 
-/// Fiber to reach, added sugar and sodium to stay under (Cronometer-style highlights), for the selected day.
+/// Fiber to reach, total sugars and sodium to stay under (Cronometer-style highlights), for the selected day.
 private struct MicroHighlights: View {
     @EnvironmentObject private var store: AppStore
     var body: some View {

@@ -940,7 +940,10 @@ final class HomeStore: ObservableObject {
             if let me { fields["updated_by"] = .string(me.id) }
             if let i = events.firstIndex(where: { $0.id == id }), let updated = HEvent(.object(fields.merging(["id": .string(id)]) { $1 })) { events[i] = updated }
             let result = await write("לא הצלחנו לשמור את האירוע.", rollback: { [weak self] in self?.events = backup }, [.update(table: "family_events", id: id, fields: fields)])
-            if case .some(let minutes) = reminderMinutes, result == .applied { await setEventReminder(eventID: id, minutesBefore: minutes) }
+            if case .some(let minutes) = reminderMinutes, eventReminders[id] != minutes {
+                if result == .applied { await setEventReminder(eventID: id, minutesBefore: minutes) }
+                else if result == .queued { error = "אין חיבור: האירוע יישמר כשהחיבור יחזור, את התזכורת אפשר לשנות אחר כך." }
+            }
         } else {
             let newID = UUID().uuidString.lowercased(); fields["id"] = .string(newID); if let me { fields["created_by"] = .string(me.id) }
             if let created = HEvent(.object(fields)) { events.append(created) }

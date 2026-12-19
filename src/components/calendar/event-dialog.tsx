@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import { Bell, CalendarIcon, Clock, MapPin, Trash2 } from "lucide-react";
 import { MemberAvatar } from "@/components/identity/member-avatar";
 import { useAppStore } from "@/lib/store/app-store";
@@ -64,10 +64,10 @@ export function EventDialog({
   const [title, setTitle] = useState(event?.title ?? "");
   const [kind, setKind] = useState<EventKind>(event?.kind ?? "other");
   const [date, setDate] = useState<Date>(() => {
-    if (event) return new Date(event.event_date);
+    if (event) return parseISO(event.event_date);
     return defaultDate ?? new Date();
   });
-  const [endDate, setEndDate] = useState<Date | null>(() => (event?.end_date ? new Date(event.end_date) : null));
+  const [endDate, setEndDate] = useState<Date | null>(() => (event?.end_date ? parseISO(event.end_date) : null));
   // A new event's `date` defaults to today/defaultDate for convenience before
   // the user has touched the calendar at all — that default shouldn't count
   // as a real "first click" for range purposes, or the user's actual first
@@ -89,8 +89,8 @@ export function EventDialog({
     setSyncedEvent(event);
     setTitle(event?.title ?? "");
     setKind(event?.kind ?? "other");
-    setDate(event ? new Date(event.event_date) : (defaultDate ?? new Date()));
-    setEndDate(event?.end_date ? new Date(event.end_date) : null);
+    setDate(event ? parseISO(event.event_date) : (defaultDate ?? new Date()));
+    setEndDate(event?.end_date ? parseISO(event.end_date) : null);
     setPickedDate(!!event);
     setRecurrence(event?.recurrence === "yearly");
     setNotes(event?.notes ?? "");

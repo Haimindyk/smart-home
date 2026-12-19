@@ -109,7 +109,9 @@ begin
   select decrypted_secret into v_secret from vault.decrypted_secrets where name = 'push_trigger_secret';
   if v_secret is null then return 0; end if;
   for r in
-    select er.id, er.member_id, er.event_id, er.minutes_before, e.title, e.emoji, e.event_date, e.start_time, e.end_time,
+    -- occurs_on: the day of this occurrence (a yearly event's event_date is its first year).
+    select er.id, er.member_id, er.event_id, er.minutes_before, e.title,
+           ((er.remind_at + make_interval(mins => er.minutes_before)) at time zone 'Asia/Jerusalem')::date as occurs_on, e.emoji, e.event_date, e.start_time, e.end_time,
            e.location, e.recurrence
     from public.event_reminders er
     join public.family_events e on e.id = er.event_id
@@ -128,7 +130,7 @@ begin
       headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_secret),
       body := jsonb_build_object(
         'kind', 'event_reminder', 'reminder_id', r.id, 'member_id', r.member_id, 'event_id', r.event_id,
-        'title', r.title, 'emoji', r.emoji, 'event_date', r.event_date,
+        'title', r.title, 'emoji', r.emoji, 'event_date', r.occurs_on,
         'start_time', to_char(r.start_time, 'HH24:MI'), 'end_time', to_char(r.end_time, 'HH24:MI'),
         'location', r.location, 'minutes_before', r.minutes_before)
     );
@@ -147,6 +149,17 @@ begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
      and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'event_reminders') then
     alter publication supabase_realtime add table public.event_reminders;
+  end if;
+end;
+$$;
+
+-- Trigger functions are never called directly; keep them out of the REST API (security advisor).
+revoke execute on function public.family_events_move_reminders() from public, anon, authenticated;
+revoke execute on function public.event_reminders_set_time() from public, anon, authenticated;
+do $$
+begin
+  if to_regprocedure('public.tasks_due_moves_reminders()') is not null then
+    revoke execute on function public.tasks_due_moves_reminders() from public, anon, authenticated;
   end if;
 end;
 $$;

@@ -41,6 +41,13 @@ describe("event reminders", () => {
     const at = await remindAt(birthday);
     expect(at!.getTime()).toBeGreaterThan(Date.now());
     expect(at!.getTime() - Date.now()).toBeLessThan(366 * 86_400_000);
+    // When it is sent, the push names this year's day, not the first year's.
+    await db.exec(`update public.event_reminders set remind_at = now() - interval '1 minute' where event_id = '${birthday}'`);
+    await db.query("select public.send_due_event_reminders()");
+    const sent = (await db.query<{ body: { event_date: string } }>("select body from net.requests order by id desc limit 1")).rows[0].body;
+    const [{ today }] = (await db.query<{ today: string }>("select ((now() at time zone 'Asia/Jerusalem') + interval '1 day')::date::text today")).rows;
+    expect(sent.event_date).toBe(today);
+    expect((await remindAt(birthday))!.getTime()).toBeGreaterThan(Date.now());
   });
 
   it("keeps each member's reminders to themselves and sends due ones once", async () => {

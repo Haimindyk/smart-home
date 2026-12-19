@@ -48,7 +48,7 @@ final class AppStore: ObservableObject {
     /// Activity for a day: what this phone read from Health, else what was synced earlier (server), else today's live reading.
     func activity(on date: Date) -> (steps: Double?, activeKcal: Double?) {
         let day = dailyMetrics[Self.dateKey(date, zone: timeZone)] ?? [:]
-        let today = Calendar.current.isDateInToday(date)
+        let today = Self.dateKey(date, zone: timeZone) == Self.dateKey(Date(), zone: timeZone)
         return (today ? (steps ?? day["steps"]) : day["steps"], today ? (burnedKcal ?? day["activeKcal"]) : day["activeKcal"])
     }
     @Published var selection: Set<UUID> = []
@@ -122,9 +122,11 @@ final class AppStore: ObservableObject {
     private static func healthSetupKey(_ owner: String) -> String { "healthSetupOffered.\(owner)" }
     var timeZone: TimeZone { TimeZone(identifier: profile["timezone"].stringValue ?? "") ?? .current }
     var dateKey: String { Self.dateKey(selectedDate, zone: timeZone) }
+    /// "yyyy-MM-dd" in `zone`. Called for every meal and day on screen, so it avoids building a DateFormatter each time.
     static func dateKey(_ date: Date, zone: TimeZone) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = zone
+        let d = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", d.year ?? 1970, d.month ?? 1, d.day ?? 1)
     }
     var goal: JSONValue {
         goals.filter { ($0.data["date"].stringValue ?? "9999") <= dateKey }
