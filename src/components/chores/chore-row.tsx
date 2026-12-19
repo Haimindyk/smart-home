@@ -62,7 +62,7 @@ export function ChoreRow({ chore }: { chore: Chore }) {
         </div>
         <div className="flex items-center gap-1.5">
           <Badge variant="secondary" className="h-5 text-[11px]">
-            {t(chore.freq)}
+            {repeatLabel(chore.freq, chore.interval_n, locale) ?? t(chore.freq)}
           </Badge>
           {!isDue && (
             <span className="text-[11px] text-muted-foreground">
@@ -99,4 +99,23 @@ export function ChoreRow({ chore }: { chore: Chore }) {
       <ChoreEditorSheet choreId={editing ? chore.id : null} onOpenChange={setEditing} />
     </div>
   );
+}
+
+/** "כל יומיים" / "Every 2 weeks": the frequency with its interval (the plain frequency alone hid "every 2 weeks"). */
+function repeatLabel(freq: string, interval: number | null | undefined, locale: string): string | null {
+  const n = Math.max(1, interval ?? 1);
+  const he: Record<string, [string, string, (n: number) => string]> = {
+    daily: ["כל יום", "כל יומיים", (n) => `כל ${n} ימים`],
+    weekly: ["כל שבוע", "כל שבועיים", (n) => `כל ${n} שבועות`],
+    monthly: ["כל חודש", "כל חודשיים", (n) => `כל ${n} חודשים`],
+  };
+  const en: Record<string, string> = { daily: "day", weekly: "week", monthly: "month" };
+  if (locale === "he") {
+    const forms = he[freq];
+    if (!forms) return null;
+    return n === 1 ? forms[0] : n === 2 ? forms[1] : forms[2](n);
+  }
+  const unit = en[freq];
+  if (!unit) return null;
+  return n === 1 ? `Every ${unit}` : `Every ${n} ${unit}s`;
 }

@@ -736,13 +736,18 @@ struct TaskRow: View {
             let cal = Calendar.current
             let overdue = !task.isCompleted && cal.startOfDay(for: due) < cal.startOfDay(for: Date())
             let today = !task.isCompleted && cal.isDateInToday(due)
-            let text = Self.dayMonth.string(from: due)
+            // "היום 18:30", "מחר", "3/12–9/12": the day in words when it is close, the time when one is set.
+            var text = cal.isDateInToday(due) ? "היום" : cal.isDateInTomorrow(due) ? "מחר" : Self.dayMonth.string(from: due)
+            if let end = task.dueEndAt, !cal.isDate(end, inSameDayAs: due) { text = Self.dayMonth.string(from: due) + "–" + Self.dayMonth.string(from: end) }
+            else if TaskDates.hasTime(due) { text += " " + due.formatted(.dateTime.hour().minute().locale(TaskDates.locale)) }
             list.append(overdue ? Badge(text: text, fg: Color.fatCoralText, bg: Color.kindChores.opacity(0.12), stroke: Color.kindChores.opacity(0.35))
                 : today ? Badge(text: text, fg: Color.amberInk, bg: Color.amberTint, stroke: Color.kcalAmber.opacity(0.5))
                 : Badge(text: text, fg: Color.wellnessSecondary, bg: .clear, stroke: Color.wellnessHairline))
         }
         if let price = task.price { list.append(Badge(text: "₪\(price.formatted())", fg: Color.wellnessSecondary, bg: Color.wellnessChip, stroke: .clear)) }
         if task.isStaple { list.append(Badge(text: "קבוע", fg: Color.proteinBlue, bg: Color.proteinBlue.opacity(0.12), stroke: .clear)) }
+        let reminders = (home.reminders[task.id] ?? []).filter { $0.memberID == home.me?.id && $0.status == "active" }.count
+        if reminders > 0, !task.isCompleted { list.append(Badge(text: reminders > 1 ? "🔔 \(reminders)" : "🔔", fg: Color.wellnessSecondary, bg: Color.wellnessChip, stroke: .clear)) }
         return list
     }
 }

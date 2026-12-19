@@ -14,15 +14,23 @@ struct ChorePanelBody: View {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = home.timeZone
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: due)).day ?? 0
         switch days {
-        case ..<0: return ("באיחור של \(-days) ימים", .fatCoralText)
+        case -1: return ("מאתמול", .fatCoralText)
+        case ..<0: return ("באיחור של \(Self.dayCount(-days))", .fatCoralText)
         case 0: return ("להיום", .kcalAmberText)
         case 1: return ("מחר", Color.wellnessSecondary)
-        default: return ("בעוד \(days) ימים", Color.wellnessSecondary)
+        default: return ("בעוד \(Self.dayCount(days))", Color.wellnessSecondary)
         }
     }
+    /// "יום", "יומיים", "5 ימים".
+    static func dayCount(_ n: Int) -> String { n == 1 ? "יום" : n == 2 ? "יומיים" : "\(n) ימים" }
     private func repeatText(_ c: HChore) -> String {
         let n = max(1, c.intervalN)
-        switch c.freq { case "daily": return n == 1 ? "כל יום" : "כל \(n) ימים"; case "weekly": return n == 1 ? "כל שבוע" : "כל \(n) שבועות"; case "monthly": return n == 1 ? "כל חודש" : "כל \(n) חודשים"; default: return "לפי הצורך" }
+        switch c.freq {
+        case "daily": return n == 1 ? "כל יום" : n == 2 ? "כל יומיים" : "כל \(n) ימים"
+        case "weekly": return n == 1 ? "כל שבוע" : n == 2 ? "כל שבועיים" : "כל \(n) שבועות"
+        case "monthly": return n == 1 ? "כל חודש" : n == 2 ? "כל חודשיים" : "כל \(n) חודשים"
+        default: return "לפי הצורך"
+        }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -215,6 +223,7 @@ struct CalendarScreen: View {
     @State private var editingTask: HTask?
     @State private var editingChore: HChore?
     @State private var subscribing = false
+    @State private var adding = false
     private var cal: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = home.timeZone; c.firstWeekday = 1; c.locale = Locale(identifier: "he_IL"); return c }
     /// Everything with a date shows here, like the web calendar: events (including several-day ones), tasks with a
     /// due date or date range, and each chore's next due day.
@@ -266,8 +275,13 @@ struct CalendarScreen: View {
     private var shown: [Occurrence] {
         if let day = selected { return occurrences.filter { cal.isDate($0.date, inSameDayAs: day) } }
         var seen = Set<String>()
-        return occurrences.filter { seen.insert($0.key).inserted }
+        // In the current month what already passed is not listed (it stays on the grid): an item still going on
+        // (a range that started earlier) shows from today.
+        let today = cal.startOfDay(for: Date())
+        let upcoming = isCurrentMonth ? occurrences.filter { $0.date >= today } : occurrences
+        return upcoming.filter { seen.insert($0.key).inserted }
     }
+    private var isCurrentMonth: Bool { cal.isDate(monthStart, equalTo: Date(), toGranularity: .month) }
     private func isRange(_ occ: Occurrence) -> Bool { !cal.isDate(occ.start, inSameDayAs: occ.end) }
     /// "3 בדצמ׳ – 9 בדצמ׳" (the year only when it is not this year).
     private func rangeText(_ occ: Occurrence) -> String {
@@ -286,12 +300,15 @@ struct CalendarScreen: View {
                                 .font(.hb(.caption, .bold)).padding(.horizontal, 12).frame(minHeight: 32).background(Color.wellnessCard, in: Capsule()).overlay(Capsule().strokeBorder(Color.wellnessHairline)).accessibilityIdentifier("calendar-today")
                         }
                         Spacer()
+                        // A new event, on the chosen day when one is selected.
+                        Button { adding = true } label: { Image(systemName: "plus").font(.headline).frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }
+                            .accessibilityLabel(selected == nil ? "אירוע חדש" : "אירוע חדש ביום הזה").accessibilityIdentifier("calendar-add-event")
                         Button { subscribing = true } label: { Image(systemName: "calendar.badge.plus").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("הוספה ליומן שלי").accessibilityIdentifier("calendar-subscribe")
                         Button { step(-1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("חודש קודם")
                         Button { step(1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("חודש הבא")
                     }.foregroundStyle(Color.wellnessInk)
                     grid.wellnessCard(padding: 12)
-                    Text(selected == nil ? "החודש ביומן" : selected!.formatted(.dateTime.weekday(.wide).day().month(.wide))).sectionTitle()
+                    Text(selected.map { $0.formatted(.dateTime.weekday(.wide).day().month(.wide)) } ?? (isCurrentMonth ? "מהיום והלאה" : "החודש ביומן")).sectionTitle()
                     if shown.isEmpty { ContentUnavailableView("אין כלום ביומן", systemImage: "calendar", description: Text("אירועים, משימות עם מועד ומטלות יופיעו כאן.")) }
                     ForEach(shown) { occ in
                         Button {
@@ -306,6 +323,7 @@ struct CalendarScreen: View {
             }.wellnessScreen().toolbar(.hidden, for: .navigationBar).refreshable { await Task { await home.refresh(userInitiated: true) }.value }
             .sheet(isPresented: $subscribing) { SubscribeCalendarSheet().environmentObject(store) }
             .sheet(item: $editing) { EventEditorSheet(event: $0).environmentObject(home).presentationDragIndicator(.visible) }
+            .sheet(isPresented: $adding) { EventEditorSheet(event: nil, defaultDate: selected).environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(item: $editingTask) { task in
                 if let section = home.sections.first(where: { $0.id == task.sectionID }) { TaskEditorSheet(task: task, section: section).environmentObject(home).presentationDragIndicator(.visible) }
             }
@@ -378,6 +396,8 @@ struct EventEditorSheet: View {
     @EnvironmentObject private var home: HomeStore
     @Environment(\.dismiss) private var dismiss
     let event: HEvent?
+    /// A new event starts on this day (the day chosen in the calendar).
+    var defaultDate: Date? = nil
     @State private var title = ""
     @State private var kind = "other"
     @State private var date = Date()
@@ -493,7 +513,7 @@ struct EventEditorSheet: View {
             }
             .confirmationDialog("למחוק את האירוע?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { if let event { Task { await home.delete(event); dismiss() } } } }
             .onAppear {
-                guard let event else { return }
+                guard let event else { if let defaultDate { date = defaultDate; endDate = defaultDate }; return }
                 title = event.title; kind = event.kind; yearly = event.recurrence == "yearly"; notes = event.notes ?? ""; date = DateParsing.day(event.eventDate, zone: home.timeZone) ?? Date()
                 if let end = event.endDate.flatMap({ DateParsing.day($0, zone: home.timeZone) }), end > date { multiDay = true; endDate = end } else { endDate = date }
                 location = event.location ?? ""; participants = event.participantIDs

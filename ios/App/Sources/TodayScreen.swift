@@ -59,7 +59,13 @@ struct TodayScreen: View {
                             Button { guard !SwipeGuard.justSwiped else { return }; openedMeal = meal.id } label: { MealCard(meal: meal) }.buttonStyle(PressableStyle())
                                 .swipeToConfirmDelete(slideOut: true, rightOnly: true) { Task { await store.removeMealWithUndo(meal) } }
                                 .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.96))))
-                                .contextMenu { Button(role: .destructive) { Task { await store.removeMealWithUndo(meal) } } label: { Label("מחיקת הארוחה", systemImage: "trash") } }.accessibilityIdentifier("meal-\(meal.id)")
+                                .contextMenu {
+                                    // Re-log a meal eaten again in one tap (the same portions and meal time).
+                                    Button { Task { if await store.copyMeal(meal, to: Date()) { store.selectedDate = Date() } } } label: {
+                                        Label(Calendar.current.isDateInToday(store.selectedDate) ? "אכלתי את זה שוב היום" : "העתקה להיום", systemImage: "arrow.uturn.forward")
+                                    }
+                                    Button(role: .destructive) { Task { await store.removeMealWithUndo(meal) } } label: { Label("מחיקת הארוחה", systemImage: "trash") }
+                                }.accessibilityIdentifier("meal-\(meal.id)")
                         }
                     }
                 }.padding(16).padding(.bottom, 110).shimmer(store.loading && store.meals.isEmpty && store.goals.isEmpty)  // clear of the floating tab bar and add button

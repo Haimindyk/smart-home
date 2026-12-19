@@ -43,7 +43,7 @@ struct ProgressScreen: View {
                         Text("ההתקדמות שלך").font(.hb(.title, .bold))
                         Spacer()
                         if store.loggingStreak > 0 {
-                            Label("\(store.loggingStreak) ימים ברצף", systemImage: "flame.fill").font(.hb(.subheadline, .bold)).foregroundStyle(Color.kcalAmberText)
+                            Label(store.loggingStreak == 1 ? "יום ראשון ברצף" : store.loggingStreak == 2 ? "יומיים ברצף" : "\(store.loggingStreak) ימים ברצף", systemImage: "flame.fill").font(.hb(.subheadline, .bold)).foregroundStyle(Color.kcalAmberText)
                                 .padding(.horizontal, 12).padding(.vertical, 6).background(Color.kcalAmber.opacity(0.15), in: Capsule())
                                 .accessibilityLabel("רצף תיעוד: \(store.loggingStreak) ימים")
                         }
@@ -227,7 +227,8 @@ struct ProgressScreen: View {
     private func recoveryText(_ row: TrainingInsights.Recovery) -> String {
         if row.ready >= 1 { return "מוכן" }
         let hours = Int(ceil(row.readyAt.timeIntervalSinceNow / 3600))
-        return hours >= 24 ? "עוד \(Int((Double(hours) / 24).rounded())) ימים" : "עוד \(max(1, hours)) ש׳"
+        let days = Int((Double(hours) / 24).rounded())
+        return hours >= 24 ? (days == 1 ? "עוד יום" : days == 2 ? "עוד יומיים" : "עוד \(days) ימים") : "עוד \(max(1, hours)) ש׳"
     }
     private func progressRow(_ title: String, _ value: Int, _ needed: Int) -> some View {
         ProgressView(value: Double(min(value, needed)), total: Double(needed)) {
