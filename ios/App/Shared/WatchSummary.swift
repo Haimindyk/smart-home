@@ -61,6 +61,8 @@ struct WatchHousehold: Codable, Equatable {
 
     // Requests from the watch (validated again on the phone).
     static let toggleAction = "toggleTask"
+    /// The watch asks the iPhone for a sign-in of its own ("התחברות דרך האייפון"). The reply holds the tokens, or an "error".
+    static let signInAction = "watchSignIn"
     static let addAction = "addTask"
     static func validID(_ value: Any?) -> String? { (value as? String).flatMap { UUID(uuidString: $0) != nil ? $0.lowercased() : nil } }
     static func validTitle(_ value: Any?) -> String? {

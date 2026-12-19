@@ -46,9 +46,21 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   try {
     const input = await body(req);
+    const admin = adminClient();
+    // "Sign in from the iPhone" on the watch: the iPhone app, already signed in, asks for a watch sign-in for its own
+    // member and hands it to the watch over the paired link. Only the watch slot can be filled this way, and only for
+    // the member the caller's token belongs to: it gives nothing the iPhone does not already have.
+    if (input.handoff === true) {
+      if (input.client !== "watch") return json({ error: "invalid_request" }, 400);
+      const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+      const { data: caller } = bearer ? await admin.auth.getUser(bearer) : { data: { user: null } };
+      if (!caller?.user) return json({ error: "unauthorized" }, 401);
+      const { data: owner } = await admin.from("members").select("id, email, user_id").eq("user_id", caller.user.id).maybeSingle();
+      if (!owner) return json({ error: "unauthorized" }, 401);
+      return await issue(admin, owner as Member, "watch");
+    }
     if (typeof input.pin !== "string" || !/^\d{4}$/.test(input.pin))
       return json({ error: "invalid_pin" });
-    const admin = adminClient();
     // Online guessing guard (see migration 20261209120000_pin_login_lockout.sql). Fails closed.
     const client = await clientHash(req);
     const { data: wait, error: waitError } = await admin.rpc("pin_login_wait", {
@@ -78,10 +90,20 @@ Deno.serve(async (req) => {
       return json({ error: "not_configured" });
     }
     if (!member) return json({ error: "invalid_pin" });
+    const platform = input.client === "web" ? "web" : input.client === "watch" ? "watch" : "ios";
+    return await issue(admin, member as Member, platform);
+  } catch {
+    return json({ error: "unexpected" });
+  }
+});
+
+type Member = { id: string; email: string; user_id: string | null };
+
+/** Signs the member in on one kind of client (claiming that client's slot) and returns the tokens. */
+async function issue(admin: ReturnType<typeof adminClient>, member: Member, platform: "web" | "watch" | "ios") {
     // One sign-in per code on each kind of client (20261213120000_single_sign_in.sql, 20261214120000_watch_sign_in.sql):
     // the iPhone app, the Apple Watch app and the website. Apps that do not say which they are (earlier versions) are
     // the iPhone app.
-    const platform = input.client === "web" ? "web" : input.client === "watch" ? "watch" : "ios";
     const { data: taken, error: takenError } = await admin.rpc("pin_login_slot_taken", {
       p_member: member.id,
       p_platform: platform,
@@ -145,7 +167,4 @@ Deno.serve(async (req) => {
       access_token: session.access_token,
       refresh_token: session.refresh_token,
     });
-  } catch {
-    return json({ error: "unexpected" });
-  }
-});
+}

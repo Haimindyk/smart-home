@@ -64,6 +64,7 @@ final class WatchModel: ObservableObject {
     // MARK: Sign-in
 
     private func start() async {
+        WatchLink.shared.activate()
         guard let backend, let stored = await backend.storedSession() else { phase = .signedOut; return }
         session = stored; phase = .signedIn
         loadCache(owner: stored.owner)
@@ -88,6 +89,24 @@ final class WatchModel: ObservableObject {
             default: return "לא הצלחנו להתחבר. נסו שוב."
             }
         } catch { return "לא הצלחנו להתחבר. נסו שוב." }
+    }
+    /// "התחברות דרך האייפון": the iPhone app, signed in, gets the watch a sign-in of its own. Returns a message to show, or nil.
+    func signInFromPhone() async -> String? {
+        guard let backend else { return "האפליקציה לא מוגדרת לחיבור לשרת." }
+        switch await WatchLink.shared.requestSignIn() {
+        case .tokens(let accessToken, let refreshToken, let member):
+            do {
+                let new = try await backend.adopt(accessToken: accessToken, refreshToken: refreshToken, member: member)
+                session = new; phase = .signedIn; error = nil
+                await refresh()
+                return nil
+            } catch let e as BackendError where e == .connection { return "אין חיבור לאינטרנט." }
+            catch { return "לא הצלחנו להתחבר. נסו שוב או הקלידו את הקוד." }
+        case .phoneSignedOut: return "קודם צריך להתחבר באפליקציה באייפון."
+        case .alreadySignedIn: return "הקוד כבר מחובר בשעון אחר. מנהל הבית יכול לנתק אותו ממסך בני הבית."
+        case .unreachable: return "האייפון לא זמין. ודאו שהוא קרוב ומחובר, או הקלידו את הקוד."
+        case .failed: return "לא הצלחנו להתחבר דרך האייפון. נסו שוב או הקלידו את הקוד."
+        }
     }
     func signOut() async {
         await backend?.signOut()
@@ -146,6 +165,17 @@ final class WatchModel: ObservableObject {
         } catch { handle(error, message: "לא הצלחנו לרענן.") }
     }
 
+    /// The "להיום" row on the lists page (never a real section id).
+    static let todayID = "today"
+    /// Tasks and appointments due by the end of today (overdue first), from every list.
+    func dueToday() -> [WatchHousehold.Item] {
+        guard let household else { return [] }
+        let endOfToday = Calendar.current.startOfDay(for: Date()).addingTimeInterval(86_400)
+        let lists = Set(household.sections.filter { $0.kind != "shopping" }.map(\.id))
+        return household.sections.filter { lists.contains($0.id) }.flatMap { openItems(in: $0.id) }
+            .filter { ($0.due ?? .distantFuture) < endOfToday }
+            .sorted { ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture) }
+    }
     func openItems(in section: String) -> [WatchHousehold.Item] {
         let known = household?.items ?? []
         let extra = added.filter { a in a.sectionID == section && !known.contains { $0.sectionID == section && Self.fold($0.title) == Self.fold(a.title) } }

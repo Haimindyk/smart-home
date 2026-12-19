@@ -94,6 +94,35 @@ public actor Backend {
         guard status == 200, result["error"] == .null,
               let token = result["access_token"].stringValue, let refresh = result["refresh_token"].stringValue,
               let member = result["memberId"].stringValue else { throw BackendError.invalidPIN }
+        return try await adopt(token: token, refresh: refresh, member: member, attempt: attempt)
+    }
+
+    /// A watch sign-in the paired iPhone handed over (see `watchHandoff()`): checked with the server like a sign-in
+    /// with the code, then saved.
+    public func adopt(accessToken: String, refreshToken: String, member: String) async throws -> Session {
+        guard !accessToken.isEmpty, !refreshToken.isEmpty, UUID(uuidString: member) != nil else { throw BackendError.invalidResponse }
+        generation += 1; let attempt = generation
+        refreshTask?.cancel(); refreshTask = nil; refreshAttempt = nil; current = nil
+        try vault.clear()
+        return try await adopt(token: accessToken, refresh: refreshToken, member: member, attempt: attempt)
+    }
+
+    /// On the iPhone: a separate sign-in for the paired watch, for the member signed in here. Returns the tokens to
+    /// hand to the watch; nothing on this phone changes.
+    public func watchHandoff() async throws -> (accessToken: String, refreshToken: String, member: String) {
+        guard let session = current else { throw BackendError.sessionRequired }
+        let (data, status) = try await authorized("/functions/v1/pin-login", method: "POST", expectedOwner: session.owner,
+                                                  body: .object(["handoff": .bool(true), "client": .string("watch")]))
+        let result = try json(data)
+        if result["error"] == .string("already_signed_in") { throw BackendError.alreadySignedIn }
+        if status == 401 { throw BackendError.sessionRequired }
+        guard status == 200, result["error"] == .null, let token = result["access_token"].stringValue,
+              let refresh = result["refresh_token"].stringValue, let member = result["memberId"].stringValue,
+              member == session.member else { throw BackendError.server(status) }
+        return (token, refresh, member)
+    }
+
+    private func adopt(token: String, refresh: String, member: String, attempt: Int) async throws -> Session {
         let (userData, userStatus) = try await raw("/auth/v1/user", token: token)
         guard userStatus == 200, let owner = try json(userData)["id"].stringValue, UUID(uuidString: owner) != nil else { throw BackendError.sessionRequired }
         let (membersData, membersStatus) = try await raw("/rest/v1/members", token: token, query: [.init(name: "select", value: "id"), .init(name: "user_id", value: "eq.\(owner)")])

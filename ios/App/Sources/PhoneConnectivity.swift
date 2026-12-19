@@ -75,6 +75,31 @@ final class PhoneConnectivity: NSObject, WCSessionDelegate, ObservableObject {
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) { session.activate() }
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { Task { @MainActor in self.handle(message) } }
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        guard message["action"] as? String == WatchHousehold.signInAction else {
+            Task { @MainActor in self.handle(message) }
+            replyHandler([:]); return
+        }
+        Task { @MainActor in replyHandler(await self.watchSignIn()) }
+    }
+    /// A sign-in for the paired watch, for the member signed in on this iPhone (the server checks it is the same one).
+    private func watchSignIn() async -> [String: Any] {
+        // Woken in the background by the watch: give the app a few seconds to restore its own sign-in first.
+        for _ in 0..<24 where store?.phase == .starting { try? await Task.sleep(nanoseconds: 250_000_000) }
+        guard let store, store.phase == .signedIn, let session = store.session, session.accessToken != "ui-test", let backend = store.backend else {
+            return ["error": "phone_signed_out"]
+        }
+        do {
+            let handoff = try await backend.watchHandoff()
+            return ["access": handoff.accessToken, "refresh": handoff.refreshToken, "member": handoff.member]
+        } catch BackendError.alreadySignedIn {
+            return ["error": "already_signed_in"]
+        } catch BackendError.connection {
+            return ["error": "offline"]
+        } catch {
+            return ["error": "failed"]
+        }
+    }
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) { Task { @MainActor in self.handle(userInfo) } }
 }
 

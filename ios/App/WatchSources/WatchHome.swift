@@ -30,58 +30,121 @@ struct WatchHome: View {
     }
 }
 
-/// The member's 4-digit code, as on the iPhone. The watch keeps its own sign-in.
+/// Sign-in. The easy way first: the iPhone app, already signed in, gets the watch a sign-in of its own with one tap.
+/// The member's 4-digit code still works without the iPhone.
 private struct WatchSignIn: View {
+    @EnvironmentObject private var model: WatchModel
+    @State private var message: String?
+    @State private var busy = false
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 10) {
+                    Image(systemName: "house.fill").font(.title2).foregroundStyle(.purple).accessibilityHidden(true)
+                    Text("ברוכים הבאים").font(.headline)
+                    Button { fromPhone() } label: {
+                        Label("התחברות דרך האייפון", systemImage: "iphone").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).tint(.purple).disabled(busy)
+                    .accessibilityIdentifier("watch-sign-in-phone")
+                    if busy { ProgressView().frame(height: 22) }
+                    if let message {
+                        Text(message).font(.caption2).foregroundStyle(.orange).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    }
+                    NavigationLink { WatchPinPad() } label: { Label("הקלדת קוד", systemImage: "circle.grid.3x3.fill").frame(maxWidth: .infinity) }
+                        .disabled(busy).accessibilityIdentifier("watch-sign-in-code")
+                    Text("באייפון צריך להיות מחוברים לאפליקציה. השעון מקבל חיבור משלו, ונשאר מחובר גם בלי האייפון.")
+                        .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+    private func fromPhone() {
+        busy = true; message = nil
+        Task {
+            let result = await model.signInFromPhone()
+            busy = false; message = result
+            if result != nil { WKInterfaceDevice.current().play(.failure) }
+        }
+    }
+}
+
+/// The member's 4-digit code on a keypad that fills the screen. It signs in by itself after the fourth digit.
+private struct WatchPinPad: View {
     @EnvironmentObject private var model: WatchModel
     @State private var pin = ""
     @State private var message: String?
     @State private var busy = false
+    @State private var shake = 0
+    private let rows = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["⌫", "0", "✓"]]
     var body: some View {
-        ScrollView {
-            VStack(spacing: 6) {
-                Text("הקוד האישי שלך").font(.footnote.weight(.semibold))
-                HStack(spacing: 10) {
-                    ForEach(0..<max(4, pin.count), id: \.self) { i in Circle().fill(i < pin.count ? Color.primary : Color.secondary.opacity(0.35)).frame(width: 9, height: 9) }
-                }
-                .environment(\.layoutDirection, .leftToRight)
-                .accessibilityElement().accessibilityLabel("הוקלדו \(pin.count) ספרות")
-                Button("כניסה") { submit() }
-                    .disabled(busy || !(pin.count == 4 || pin == WatchModel.demoCode))
-                    .accessibilityIdentifier("watch-sign-in")
-                if busy { ProgressView().frame(height: 20) }
-                if let message { Text(message).font(.caption2).foregroundStyle(.red).multilineTextAlignment(.center) }
-                Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-                    ForEach([["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"]], id: \.self) { row in
-                        GridRow { ForEach(row, id: \.self) { digit in key(digit) } }
+        GeometryReader { geo in
+            let spacing: CGFloat = 3
+            let keyHeight = max(24, (geo.size.height - 26 - spacing * 4) / 4)
+            VStack(spacing: spacing) {
+                Group {
+                    if busy { ProgressView() }
+                    else if let message { Text(message).font(.caption2).foregroundStyle(.orange).lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center) }
+                    else {
+                        HStack(spacing: 10) {
+                            ForEach(0..<max(4, pin.count), id: \.self) { i in
+                                Circle().fill(i < pin.count ? Color.primary : Color.secondary.opacity(0.35)).frame(width: 9, height: 9)
+                            }
+                        }
+                        .modifier(Shake(amount: CGFloat(shake)))
+                        .accessibilityElement().accessibilityLabel("הוקלדו \(pin.count) ספרות")
                     }
-                    GridRow {
-                        Color.clear.frame(height: 1)
-                        key("0")
-                        Button { if !pin.isEmpty { pin.removeLast() } } label: { Image(systemName: "delete.left") }
-                            .accessibilityLabel("מחיקה")
-                    }
+                }.frame(height: 26)
+                ForEach(rows, id: \.self) { row in
+                    HStack(spacing: spacing) { ForEach(row, id: \.self) { key($0, height: keyHeight) } }
                 }
-                .environment(\.layoutDirection, .leftToRight)
-                .buttonStyle(.bordered)
-                .disabled(busy)
             }
+            .environment(\.layoutDirection, .leftToRight)
         }
+        .disabled(busy)
+        .navigationTitle("קוד אישי")
     }
-    private func key(_ digit: String) -> some View {
-        Button(digit) {
-            // Family codes are 4 digits; the App Review demo code is 8.
-            guard pin.count < 8 else { return }
-            pin += digit; message = nil
+    @ViewBuilder private func key(_ label: String, height: CGFloat) -> some View {
+        switch label {
+        case "⌫":
+            Button { if !pin.isEmpty { pin.removeLast() }; message = nil } label: { Image(systemName: "delete.left").frame(maxWidth: .infinity, maxHeight: .infinity) }
+                .buttonStyle(.bordered).frame(height: height).accessibilityLabel("מחיקה")
+        case "✓":
+            // Only needed for the 8-digit App Review demo code; family codes sign in after 4 digits.
+            Button { submit() } label: { Image(systemName: "checkmark").frame(maxWidth: .infinity, maxHeight: .infinity) }
+                .buttonStyle(.borderedProminent).tint(.purple).frame(height: height)
+                .disabled(!(pin.count == 4 || pin == WatchModel.demoCode))
+                .accessibilityLabel("כניסה").accessibilityIdentifier("watch-sign-in")
+        default:
+            Button {
+                guard pin.count < 8 else { return }
+                pin += label; message = nil
+                WKInterfaceDevice.current().play(.click)
+                // The demo code starts with 3141; any other four digits go straight in.
+                if pin.count == 4 && !WatchModel.demoCode.hasPrefix(pin) { submit() }
+                if pin == WatchModel.demoCode { submit() }
+            } label: { Text(label).font(.title3.monospacedDigit().weight(.semibold)).frame(maxWidth: .infinity, maxHeight: .infinity) }
+                .buttonStyle(.bordered).frame(height: height)
+                .accessibilityIdentifier("watch-pin-\(label)")
         }
-        .font(.body.monospacedDigit())
-        .accessibilityIdentifier("watch-pin-\(digit)")
     }
     private func submit() {
         busy = true
+        let typed = pin
         Task {
-            let result = await model.signIn(pin: pin)
+            let result = await model.signIn(pin: typed)
             busy = false; pin = ""; message = result
+            if result != nil { WKInterfaceDevice.current().play(.failure); withAnimation(.default) { shake += 1 } }
         }
+    }
+}
+
+/// A short side-to-side shake for a wrong code.
+private struct Shake: GeometryEffect {
+    var amount: CGFloat
+    var animatableData: CGFloat { get { amount } set { amount = newValue } }
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 6 * sin(amount * .pi * 4), y: 0))
     }
 }
 
@@ -110,15 +173,17 @@ private struct WatchListsPage: View {
                 if let household = model.household {
                     List {
                         if let error = model.error { Text(error).font(.caption2).foregroundStyle(.orange) }
+                        // What needs doing today, from every list, before the lists themselves.
+                        let today = model.dueToday()
+                        if !today.isEmpty {
+                            NavigationLink(value: WatchModel.todayID) {
+                                row(title: "להיום", icon: "sun.max.fill", tint: .orange, count: today.count, highlight: today.contains { ($0.due ?? .distantFuture) < Date() })
+                            }.accessibilityIdentifier("watch-today")
+                        }
                         if household.sections.isEmpty { Text("אין רשימות").foregroundStyle(.secondary) }
                         ForEach(household.sections) { section in
                             NavigationLink(value: section.id) {
-                                HStack {
-                                    Text([section.emoji, section.name].compactMap { $0 }.joined(separator: " ")).lineLimit(2)
-                                    Spacer()
-                                    let count = model.openItems(in: section.id).count
-                                    if count > 0 { Text("\(count)").font(.footnote.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary) }
-                                }
+                                row(title: section.name, emoji: section.emoji, icon: Self.icon(section.kind), tint: Self.tint(section.kind), count: model.openItems(in: section.id).count)
                             }
                         }
                         Section {
@@ -130,52 +195,91 @@ private struct WatchListsPage: View {
                         Button("התנתקות", role: .destructive) { Task { await model.signOut() } }
                     }
                     .navigationDestination(for: String.self) { id in
-                        if let section = household.sections.first(where: { $0.id == id }) { WatchSectionScreen(section: section) }
+                        if id == WatchModel.todayID {
+                            WatchItemsScreen(title: "להיום", sectionID: nil, kind: "tasks") { model.dueToday() }
+                        } else if let section = household.sections.first(where: { $0.id == id }) {
+                            WatchItemsScreen(title: section.name, sectionID: section.id, kind: section.kind) { model.openItems(in: section.id) }
+                        }
                     }
                 } else { WatchWaiting() }
             }.navigationTitle("הבית")
         }
     }
+    private func row(title: String, emoji: String? = nil, icon: String, tint: Color, count: Int, highlight: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            if let emoji, !emoji.isEmpty { Text(emoji).font(.title3) } else { Image(systemName: icon).foregroundStyle(tint).frame(width: 24) }
+            Text(title).lineLimit(2)
+            Spacer(minLength: 4)
+            if count > 0 {
+                Text("\(count)").font(.footnote.monospacedDigit().weight(.bold)).foregroundStyle(highlight ? .white : .secondary)
+                    .padding(.horizontal, 7).padding(.vertical, 2).background(highlight ? Color.red : Color.secondary.opacity(0.2), in: Capsule())
+            }
+        }.padding(.vertical, 2)
+    }
+    static func icon(_ kind: String) -> String { switch kind { case "shopping": "cart.fill"; case "medical": "cross.case.fill"; default: "checklist" } }
+    static func tint(_ kind: String) -> Color { switch kind { case "shopping": .green; case "medical": .pink; default: .purple } }
 }
 
-private struct WatchSectionScreen: View {
+/// One list (or "today" across lists): add by voice or scribble, tap a row to tick it. The tick shows for a moment
+/// before the row goes, and the last one can be undone.
+private struct WatchItemsScreen: View {
     @EnvironmentObject private var model: WatchModel
-    let section: WatchHousehold.Section
+    let title: String
+    let sectionID: String?
+    let kind: String
+    let items: () -> [WatchHousehold.Item]
     @State private var draft = ""
     @State private var lastTicked: WatchHousehold.Item?
+    @State private var ticking: Set<String> = []
     var body: some View {
         List {
-            // Dictation, scribble or the keyboard: the system text input on the watch.
-            TextField(section.kind == "shopping" ? "מה לקנות?" : section.kind == "medical" ? "תור חדש" : "משימה חדשה", text: $draft)
-                .onSubmit { model.add(draft, to: section.id); draft = "" }
+            if let sectionID {
+                // Dictation, scribble or the keyboard: the system text input on the watch.
+                TextField(kind == "shopping" ? "מה לקנות?" : kind == "medical" ? "תור חדש" : "משימה חדשה", text: $draft)
+                    .onSubmit { model.add(draft, to: sectionID); draft = "" }
+                    .accessibilityIdentifier("watch-add")
+            }
             if let lastTicked {
-                Button { model.undoTick(lastTicked); self.lastTicked = nil } label: { Label("ביטול: \(lastTicked.title)", systemImage: "arrow.uturn.backward") }
+                Button { model.undoTick(lastTicked); self.lastTicked = nil } label: { Label("ביטול: \(lastTicked.title)", systemImage: "arrow.uturn.backward").lineLimit(1) }
                     .font(.footnote).foregroundStyle(.orange)
             }
-            let items = model.openItems(in: section.id)
-            if items.isEmpty { Text(section.kind == "shopping" ? "הרשימה ריקה" : "הכול בוצע 🎉").foregroundStyle(.secondary) }
-            ForEach(items) { item in
-                Button { model.tick(item); lastTicked = item } label: {
+            let list = items()
+            if list.isEmpty { Text(kind == "shopping" ? "הרשימה ריקה" : "הכול בוצע 🎉").foregroundStyle(.secondary) }
+            ForEach(list) { item in
+                let on = ticking.contains(item.id)
+                Button { tick(item) } label: {
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "circle").foregroundStyle(item.mine ? .orange : .secondary).padding(.top, 2)
+                        Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3)
+                            .foregroundStyle(on ? .green : item.mine ? .orange : .secondary)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text([item.emoji, item.title].compactMap { $0 }.joined(separator: " ")).lineLimit(3)
+                            Text([item.emoji, item.title].compactMap { $0 }.joined(separator: " ")).lineLimit(3).strikethrough(on)
                             if let q = item.quantity { Text(q).font(.caption2).foregroundStyle(.secondary) }
-                            if let due = item.due { Text(dueText(due)).font(.caption2).foregroundStyle(due < Date() ? .red : .secondary) }
+                            if let due = item.due { Text(Self.dueText(due)).font(.caption2).foregroundStyle(due < Date() ? .red : .secondary) }
                         }
-                    }
+                    }.padding(.vertical, 3)
                 }
+                .disabled(on)
                 .accessibilityLabel("סמן \(item.title) כבוצע")
             }
         }
-        .navigationTitle(section.name)
+        .navigationTitle(title)
         .sensoryFeedback(.success, trigger: model.feedback)
+        .animation(.snappy, value: ticking)
     }
-    private func dueText(_ date: Date) -> String {
+    private func tick(_ item: WatchHousehold.Item) {
+        ticking.insert(item.id)
+        WKInterfaceDevice.current().play(.click)
+        Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            model.tick(item); lastTicked = item; ticking.remove(item.id)
+        }
+    }
+    static func dueText(_ date: Date) -> String {
         let cal = Calendar.current
         let time = date.formatted(.dateTime.hour().minute())
         let hasTime = cal.component(.hour, from: date) != 0 || cal.component(.minute, from: date) != 0
-        let day = cal.isDateInToday(date) ? "היום" : cal.isDateInTomorrow(date) ? "מחר" : date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+        let day = cal.isDateInToday(date) ? "היום" : cal.isDateInTomorrow(date) ? "מחר" : cal.isDateInYesterday(date) ? "אתמול"
+            : date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
         return hasTime ? "\(day) · \(time)" : day
     }
 }
@@ -230,8 +334,14 @@ private struct WatchHealthPage: View {
                 Spacer()
             }
             ProgressView(value: min(1, total / max(1, s.waterTarget))).tint(.blue)
-            Button { model.addWater(250) } label: { Label("250 מ״ל", systemImage: "plus") }.tint(.blue)
-                .sensoryFeedback(.success, trigger: model.feedback)
+            HStack(spacing: 6) {
+                Button { model.addWater(250) } label: { Text("+250").font(.footnote.weight(.semibold)).frame(maxWidth: .infinity) }
+                    .accessibilityLabel("הוספת 250 מ״ל")
+                Button { model.addWater(500) } label: { Text("+500").font(.footnote.weight(.semibold)).frame(maxWidth: .infinity) }
+                    .accessibilityLabel("הוספת 500 מ״ל")
+            }
+            .tint(.blue)
+            .sensoryFeedback(.success, trigger: model.feedback)
         }
     }
     @ViewBuilder private var meals: some View {
@@ -329,12 +439,13 @@ private struct WatchLiveWorkout: View {
                     if let restEnd, restEnd > Date() {
                         TimelineView(.periodic(from: .now, by: 1)) { ctx in
                             let left = max(0, Int(restEnd.timeIntervalSince(ctx.date).rounded()))
-                            HStack {
-                                Image(systemName: "timer").foregroundStyle(.orange)
-                                Text("מנוחה \(left / 60):\(String(format: "%02d", left % 60))").monospacedDigit()
-                                Spacer()
-                                Button("דלג") { self.restEnd = nil }.font(.caption2)
-                            }
+                            VStack(spacing: 4) {
+                                Text("\(left / 60):\(String(format: "%02d", left % 60))").font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(.orange)
+                                HStack {
+                                    Button("+15") { self.restEnd = restEnd.addingTimeInterval(15) }
+                                    Button("דלג") { self.restEnd = nil }
+                                }.font(.caption2)
+                            }.frame(maxWidth: .infinity).accessibilityLabel("מנוחה, נשארו \(left) שניות")
                         }
                     }
                     let exercises = row.data["exercises"].arrayValue
@@ -344,14 +455,17 @@ private struct WatchLiveWorkout: View {
                             let sets = ex["performed"].arrayValue
                             ForEach(sets.indices, id: \.self) { j in
                                 let s = sets[j], done = s["done"].boolValue == true
-                                HStack {
-                                    Button { toggle(row, exercise: i, set: j, done: !done) } label: {
+                                // The whole row ticks the set; swipe it to change reps and weight.
+                                Button { toggle(row, exercise: i, set: j, done: !done) } label: {
+                                    HStack {
                                         Image(systemName: done ? "checkmark.circle.fill" : "circle").foregroundStyle(done ? .green : .secondary).font(.title3)
-                                    }.buttonStyle(.plain).accessibilityIdentifier("watch-set-\(i)-\(j)")
-                                    Button { editing = SetRef(exercise: i, set: j) } label: {
+                                        Text("\(j + 1)").font(.caption2).foregroundStyle(.secondary)
                                         Text(setLine(s)).monospacedDigit().foregroundStyle(done ? .secondary : .primary)
-                                    }.buttonStyle(.plain)
+                                        Spacer(minLength: 0)
+                                    }.contentShape(Rectangle())
                                 }
+                                .accessibilityIdentifier("watch-set-\(i)-\(j)")
+                                .swipeActions { Button { editing = SetRef(exercise: i, set: j) } label: { Label("עריכה", systemImage: "pencil") }.tint(.blue) }
                             }
                         } header: {
                             Text(ex["name"].stringValue ?? "").lineLimit(2)

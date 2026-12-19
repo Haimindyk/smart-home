@@ -65,7 +65,7 @@ struct RootShell: View {
             Button("אחר כך", role: .cancel) {}
             Button("אל תזכירו לי יותר") { UserDefaults.standard.set(true, forKey: Self.watchPromptNeverKey) }
         } message: {
-            Text("האפליקציה בשעון מציגה את הרשימות, מים, ארוחות ואימונים, ועובדת גם בלי האייפון. באפליקציית Watch גוללים ל״אפליקציות זמינות״ ומקישים ״התקן״ ליד K&H.")
+            Text("האפליקציה בשעון מציגה את הרשימות, מים, ארוחות ואימונים, ועובדת גם בלי האייפון. באפליקציית Watch גוללים ל״אפליקציות זמינות״ ומקישים ״התקן״ ליד K&H. בשעון מקישים ״התחברות דרך האייפון״, בלי להקליד קוד.")
         }
         // Widgets and the workout Live Activity open the matching tab.
         .onOpenURL { url in
