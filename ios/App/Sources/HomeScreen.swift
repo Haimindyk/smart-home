@@ -89,8 +89,8 @@ private struct PanelOffsetKey: PreferenceKey {
 }
 
 extension HSection {
-    var kindColor: Color { switch kind { case "shopping": .kindShopping; case "chores": .kindChores; case "info": .kindInfo; case "medical": .kindMedical; case "documents": .kindDocuments; default: .kindTasks } }
-    var kindIcon: String { switch kind { case "shopping": "cart.fill"; case "chores": "arrow.triangle.2.circlepath"; case "info": "note.text"; case "medical": "cross.case.fill"; case "documents": "doc.text.fill"; default: "checklist" } }
+    var kindColor: Color { switch kind { case "shopping": .kindShopping; case "chores": .kindChores; case "info": .kindInfo; case "medical": .kindMedical; case "documents": .kindDocuments; case "renewals": .kindRenewals; default: .kindTasks } }
+    var kindIcon: String { switch kind { case "shopping": "cart.fill"; case "chores": "arrow.triangle.2.circlepath"; case "info": "note.text"; case "medical": "cross.case.fill"; case "documents": "doc.text.fill"; case "renewals": "arrow.clockwise.circle.fill"; default: "checklist" } }
 }
 
 /// The household dashboard: one scrolling page of section panels (like the web app), with a glass header and a pill of section tabs.
@@ -300,12 +300,13 @@ struct SectionPanel: View {
     @State private var editing = false
     @State private var chatting = false
     @State private var arranging = false
+    @State private var shopping = false
     private var openTop: [HTask] { home.tasks(in: section.id).filter { $0.parentID == nil && !$0.isCompleted } }
     private var doneTop: [HTask] { home.tasks(in: section.id).filter { $0.parentID == nil && $0.isCompleted } }
     private var dueChores: Int { home.chores(in: section.id).filter { ($0.nextDue ?? .distantFuture) <= Date() }.count }
     private var progress: Double {
         switch section.kind {
-        case "info", "medical", "documents": return 0
+        case "info", "medical", "documents", "renewals": return 0
         case "chores": let all = home.chores(in: section.id); return all.isEmpty ? 0 : Double(all.count - dueChores) / Double(all.count)
         default: let total = openTop.count + doneTop.count; return total == 0 ? 0 : Double(doneTop.count) / Double(total)
         }
@@ -315,6 +316,7 @@ struct SectionPanel: View {
         case "info": return "\(home.tasks(in: section.id).count) הערות"
         case "medical": let next = openTop.filter { ($0.dueAt ?? .distantFuture) >= Calendar.current.startOfDay(for: Date()) }.count; return next == 0 ? "אין תורים קרובים" : "\(next) תורים קרובים"
         case "documents": return "\(home.tasks(in: section.id).filter { $0.parentID == nil }.count) מסמכים"
+        case "renewals": return RenewalsPanelBody.countText(home.tasks(in: section.id).filter { $0.parentID == nil })
         case "chores": return dueChores == 0 ? "הכול בוצע" : "\(dueChores) לביצוע"
         default: return "\(doneTop.count)/\(openTop.count + doneTop.count)"
         }
@@ -322,13 +324,14 @@ struct SectionPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if !section.toolSet.isEmpty { shoppingActions }
-            if !["info", "medical", "documents"].contains(section.kind) { ProgressBar(value: progress, tint: section.kindColor) }
+            if !section.toolSet.isEmpty || section.kind == "shopping" { shoppingActions }
+            if !["info", "medical", "documents", "renewals"].contains(section.kind) { ProgressBar(value: progress, tint: section.kindColor) }
             switch section.kind {
             case "chores": ChorePanelBody(section: section)
             case "info": TaskPanelBody(section: section, notesStyle: true)
             case "medical": AppointmentsPanelBody(section: section)
             case "documents": DocumentsPanelBody(section: section)
+            case "renewals": RenewalsPanelBody(section: section)
             default: TaskPanelBody(section: section, notesStyle: false)
             }
         }
@@ -351,6 +354,7 @@ struct SectionPanel: View {
         .sheet(isPresented: $editing) { SectionEditorSheet(section: section).environmentObject(home) }
         .sheet(isPresented: $chatting) { ChatSheet(target: .section(section)).environmentObject(home).presentationDragIndicator(.visible) }
         .sheet(isPresented: $arranging) { ArrangeSectionsSheet().environmentObject(home) }
+        .fullScreenCover(isPresented: $shopping) { ShoppingModeScreen(section: section).environmentObject(home) }
         .fullScreenCover(isPresented: $scanning) {
             ZStack(alignment: .topLeading) {
                 BarcodeScanner { code in scanning = false; Task { await handle(code) } }.ignoresSafeArea()
@@ -409,8 +413,16 @@ struct SectionPanel: View {
         }
     }
     private var shoppingActions: some View {
+        // Scrolls sideways on narrow phones when all four buttons are on.
+        ScrollView(.horizontal, showsIndicators: false) { shoppingButtons }.scrollBounceBehavior(.basedOnSize)
+    }
+    private var shoppingButtons: some View {
         HStack(spacing: 6) {
             let tools = section.toolSet
+            if section.kind == "shopping" && !openTop.isEmpty {
+                Button { shopping = true } label: { Label("בסופר", systemImage: "cart.fill").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessOnPrimary).background(Color.kindShopping, in: Capsule()) }
+                    .buttonStyle(PressableStyle()).accessibilityLabel("מצב סופר: הרשימה לפי מחלקות, עם סימון בלחיצה").accessibilityIdentifier("shopping-mode")
+            }
             if tools.contains("scan") {
                 Button { scanning = true } label: { Label("סריקה", systemImage: "barcode.viewfinder").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessOnPrimary).background(Color.wellnessPrimary, in: Capsule()) }
                     .buttonStyle(PressableStyle()).accessibilityLabel("סריקת ברקוד").accessibilityIdentifier("scan-barcode")
@@ -736,13 +748,18 @@ struct TaskRow: View {
             let cal = Calendar.current
             let overdue = !task.isCompleted && cal.startOfDay(for: due) < cal.startOfDay(for: Date())
             let today = !task.isCompleted && cal.isDateInToday(due)
-            let text = Self.dayMonth.string(from: due)
+            // "היום 18:30", "מחר", "3/12–9/12": the day in words when it is close, the time when one is set.
+            var text = cal.isDateInToday(due) ? "היום" : cal.isDateInTomorrow(due) ? "מחר" : Self.dayMonth.string(from: due)
+            if let end = task.dueEndAt, !cal.isDate(end, inSameDayAs: due) { text = Self.dayMonth.string(from: due) + "–" + Self.dayMonth.string(from: end) }
+            else if TaskDates.hasTime(due) { text += " " + due.formatted(.dateTime.hour().minute().locale(TaskDates.locale)) }
             list.append(overdue ? Badge(text: text, fg: Color.fatCoralText, bg: Color.kindChores.opacity(0.12), stroke: Color.kindChores.opacity(0.35))
                 : today ? Badge(text: text, fg: Color.amberInk, bg: Color.amberTint, stroke: Color.kcalAmber.opacity(0.5))
                 : Badge(text: text, fg: Color.wellnessSecondary, bg: .clear, stroke: Color.wellnessHairline))
         }
         if let price = task.price { list.append(Badge(text: "₪\(price.formatted())", fg: Color.wellnessSecondary, bg: Color.wellnessChip, stroke: .clear)) }
         if task.isStaple { list.append(Badge(text: "קבוע", fg: Color.proteinBlue, bg: Color.proteinBlue.opacity(0.12), stroke: .clear)) }
+        let reminders = (home.reminders[task.id] ?? []).filter { $0.memberID == home.me?.id && $0.status == "active" }.count
+        if reminders > 0, !task.isCompleted { list.append(Badge(text: reminders > 1 ? "🔔 \(reminders)" : "🔔", fg: Color.wellnessSecondary, bg: Color.wellnessChip, stroke: .clear)) }
         return list
     }
 }

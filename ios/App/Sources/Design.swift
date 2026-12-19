@@ -1,5 +1,6 @@
 import SwiftUI
 import Network
+import WellnessCore
 
 /// Shared look & feel: warm canvas, soft white cards, rounded numerals, springy touch feedback.
 private func adaptive(_ light: (Double, Double, Double), _ dark: (Double, Double, Double), lightAlpha: Double = 1, darkAlpha: Double = 1) -> Color {
@@ -32,6 +33,7 @@ extension Color {
     static let kindInfo = Color(red: 0.055, green: 0.647, blue: 0.914)
     static let kindMedical = Color(red: 0.902, green: 0.318, blue: 0.533)
     static let kindDocuments = Color(red: 0.851, green: 0.533, blue: 0.106)
+    static let kindRenewals = Color(red: 0.180, green: 0.596, blue: 0.588)
     /// The brand accent (lavender): the home icon, the greeting name and highlights.
     static let brandTint = adaptive((0.945, 0.933, 1.0), (0.20, 0.17, 0.34))
     static let brandInk = adaptive((0.357, 0.267, 0.788), (0.725, 0.655, 1.0))
@@ -288,3 +290,12 @@ struct SwipeToConfirmDelete: ViewModifier {
     }
 }
 extension View { func swipeToConfirmDelete(slideOut: Bool = false, rightOnly: Bool = false, _ onConfirm: @escaping () -> Void) -> some View { modifier(SwipeToConfirmDelete(slideOut: slideOut, rightOnly: rightOnly, onConfirm: onConfirm)) } }
+
+extension View {
+    func decimalInput(_ text: Binding<String>, integer: Int, fraction: Int) -> some View {
+        onChange(of: text.wrappedValue) { _, new in
+            let cleaned = DecimalInput.clean(new, integer: integer, fraction: fraction)
+            if cleaned != new { text.wrappedValue = cleaned }
+        }
+    }
+}

@@ -8,6 +8,7 @@ import WidgetKit
 enum WidgetShared {
     static let tasksKind = "KHTasksWidget"
     static let nutritionKind = "KHNutritionWidget"
+    static let shoppingKind = "KHShoppingWidget"
     /// "<TEAM>.com.haimindyk.smarthome.wellness.shared", from the KHSharedKeychainGroup Info.plist key.
     static var keychainGroup: String? { Bundle.main.object(forInfoDictionaryKey: "KHSharedKeychainGroup") as? String }
 }
@@ -18,6 +19,8 @@ struct WidgetTask: Codable, Hashable, Identifiable {
     var emoji: String?
     var section: String
     var due: Date?
+    /// A shopping item's amount ("×2 ק״ג").
+    var detail: String? = nil
     var display: String { [emoji, title].compactMap { $0 }.joined(separator: " ") }
 }
 
@@ -33,6 +36,12 @@ struct WidgetSnapshot: Codable, Equatable {
     var protein: Double
     var proteinTarget: Double?
     var updatedAt: Date
+    /// The shopping list the widget shows (the first one with something to buy): its items and how many are open.
+    /// Optional, so a snapshot written by an older version still reads.
+    var shoppingList: String? = nil
+    var shoppingListID: String? = nil
+    var shopping: [WidgetTask]? = nil
+    var shoppingCount: Int? = nil
 
     static let signedOut = WidgetSnapshot(signedIn: false, tasks: [], openCount: 0, date: "", kcal: 0, kcalTarget: nil, protein: 0, proteinTarget: nil, updatedAt: .distantPast)
     static let preview = WidgetSnapshot(
@@ -40,7 +49,11 @@ struct WidgetSnapshot: Codable, Equatable {
         tasks: [WidgetTask(id: "1", title: "להוציא את הכביסה", emoji: "🧺", section: "משימות", due: Date()),
                 WidgetTask(id: "2", title: "לקנות מתנה לסבתא", emoji: "🎁", section: "משימות", due: nil),
                 WidgetTask(id: "3", title: "לתאם טכנאי למזגן", emoji: nil, section: "בית", due: nil)],
-        openCount: 5, date: "", kcal: 1240, kcalTarget: 2100, protein: 82, proteinTarget: 140, updatedAt: Date())
+        openCount: 5, date: "", kcal: 1240, kcalTarget: 2100, protein: 82, proteinTarget: 140, updatedAt: Date(),
+        shoppingList: "קניות", shoppingListID: nil,
+        shopping: [WidgetTask(id: "s1", title: "חלב", emoji: "🥛", section: "קניות", due: nil), WidgetTask(id: "s2", title: "עגבניות", emoji: nil, section: "קניות", due: nil),
+                   WidgetTask(id: "s3", title: "לחם", emoji: nil, section: "קניות", due: nil), WidgetTask(id: "s4", title: "ביצים", emoji: nil, section: "קניות", due: nil)],
+        shoppingCount: 7)
 
     /// Same content, ignoring when it was written (so publishing unchanged data does not reload the widgets).
     func sameContent(as other: WidgetSnapshot) -> Bool {
@@ -65,10 +78,17 @@ enum WidgetStore {
     /// A task ticked outside the app (widget or notification): hide it at once and leave it for the app to send.
     static func markDone(_ taskID: String) {
         lock.lock(); defer { lock.unlock() }
-        if var snapshot = load(), snapshot.tasks.contains(where: { $0.id == taskID }) {
-            snapshot.tasks.removeAll { $0.id == taskID }
-            snapshot.openCount = max(0, snapshot.openCount - 1)
-            write(snapshot)
+        if var snapshot = load() {
+            var changed = false
+            if snapshot.tasks.contains(where: { $0.id == taskID }) {
+                snapshot.tasks.removeAll { $0.id == taskID }
+                snapshot.openCount = max(0, snapshot.openCount - 1); changed = true
+            }
+            if let items = snapshot.shopping, items.contains(where: { $0.id == taskID }) {
+                snapshot.shopping = items.filter { $0.id != taskID }
+                snapshot.shoppingCount = max(0, (snapshot.shoppingCount ?? items.count) - 1); changed = true
+            }
+            if changed { write(snapshot) }
         }
         var inbox = readInbox()
         if !inbox.contains(taskID) { inbox.append(taskID); writeInbox(inbox) }

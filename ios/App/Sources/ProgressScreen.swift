@@ -43,7 +43,7 @@ struct ProgressScreen: View {
                         Text("ההתקדמות שלך").font(.hb(.title, .bold))
                         Spacer()
                         if store.loggingStreak > 0 {
-                            Label("\(store.loggingStreak) ימים ברצף", systemImage: "flame.fill").font(.hb(.subheadline, .bold)).foregroundStyle(Color.kcalAmberText)
+                            Label(store.loggingStreak == 1 ? "יום ראשון ברצף" : store.loggingStreak == 2 ? "יומיים ברצף" : "\(store.loggingStreak) ימים ברצף", systemImage: "flame.fill").font(.hb(.subheadline, .bold)).foregroundStyle(Color.kcalAmberText)
                                 .padding(.horizontal, 12).padding(.vertical, 6).background(Color.kcalAmber.opacity(0.15), in: Capsule())
                                 .accessibilityLabel("רצף תיעוד: \(store.loggingStreak) ימים")
                         }
@@ -88,9 +88,10 @@ struct ProgressScreen: View {
                     muscleVolumeCard
                     recoveryCard
                     measurementsCard
+                    ProgressPhotosCard()
                 }.padding(16).padding(.bottom, 110)  // clear of the floating tab bar and add button
             }.wellnessScreen().safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }.toolbar(.hidden, for: .navigationBar).refreshable { await Task { await store.refresh() }.value }
-            .sheet(isPresented: $addingWeight) { WeightSheet().presentationDetents([.height(260)]) }
+            .sheet(isPresented: $addingWeight) { WeightSheet().presentationDetents([.medium]) }
             .sheet(isPresented: $addingMeasurements) { MeasurementsSheet(date: store.dateKey).presentationDetents([.large]) }
         }
     }
@@ -227,7 +228,8 @@ struct ProgressScreen: View {
     private func recoveryText(_ row: TrainingInsights.Recovery) -> String {
         if row.ready >= 1 { return "מוכן" }
         let hours = Int(ceil(row.readyAt.timeIntervalSinceNow / 3600))
-        return hours >= 24 ? "עוד \(Int((Double(hours) / 24).rounded())) ימים" : "עוד \(max(1, hours)) ש׳"
+        let days = Int((Double(hours) / 24).rounded())
+        return hours >= 24 ? (days == 1 ? "עוד יום" : days == 2 ? "עוד יומיים" : "עוד \(days) ימים") : "עוד \(max(1, hours)) ש׳"
     }
     private func progressRow(_ title: String, _ value: Int, _ needed: Int) -> some View {
         ProgressView(value: Double(min(value, needed)), total: Double(needed)) {
@@ -314,16 +316,21 @@ private struct WeightSheet: View {
     @State private var text = ""
     @FocusState private var focused: Bool
     var body: some View {
+        // The field starts empty (the last weight is only a hint), so typing never lands after an old value.
         VStack(alignment: .leading, spacing: 16) {
             Text("שקילה של היום").font(.hb(.title3, .bold))
-            TextField("משקל בק״ג", text: $text).keyboardType(.decimalPad).focused($focused).font(.hb(.title2, .bold)).monospacedDigit()
+            TextField(store.latestWeight.map { "קודם: \(String(format: "%.1f", $0)) ק״ג" } ?? "משקל בק״ג", text: $text)
+                .keyboardType(.decimalPad).focused($focused).font(.hb(.title2, .bold)).monospacedDigit()
+                .decimalInput($text, integer: 3, fraction: 1)
                 .padding(14).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .accessibilityIdentifier("weight-input")
             Button {
                 guard let kg = Double(text.replacingOccurrences(of: ",", with: ".")) else { return }
                 Task { if await store.logWeight(kg) { dismiss() } }
             } label: { Text("שמירה").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(Double(text.replacingOccurrences(of: ",", with: ".")) == nil)
-        }.padding(20).onAppear { if let w = store.latestWeight { text = String(format: "%.1f", w) }; focused = true }
+            Spacer(minLength: 0)
+        }.padding(20).onAppear { focused = true }
     }
 }
 
@@ -346,6 +353,7 @@ private struct MeasurementsSheet: View {
                             Spacer()
                             TextField("—", text: Binding(get: { values[kind.key] ?? "" }, set: { values[kind.key] = $0 }))
                                 .keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 90)
+                                .decimalInput(Binding(get: { values[kind.key] ?? "" }, set: { values[kind.key] = $0 }), integer: 3, fraction: 1)
                             Text(kind.unit).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).frame(width: 34, alignment: .leading)
                         }
                     }

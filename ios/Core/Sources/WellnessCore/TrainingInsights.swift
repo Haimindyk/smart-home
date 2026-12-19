@@ -36,11 +36,12 @@ public enum TrainingInsights {
         }.sorted { $0.ready == $1.ready ? $0.muscle < $1.muscle : $0.ready < $1.ready }
     }
 
-    /// Daily highlights for a calorie target: fiber goal (14 g per 1000 kcal, at least 25 g), added sugar limit
-    /// (10% of calories) and sodium limit (2300 mg).
+    /// Daily highlights for a calorie target: fiber goal (14 g per 1000 kcal, at least 25 g), a total sugars limit
+    /// (18% of calories, the 90 g per 2000 kcal reference: the logged value is total sugars, fruit and milk included,
+    /// not only added sugar) and sodium limit (2300 mg).
     public static func microTargets(kcal: Double?) -> (fiber: Double, sugarMax: Double, sodiumMax: Double) {
         let k = (kcal ?? 2000).isFinite ? (kcal ?? 2000) : 2000
-        return (max(25, (14 * k / 1000).rounded()), (k * 0.10 / 4).rounded(), 2300)
+        return (max(25, (14 * k / 1000).rounded()), (k * 0.18 / 4).rounded(), 2300)
     }
 
     /// Warm-up sets before a working weight (bar first, then about 40%, 60% and 80%), rounded to 2.5 kg.

@@ -94,6 +94,35 @@ public actor Backend {
         guard status == 200, result["error"] == .null,
               let token = result["access_token"].stringValue, let refresh = result["refresh_token"].stringValue,
               let member = result["memberId"].stringValue else { throw BackendError.invalidPIN }
+        return try await adopt(token: token, refresh: refresh, member: member, attempt: attempt)
+    }
+
+    /// A watch sign-in the paired iPhone handed over (see `watchHandoff()`): checked with the server like a sign-in
+    /// with the code, then saved.
+    public func adopt(accessToken: String, refreshToken: String, member: String) async throws -> Session {
+        guard !accessToken.isEmpty, !refreshToken.isEmpty, UUID(uuidString: member) != nil else { throw BackendError.invalidResponse }
+        generation += 1; let attempt = generation
+        refreshTask?.cancel(); refreshTask = nil; refreshAttempt = nil; current = nil
+        try vault.clear()
+        return try await adopt(token: accessToken, refresh: refreshToken, member: member, attempt: attempt)
+    }
+
+    /// On the iPhone: a separate sign-in for the paired watch, for the member signed in here. Returns the tokens to
+    /// hand to the watch; nothing on this phone changes.
+    public func watchHandoff() async throws -> (accessToken: String, refreshToken: String, member: String) {
+        guard let session = current else { throw BackendError.sessionRequired }
+        let (data, status) = try await authorized("/functions/v1/pin-login", method: "POST", expectedOwner: session.owner,
+                                                  body: .object(["handoff": .bool(true), "client": .string("watch")]))
+        let result = try json(data)
+        if result["error"] == .string("already_signed_in") { throw BackendError.alreadySignedIn }
+        if status == 401 { throw BackendError.sessionRequired }
+        guard status == 200, result["error"] == .null, let token = result["access_token"].stringValue,
+              let refresh = result["refresh_token"].stringValue, let member = result["memberId"].stringValue,
+              member == session.member else { throw BackendError.server(status) }
+        return (token, refresh, member)
+    }
+
+    private func adopt(token: String, refresh: String, member: String, attempt: Int) async throws -> Session {
         let (userData, userStatus) = try await raw("/auth/v1/user", token: token)
         guard userStatus == 200, let owner = try json(userData)["id"].stringValue, UUID(uuidString: owner) != nil else { throw BackendError.sessionRequired }
         let (membersData, membersStatus) = try await raw("/rest/v1/members", token: token, query: [.init(name: "select", value: "id"), .init(name: "user_id", value: "eq.\(owner)")])
@@ -403,6 +432,29 @@ public actor Backend {
     public func deleteReminder(id: String, owner: String) async throws {
         guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }
         let (_, status) = try await authorized("/rest/v1/task_reminders", method: "DELETE", expectedOwner: owner, query: [.init(name: "id", value: "eq.\(id)")])
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    // MARK: Calendar event reminders (event_reminders: the signed-in member's own, one per event)
+    /// Minutes before the start of each event the signed-in member asked to be reminded of, by event id.
+    public func eventReminders(owner: String) async throws -> [String: Int] {
+        let (data, status) = try await authorized("/rest/v1/event_reminders", expectedOwner: owner, query: [.init(name: "select", value: "event_id,minutes_before")])
+        guard status == 200 else { throw BackendError.server(status) }
+        var result: [String: Int] = [:]
+        for row in try json(data).arrayValue {
+            if let event = row["event_id"].stringValue { result[event] = Int(row["minutes_before"].doubleValue ?? 0) }
+        }
+        return result
+    }
+    /// Sets (or with nil removes) my reminder for an event; the server works out when to send it.
+    public func setEventReminder(eventID: String, memberID: String, minutesBefore: Int?, owner: String) async throws {
+        guard UUID(uuidString: eventID) != nil, UUID(uuidString: memberID) != nil else { throw BackendError.invalidResponse }
+        if let minutesBefore { guard (0...43200).contains(minutesBefore) else { throw BackendError.invalidResponse } }
+        let (_, deleted) = try await authorized("/rest/v1/event_reminders", method: "DELETE", expectedOwner: owner,
+                                                query: [.init(name: "event_id", value: "eq.\(eventID)"), .init(name: "member_id", value: "eq.\(memberID)")])
+        guard (200..<300).contains(deleted) else { throw BackendError.server(deleted) }
+        guard let minutesBefore else { return }
+        let (_, status) = try await authorized("/rest/v1/event_reminders", method: "POST", expectedOwner: owner,
+                                               body: .object(["event_id": .string(eventID), "member_id": .string(memberID), "minutes_before": .number(Double(minutesBefore))]))
         guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
     static func parseTimestamp(_ value: String?) -> Date? {

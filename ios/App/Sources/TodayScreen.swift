@@ -59,7 +59,13 @@ struct TodayScreen: View {
                             Button { guard !SwipeGuard.justSwiped else { return }; openedMeal = meal.id } label: { MealCard(meal: meal) }.buttonStyle(PressableStyle())
                                 .swipeToConfirmDelete(slideOut: true, rightOnly: true) { Task { await store.removeMealWithUndo(meal) } }
                                 .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.96))))
-                                .contextMenu { Button(role: .destructive) { Task { await store.removeMealWithUndo(meal) } } label: { Label("מחיקת הארוחה", systemImage: "trash") } }.accessibilityIdentifier("meal-\(meal.id)")
+                                .contextMenu {
+                                    // Re-log a meal eaten again in one tap (the same portions and meal time).
+                                    Button { Task { if await store.copyMeal(meal, to: Date()) { store.selectedDate = Date() } } } label: {
+                                        Label(Calendar.current.isDateInToday(store.selectedDate) ? "אכלתי את זה שוב היום" : "העתקה להיום", systemImage: "arrow.uturn.forward")
+                                    }
+                                    Button(role: .destructive) { Task { await store.removeMealWithUndo(meal) } } label: { Label("מחיקת הארוחה", systemImage: "trash") }
+                                }.accessibilityIdentifier("meal-\(meal.id)")
                         }
                     }
                 }.padding(16).padding(.bottom, 110).shimmer(store.loading && store.meals.isEmpty && store.goals.isEmpty)  // clear of the floating tab bar and add button
@@ -421,7 +427,7 @@ extension AppStore {
     }
 }
 
-/// Fiber to reach, added sugar and sodium to stay under (Cronometer-style highlights), for the selected day.
+/// Fiber to reach, total sugars and sodium to stay under (Cronometer-style highlights), for the selected day.
 private struct MicroHighlights: View {
     @EnvironmentObject private var store: AppStore
     var body: some View {
@@ -431,7 +437,7 @@ private struct MicroHighlights: View {
             let items = meals.flatMap { $0.data["items"].arrayValue }
             HStack(spacing: 8) {
                 chip("סיבים", nutrientTotal(meals: meals, nutrient: "fiber"), target.fiber, "ג׳", goal: true, known: known(items, "fiber"))
-                chip("סוכר מוסף", nutrientTotal(meals: meals, nutrient: "sugar"), target.sugarMax, "ג׳", goal: false, known: known(items, "sugar"))
+                chip("סוכר", nutrientTotal(meals: meals, nutrient: "sugar"), target.sugarMax, "ג׳", goal: false, known: known(items, "sugar"))
                 chip("נתרן", nutrientTotal(meals: meals, nutrient: "sodium"), target.sodiumMax, "מ״ג", goal: false, known: known(items, "sodium"))
             }.environment(\.layoutDirection, .rightToLeft)
         }

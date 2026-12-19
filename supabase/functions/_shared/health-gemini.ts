@@ -90,7 +90,7 @@ export async function analyzeImage(
   for (let i = 0; i < bytes.length; i += 8192)
     binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   if (mode !== "meal") throw new Error("label_lookup_required");
-  const prompt = "Identify visible edible components. Estimate editable quantities in grams or ml for liquids. Values are estimates, not measurements. Distinguish raw/cooked food and explain uncertainty. Do not claim to see hidden oil or sauces. Return needsClarification=true if identity or quantity is ambiguous. Unknown optional nutrients must be null.";
+  const prompt = "Identify visible edible components. Estimate editable quantities in grams or ml for liquids. Values are estimates, not measurements. Distinguish raw/cooked food and explain uncertainty. Do not claim to see hidden oil or sauces. Return needsClarification=true if identity or quantity is ambiguous. Always estimate fiber, total sugars, saturated fat and sodium (mg) per 100 g/ml from the food's typical composition, including salt added in cooking; null only for an unidentifiable food.";
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
     {

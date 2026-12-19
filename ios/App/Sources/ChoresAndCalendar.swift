@@ -14,15 +14,23 @@ struct ChorePanelBody: View {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = home.timeZone
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: due)).day ?? 0
         switch days {
-        case ..<0: return ("באיחור של \(-days) ימים", .fatCoralText)
+        case -1: return ("מאתמול", .fatCoralText)
+        case ..<0: return ("באיחור של \(Self.dayCount(-days))", .fatCoralText)
         case 0: return ("להיום", .kcalAmberText)
         case 1: return ("מחר", Color.wellnessSecondary)
-        default: return ("בעוד \(days) ימים", Color.wellnessSecondary)
+        default: return ("בעוד \(Self.dayCount(days))", Color.wellnessSecondary)
         }
     }
+    /// "יום", "יומיים", "5 ימים".
+    static func dayCount(_ n: Int) -> String { n == 1 ? "יום" : n == 2 ? "יומיים" : "\(n) ימים" }
     private func repeatText(_ c: HChore) -> String {
         let n = max(1, c.intervalN)
-        switch c.freq { case "daily": return n == 1 ? "כל יום" : "כל \(n) ימים"; case "weekly": return n == 1 ? "כל שבוע" : "כל \(n) שבועות"; case "monthly": return n == 1 ? "כל חודש" : "כל \(n) חודשים"; default: return "לפי הצורך" }
+        switch c.freq {
+        case "daily": return n == 1 ? "כל יום" : n == 2 ? "כל יומיים" : "כל \(n) ימים"
+        case "weekly": return n == 1 ? "כל שבוע" : n == 2 ? "כל שבועיים" : "כל \(n) שבועות"
+        case "monthly": return n == 1 ? "כל חודש" : n == 2 ? "כל חודשיים" : "כל \(n) חודשים"
+        default: return "לפי הצורך"
+        }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -122,6 +130,7 @@ struct QuickAddSheet: View {
         case "chores": "איזו מטלה חוזרת?"
         case "info": "מה לרשום?"
         case "medical": "איזה תור או טיפול?"
+        case "renewals": "מה צריך לחדש?"
         default: "מה צריך לעשות?"
         }
     }
@@ -131,6 +140,7 @@ struct QuickAddSheet: View {
         case "chores": "מטלה חוזרת"
         case "info": "הערה חדשה"
         case "medical": "תור חדש"
+        case "renewals": "חידוש חדש"
         default: "משימה חדשה"
         }
     }
@@ -147,7 +157,7 @@ struct QuickAddSheet: View {
                             Divider()
                             HStack(spacing: 10) {
                                 Image(systemName: "number").font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessSecondary)
-                                TextField("כמות (לא חובה)", text: $quantity).keyboardType(.decimalPad).font(.hb(.body))
+                                TextField("כמות (לא חובה)", text: $quantity).keyboardType(.decimalPad).decimalInput($quantity, integer: 4, fraction: 2).font(.hb(.body))
                             }
                         }
                     }.wellnessCard()
@@ -215,6 +225,7 @@ struct CalendarScreen: View {
     @State private var editingTask: HTask?
     @State private var editingChore: HChore?
     @State private var subscribing = false
+    @State private var adding = false
     private var cal: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = home.timeZone; c.firstWeekday = 1; c.locale = Locale(identifier: "he_IL"); return c }
     /// Everything with a date shows here, like the web calendar: events (including several-day ones), tasks with a
     /// due date or date range, and each chore's next due day.
@@ -266,8 +277,13 @@ struct CalendarScreen: View {
     private var shown: [Occurrence] {
         if let day = selected { return occurrences.filter { cal.isDate($0.date, inSameDayAs: day) } }
         var seen = Set<String>()
-        return occurrences.filter { seen.insert($0.key).inserted }
+        // In the current month what already passed is not listed (it stays on the grid): an item still going on
+        // (a range that started earlier) shows from today.
+        let today = cal.startOfDay(for: Date())
+        let upcoming = isCurrentMonth ? occurrences.filter { $0.date >= today } : occurrences
+        return upcoming.filter { seen.insert($0.key).inserted }
     }
+    private var isCurrentMonth: Bool { cal.isDate(monthStart, equalTo: Date(), toGranularity: .month) }
     private func isRange(_ occ: Occurrence) -> Bool { !cal.isDate(occ.start, inSameDayAs: occ.end) }
     /// "3 בדצמ׳ – 9 בדצמ׳" (the year only when it is not this year).
     private func rangeText(_ occ: Occurrence) -> String {
@@ -286,12 +302,15 @@ struct CalendarScreen: View {
                                 .font(.hb(.caption, .bold)).padding(.horizontal, 12).frame(minHeight: 32).background(Color.wellnessCard, in: Capsule()).overlay(Capsule().strokeBorder(Color.wellnessHairline)).accessibilityIdentifier("calendar-today")
                         }
                         Spacer()
+                        // A new event, on the chosen day when one is selected.
+                        Button { adding = true } label: { Image(systemName: "plus").font(.headline).frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }
+                            .accessibilityLabel(selected == nil ? "אירוע חדש" : "אירוע חדש ביום הזה").accessibilityIdentifier("calendar-add-event")
                         Button { subscribing = true } label: { Image(systemName: "calendar.badge.plus").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("הוספה ליומן שלי").accessibilityIdentifier("calendar-subscribe")
                         Button { step(-1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("חודש קודם")
                         Button { step(1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("חודש הבא")
                     }.foregroundStyle(Color.wellnessInk)
                     grid.wellnessCard(padding: 12)
-                    Text(selected == nil ? "החודש ביומן" : selected!.formatted(.dateTime.weekday(.wide).day().month(.wide))).sectionTitle()
+                    Text(selected.map { $0.formatted(.dateTime.weekday(.wide).day().month(.wide)) } ?? (isCurrentMonth ? "מהיום והלאה" : "החודש ביומן")).sectionTitle()
                     if shown.isEmpty { ContentUnavailableView("אין כלום ביומן", systemImage: "calendar", description: Text("אירועים, משימות עם מועד ומטלות יופיעו כאן.")) }
                     ForEach(shown) { occ in
                         Button {
@@ -306,6 +325,7 @@ struct CalendarScreen: View {
             }.wellnessScreen().toolbar(.hidden, for: .navigationBar).refreshable { await Task { await home.refresh(userInitiated: true) }.value }
             .sheet(isPresented: $subscribing) { SubscribeCalendarSheet().environmentObject(store) }
             .sheet(item: $editing) { EventEditorSheet(event: $0).environmentObject(home).presentationDragIndicator(.visible) }
+            .sheet(isPresented: $adding) { EventEditorSheet(event: nil, defaultDate: selected).environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(item: $editingTask) { task in
                 if let section = home.sections.first(where: { $0.id == task.sectionID }) { TaskEditorSheet(task: task, section: section).environmentObject(home).presentationDragIndicator(.visible) }
             }
@@ -346,7 +366,7 @@ struct CalendarScreen: View {
             tint = e.kind == "birthday" ? .fatCoral : e.kind == "medical" ? .proteinBlue : .carbsGold
             emoji = e.emoji ?? (e.kind == "birthday" ? "🎂" : e.kind == "medical" ? "🩺" : "📌"); title = e.title; done = false
             subtitle = ([e.timeText.map { "🕒 " + $0 } ?? (e.kind == "birthday" ? "יום הולדת" : e.kind == "medical" ? "רפואי" : "אירוע"), e.location.map { "📍 " + $0 },
-                         e.recurrence == "yearly" ? "כל שנה" : nil, isRange(occ) ? rangeText(occ) : nil] as [String?]).compactMap { $0 }.joined(separator: " · ")
+                         e.recurrence == "yearly" ? "כל שנה" : nil, isRange(occ) ? rangeText(occ) : nil, home.eventReminders[e.id] != nil ? "🔔" : nil] as [String?]).compactMap { $0 }.joined(separator: " · ")
         case .task(let t):
             tint = .proteinBlue; emoji = t.emoji ?? "✅"; title = t.title; done = t.isCompleted
             let section = home.sections.first { $0.id == t.sectionID }?.name
@@ -378,6 +398,8 @@ struct EventEditorSheet: View {
     @EnvironmentObject private var home: HomeStore
     @Environment(\.dismiss) private var dismiss
     let event: HEvent?
+    /// A new event starts on this day (the day chosen in the calendar).
+    var defaultDate: Date? = nil
     @State private var title = ""
     @State private var kind = "other"
     @State private var date = Date()
@@ -392,7 +414,14 @@ struct EventEditorSheet: View {
     @State private var endTime = Date()
     @State private var location = ""
     @State private var participants: [String] = []
+    @State private var pickingDate = false
+    /// Minutes before the start for my reminder, -1 for none.
+    @State private var reminder = -1
     @Environment(\.openURL) private var openURL
+    private var reminderOptions: [(Int, String)] {
+        timed ? [(-1, "ללא"), (0, "בתחילת האירוע"), (15, "15 דקות לפני"), (60, "שעה לפני"), (1440, "יום לפני")]
+              : [(-1, "ללא"), (0, "ביום האירוע ב־9:00"), (1440, "יום לפני ב־9:00"), (10080, "שבוע לפני")]
+    }
     /// 0 all day, 1 a time, 2 a time range.
     private var timeMode: Binding<Int> {
         Binding(get: { timed ? (hasEnd ? 2 : 1) : 0 }, set: { mode in
@@ -402,10 +431,32 @@ struct EventEditorSheet: View {
             }
         })
     }
+    /// Closes at once: the event shows in the calendar right away and is saved in the background (offline it waits).
+    private func save() {
+        let home = home, id = event?.id, title = title, kind = kind, date = date, end = multiDay ? endDate : nil, yearly = yearly, notes = notes, emoji = event?.emoji
+        let start = timed ? Self.hhmm(startTime) : nil, finish = timed && hasEnd ? Self.hhmm(endTime) : nil, location = location, participants = participants
+        let minutes: Int? = reminder < 0 ? nil : reminder
+        dismiss()
+        Task { await home.saveEvent(id: id, title: title, kind: kind, date: date, endDate: end, yearly: yearly, notes: notes, emoji: emoji,
+                                    startTime: start, endTime: finish, location: location, participants: participants, reminderMinutes: .some(minutes)) }
+    }
     var body: some View {
         NavigationStack {
             Form {
                 Section { TextField("כותרת", text: $title).accessibilityIdentifier("event-title"); TextField("הערות", text: $notes, axis: .vertical).lineLimit(1...5) }
+                // The same date picker as tasks: quick days (today, tomorrow, the weekend, next week), and a second
+                // tap on the calendar makes it a range of days.
+                Section {
+                    Button { pickingDate = true } label: {
+                        HStack {
+                            Label("תאריך", systemImage: "calendar").foregroundStyle(Color.wellnessInk)
+                            Spacer()
+                            Text(TaskDates.summary(Calendar.current.startOfDay(for: date), multiDay ? endDate : nil) ?? "").foregroundStyle(Color.wellnessInk)
+                            Image(systemName: "chevron.left").font(.caption.weight(.semibold)).foregroundStyle(Color.wellnessSecondary.opacity(0.6))
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("event-date")
+                    Toggle("חוזר כל שנה", isOn: $yearly).tint(Color.wellnessPrimary)
+                }
                 Section("שעה") {
                     Picker("שעה", selection: timeMode) { Text("כל היום").tag(0); Text("שעה").tag(1); Text("טווח שעות").tag(2) }
                         .pickerStyle(.segmented).accessibilityIdentifier("event-time-mode")
@@ -415,6 +466,13 @@ struct EventEditorSheet: View {
                         if hasEnd { DatePicker("עד שעה", selection: $endTime, displayedComponents: .hourAndMinute).environment(\.locale, Locale(identifier: "he_IL")) }
                     }
                 }
+                Section {
+                    Picker(selection: $reminder) {
+                        ForEach(reminderOptions, id: \.0) { option in Text(option.1).tag(option.0) }
+                    } label: { Label("תזכורת", systemImage: reminder < 0 ? "bell.slash" : "bell") }
+                    .pickerStyle(.menu).accessibilityIdentifier("event-reminder")
+                    .onChange(of: timed) { _, _ in if !reminderOptions.contains(where: { $0.0 == reminder }) { reminder = reminder >= 1440 ? 1440 : 0 } }
+                } footer: { if reminder >= 0 { Text("התזכורת נשלחת רק אליך.") } }
                 Section {
                     HStack {
                         Image(systemName: "mappin.and.ellipse").foregroundStyle(Color.wellnessSecondary)
@@ -444,27 +502,24 @@ struct EventEditorSheet: View {
                     }
                 }
                 Section("סוג") { Picker("סוג", selection: $kind) { Text("יום הולדת").tag("birthday"); Text("רפואי").tag("medical"); Text("אחר").tag("other") }.pickerStyle(.segmented).onChange(of: kind) { _, k in if event == nil { yearly = k == "birthday" } } }
-                Section {
-                    DatePicker(multiDay ? "מתחיל ב" : "תאריך", selection: $date, displayedComponents: .date).environment(\.locale, Locale(identifier: "he_IL"))
-                    Toggle("כמה ימים (עד תאריך)", isOn: $multiDay.animation()).tint(Color.wellnessPrimary).accessibilityIdentifier("event-multi-day")
-                        .onChange(of: multiDay) { _, on in if on, endDate <= date { endDate = Calendar.current.date(byAdding: .day, value: 1, to: date) ?? date } }
-                    if multiDay { DatePicker("נגמר ב", selection: $endDate, in: date..., displayedComponents: .date).environment(\.locale, Locale(identifier: "he_IL")) }
-                    Toggle("חוזר כל שנה", isOn: $yearly).tint(Color.wellnessPrimary)
-                }
                 if event != nil { Section { Button("מחיקה", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity) } }
             }
             .wellnessList().navigationTitle(event == nil ? "אירוע חדש" : "עריכת אירוע").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("שמירה") { Task { await home.saveEvent(id: event?.id, title: title, kind: kind, date: date, endDate: multiDay ? endDate : nil, yearly: yearly, notes: notes, emoji: event?.emoji,
-                                                                                                        startTime: timed ? Self.hhmm(startTime) : nil, endTime: timed && hasEnd ? Self.hhmm(endTime) : nil, location: location, participants: participants); dismiss() } }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("event-save") }
+                ToolbarItem(placement: .confirmationAction) { Button("שמירה") { save() }.disabled(title.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("event-save") }
+            }
+            .sheet(isPresented: $pickingDate) {
+                TaskDateSheet(hasDue: .constant(true), due: $date, hasEnd: $multiDay, dueEnd: $endDate, allowsTime: false, allowsNone: false)
+                    .presentationDetents([.large]).presentationDragIndicator(.visible)
             }
             .confirmationDialog("למחוק את האירוע?", isPresented: $confirmDelete, titleVisibility: .visible) { Button("מחיקה", role: .destructive) { if let event { Task { await home.delete(event); dismiss() } } } }
             .onAppear {
-                guard let event else { return }
+                guard let event else { if let defaultDate { date = defaultDate; endDate = defaultDate }; return }
                 title = event.title; kind = event.kind; yearly = event.recurrence == "yearly"; notes = event.notes ?? ""; date = DateParsing.day(event.eventDate, zone: home.timeZone) ?? Date()
                 if let end = event.endDate.flatMap({ DateParsing.day($0, zone: home.timeZone) }), end > date { multiDay = true; endDate = end } else { endDate = date }
                 location = event.location ?? ""; participants = event.participantIDs
+                reminder = home.eventReminders[event.id] ?? -1
                 if let start = event.startTime.flatMap(Self.time) { timed = true; startTime = start }
                 if let end = event.endTime.flatMap(Self.time) { hasEnd = true; endTime = end }
             }

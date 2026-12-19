@@ -140,7 +140,7 @@ struct MealDetailScreen: View {
                 macro("סיבים", total("fiber"), target: 30, color: .purple, digits: 1)
             }
             if total("sugar") != nil || total("sodium") != nil {
-                Text(["סוכר מוסף \(number(total("sugar"), 1)) ג׳", "נתרן \(number(total("sodium"))) מ״ג"].joined(separator: " · ")).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
+                Text(["סוכר \(number(total("sugar"), 1)) ג׳", "נתרן \(number(total("sodium"))) מ״ג"].joined(separator: " · ")).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
             }
             HStack {
                 Text("מוצרים").font(.hb(.headline, .bold))
@@ -214,7 +214,7 @@ struct MealDetailScreen: View {
                     }
                     Text("\(number(quantity)) \(unit) • \(number(part("kcal"))) קל׳").font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
                     Text("חלבון: \(number(part("protein"))) ג׳  |  פחמימות: \(number(part("carbs"))) ג׳  |  שומן: \(number(part("fat"))) ג׳").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).fixedSize(horizontal: false, vertical: true)
-                    Text("סיבים \(number(part("fiber"), 1)) ג׳ · סוכר מוסף \(number(part("sugar"), 1)) ג׳ · נתרן \(number(part("sodium"))) מ״ג").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).fixedSize(horizontal: false, vertical: true)
+                    Text("סיבים \(number(part("fiber"), 1)) ג׳ · סוכר \(number(part("sugar"), 1)) ג׳ · נתרן \(number(part("sodium"))) מ״ג").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).fixedSize(horizontal: false, vertical: true)
                     if let note = item["assumption"].stringValue, !note.isEmpty {
                         Label(note, systemImage: "sparkles").font(.hb(.caption)).foregroundStyle(Color.amberInk).lineLimit(4).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 2).accessibilityLabel("הערכה: \(note)")
@@ -362,7 +362,7 @@ private struct QuantitySheet: View {
             }
             VStack(spacing: 4) {
                 Text("\(Int(part("kcal").rounded())) קל׳ · \(Int(part("protein").rounded()))ח׳ · \(Int(part("carbs").rounded()))פ׳ · \(Int(part("fat").rounded()))ש׳ ≈").font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessSecondary)
-                Text("סיבים \(fmt(part("fiber"))) ג׳ · סוכר מוסף \(fmt(part("sugar"))) ג׳ · נתרן \(Int(part("sodium").rounded())) מ״ג").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                Text("סיבים \(fmt(part("fiber"))) ג׳ · סוכר \(fmt(part("sugar"))) ג׳ · נתרן \(Int(part("sodium").rounded())) מ״ג").font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
             }.multilineTextAlignment(.center).accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             Button("שמור") { save() }.buttonStyle(PrimaryButton()).accessibilityIdentifier("quantity-save").padding(.bottom, 6)

@@ -19,7 +19,7 @@ final class TrainingInsightsTests: XCTestCase {
     }
     func testMicroTargets() {
         let t = TrainingInsights.microTargets(kcal: 2500)
-        XCTAssertEqual(t.fiber, 35); XCTAssertEqual(t.sugarMax, 63); XCTAssertEqual(t.sodiumMax, 2300)
+        XCTAssertEqual(t.fiber, 35); XCTAssertEqual(t.sugarMax, 113); XCTAssertEqual(t.sodiumMax, 2300)
         XCTAssertEqual(TrainingInsights.microTargets(kcal: 1400).fiber, 25)
     }
     func testWarmUp() {

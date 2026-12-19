@@ -289,3 +289,30 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261216150000','event_time_location_participants',array['Applied from reviewed Git merge; see repository migration 20261216150000_event_time_location_participants.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261218090000') as event_reminders_applied \gset
+\if :event_reminders_applied
+\echo 'Event reminders already applied.'
+\else
+\ir ../supabase/migrations/20261218090000_event_reminders.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261218090000','event_reminders',array['Applied from reviewed Git merge; see repository migration 20261218090000_event_reminders.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261219120000') as task_reminders_all_day_applied \gset
+\if :task_reminders_all_day_applied
+\echo 'All-day task reminders already applied.'
+\else
+\ir ../supabase/migrations/20261219120000_task_reminders_all_day.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261219120000','task_reminders_all_day',array['Applied from reviewed Git merge; see repository migration 20261219120000_task_reminders_all_day.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261220090000') as renewals_applied \gset
+\if :renewals_applied
+\echo 'Renewals already applied.'
+\else
+\ir ../supabase/migrations/20261220090000_renewals.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261220090000','renewals',array['Applied from reviewed Git merge; see repository migration 20261220090000_renewals.sql']);
+\endif

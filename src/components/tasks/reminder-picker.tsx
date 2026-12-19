@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { useIdentity } from "@/lib/identity";
 import { useT } from "@/lib/i18n/store";
 import type { MessageKey } from "@/lib/i18n/messages";
-import { BEFORE_DUE_OPTIONS, firstOccurrence, reminderPresets, toLocalInputValue } from "@/lib/reminders/presets";
+import { BEFORE_DUE_OPTIONS, firstOccurrence, reminderBase, reminderPresets, toLocalInputValue } from "@/lib/reminders/presets";
 import { useReminders, type NewReminder, type Reminder } from "@/lib/reminders/store";
 import { useAppStore } from "@/lib/store/app-store";
 
@@ -32,7 +32,8 @@ export function ReminderPicker({ taskId, dueAt }: { taskId: string; dueAt: strin
   const members = useAppStore((s) => s.members);
   const [forMember, setForMember] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<Mode>("once");
+  // A task dated more than two days ahead opens on "before the due date": "in an hour" makes no sense for it.
+  const [mode, setMode] = useState<Mode>(() => (dueAt && new Date(dueAt).getTime() - Date.now() > 2 * 86_400_000 ? "beforeDue" : "once"));
   const [custom, setCustom] = useState("");
   const [time, setTime] = useState("09:00");
   const [weekday, setWeekday] = useState(() => new Date().getDay());
@@ -219,7 +220,7 @@ export function ReminderPicker({ taskId, dueAt }: { taskId: string; dueAt: strin
 
       {mode === "beforeDue" && dueAt && (
         <div className="flex flex-wrap gap-2">
-          {BEFORE_DUE_OPTIONS.filter((o) => new Date(dueAt).getTime() - o.minutes * 60_000 > now.getTime()).map((o) => (
+          {BEFORE_DUE_OPTIONS.filter((o) => reminderBase(new Date(dueAt)).getTime() - o.minutes * 60_000 > now.getTime()).map((o) => (
             <Button key={o.minutes} variant="outline" size="sm" disabled={busy} onClick={() => void save({ kind: "beforeDue", minutes: o.minutes })}>
               {t(o.key)}
             </Button>

@@ -66,7 +66,7 @@ struct SettingsScreen: View {
                             }
                         }
                         HStack(spacing: 10) {
-                            TextField("משקל חדש בק״ג", text: $weightText).keyboardType(.decimalPad).padding(.horizontal, 14).frame(height: 46)
+                            TextField("משקל חדש בק״ג", text: $weightText).keyboardType(.decimalPad).decimalInput($weightText, integer: 3, fraction: 1).padding(.horizontal, 14).frame(height: 46)
                                 .background(Color.wellnessChip, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                             let canSave = (Double(weightText.replacingOccurrences(of: ",", with: ".")) ?? 0) >= 20
                             Button {

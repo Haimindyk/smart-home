@@ -135,9 +135,9 @@ struct ProfileGoalsSheet: View {
             }
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) { Text("גובה (ס״מ)").font(.hb(.caption, .semibold)).foregroundStyle(Color.wellnessSecondary)
-                TextField("גובה בס״מ", text: $height).keyboardType(.decimalPad).padding(14).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.wellnessHairline)).accessibilityIdentifier("profile-height") }
+                TextField("גובה בס״מ", text: $height).keyboardType(.decimalPad).decimalInput($height, integer: 3, fraction: 1).padding(14).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.wellnessHairline)).accessibilityIdentifier("profile-height") }
                 VStack(alignment: .leading, spacing: 6) { Text("משקל (ק״ג)").font(.hb(.caption, .semibold)).foregroundStyle(Color.wellnessSecondary)
-                TextField("משקל בק״ג", text: $weight).keyboardType(.decimalPad).padding(14).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.wellnessHairline)).accessibilityIdentifier("profile-weight") }
+                TextField("משקל בק״ג", text: $weight).keyboardType(.decimalPad).decimalInput($weight, integer: 3, fraction: 1).padding(14).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.wellnessHairline)).accessibilityIdentifier("profile-weight") }
             }
             Text("נתון פיזיולוגי לחישוב").font(.hb(.subheadline, .semibold))
             HStack(spacing: 12) {

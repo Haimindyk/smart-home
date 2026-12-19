@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { format } from "date-fns";
-import { CalendarIcon, Clock, MapPin, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { format, parseISO } from "date-fns";
+import { Bell, CalendarIcon, Clock, MapPin, Trash2 } from "lucide-react";
 import { MemberAvatar } from "@/components/identity/member-avatar";
 import { useAppStore } from "@/lib/store/app-store";
 import { useIdentity } from "@/lib/identity";
 import { useT } from "@/lib/i18n/store";
+import { EVENT_REMINDER_OPTIONS, useEventReminders } from "@/lib/reminders/event-store";
 import {
   Dialog,
   DialogContent,
@@ -52,14 +54,20 @@ export function EventDialog({
   const actingMemberId = useIdentity((s) => s.actingMemberId);
   const members = useAppStore((s) => s.members);
   const t = useT();
+  const reminders = useEventReminders((s) => s.byEvent);
+  const loadReminders = useEventReminders((s) => s.load);
+  const setEventReminder = useEventReminders((s) => s.set);
+  useEffect(() => {
+    if (actingMemberId) void loadReminders(actingMemberId);
+  }, [actingMemberId, loadReminders]);
 
   const [title, setTitle] = useState(event?.title ?? "");
   const [kind, setKind] = useState<EventKind>(event?.kind ?? "other");
   const [date, setDate] = useState<Date>(() => {
-    if (event) return new Date(event.event_date);
+    if (event) return parseISO(event.event_date);
     return defaultDate ?? new Date();
   });
-  const [endDate, setEndDate] = useState<Date | null>(() => (event?.end_date ? new Date(event.end_date) : null));
+  const [endDate, setEndDate] = useState<Date | null>(() => (event?.end_date ? parseISO(event.end_date) : null));
   // A new event's `date` defaults to today/defaultDate for convenience before
   // the user has touched the calendar at all — that default shouldn't count
   // as a real "first click" for range purposes, or the user's actual first
@@ -73,14 +81,16 @@ export function EventDialog({
   const [location, setLocation] = useState(event?.location ?? "");
   const [participants, setParticipants] = useState<string[]>(event?.participant_ids ?? []);
   const [dateOpen, setDateOpen] = useState(false);
+  // Minutes before the start, "none" for no reminder; undefined = what is saved for this event.
+  const [reminderChoice, setReminderChoice] = useState<string | undefined>(undefined);
 
   const [syncedEvent, setSyncedEvent] = useState(event);
   if (event !== syncedEvent) {
     setSyncedEvent(event);
     setTitle(event?.title ?? "");
     setKind(event?.kind ?? "other");
-    setDate(event ? new Date(event.event_date) : (defaultDate ?? new Date()));
-    setEndDate(event?.end_date ? new Date(event.end_date) : null);
+    setDate(event ? parseISO(event.event_date) : (defaultDate ?? new Date()));
+    setEndDate(event?.end_date ? parseISO(event.end_date) : null);
     setPickedDate(!!event);
     setRecurrence(event?.recurrence === "yearly");
     setNotes(event?.notes ?? "");
@@ -89,6 +99,24 @@ export function EventDialog({
     setLocation(event?.location ?? "");
     setParticipants(event?.participant_ids ?? []);
     setDateOpen(false);
+    setReminderChoice(undefined);
+  }
+  const savedReminder = event ? reminders[event.id] : undefined;
+  const reminderMode = startTime ? "timed" : "allDay";
+  const reminderOptions: readonly number[] = EVENT_REMINDER_OPTIONS[reminderMode];
+  const reminderValue = (() => {
+    const raw = reminderChoice ?? (savedReminder === undefined ? "none" : String(savedReminder));
+    if (raw === "none" || reminderOptions.includes(Number(raw))) return raw;
+    // Switching between all-day and timed: keep a "day or more" reminder, otherwise remind on the day.
+    return Number(raw) >= 1440 ? "1440" : "0";
+  })();
+  const reminderLabel = (v: string) => (v === "none" ? t("eventReminderNone") : t(`eventReminder_${reminderMode}_${v}` as never));
+
+  async function saveReminder(eventId: string) {
+    if (!actingMemberId) return;
+    const minutes = reminderValue === "none" ? null : Number(reminderValue);
+    if (minutes === (savedReminder ?? null)) return;
+    if (!(await setEventReminder(actingMemberId, eventId, minutes))) toast.error(t("eventReminderFailed"));
   }
 
   function submit() {
@@ -112,7 +140,7 @@ export function EventDialog({
         end_time: end,
         location: place,
         participant_ids: participants,
-      });
+      }).then(() => saveReminder(event.id));
     } else {
       void createFamilyEvent({
         title: title.trim(),
@@ -127,7 +155,7 @@ export function EventDialog({
         location: place,
         participantIds: participants,
         createdBy: actingMemberId,
-      });
+      }).then((id) => (reminderValue === "none" ? undefined : saveReminder(id)));
     }
     onOpenChange(false);
   }
@@ -212,6 +240,21 @@ export function EventDialog({
               <Label>{t("eventEndTime")}</Label>
               <Input type="time" value={endTime} disabled={!startTime} onChange={(e) => setEndTime(e.target.value)} />
             </div>
+          </div>
+
+          <div className="grid gap-2">
+            <Label className="gap-1"><Bell className="size-3.5" />{t("eventReminder")}</Label>
+            <Select value={reminderValue} onValueChange={(v) => v && setReminderChoice(v)}>
+              <SelectTrigger>
+                <SelectValue>{(v: string) => reminderLabel(v)}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">{reminderLabel("none")}</SelectItem>
+                {reminderOptions.map((m) => (
+                  <SelectItem key={m} value={String(m)}>{reminderLabel(String(m))}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="grid gap-2">

@@ -38,6 +38,7 @@ const KIND_COLOR: Record<SectionKind, string> = {
   info: "bg-sky-500",
   medical: "bg-pink-500",
   documents: "bg-amber-500",
+  renewals: "bg-teal-500",
 };
 
 type DragHandleProps = Partial<Pick<ReturnType<typeof useSortable>, "attributes" | "listeners">>;

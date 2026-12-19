@@ -65,12 +65,20 @@ struct RootShell: View {
             Button("אחר כך", role: .cancel) {}
             Button("אל תזכירו לי יותר") { UserDefaults.standard.set(true, forKey: Self.watchPromptNeverKey) }
         } message: {
-            Text("האפליקציה בשעון מציגה את הרשימות, מים, ארוחות ואימונים, ועובדת גם בלי האייפון. באפליקציית Watch גוללים ל״אפליקציות זמינות״ ומקישים ״התקן״ ליד K&H.")
+            Text("האפליקציה בשעון מציגה את הרשימות, מים, ארוחות ואימונים, ועובדת גם בלי האייפון. באפליקציית Watch גוללים ל״אפליקציות זמינות״ ומקישים ״התקן״ ליד K&H. בשעון מקישים ״התחברות דרך האייפון״, בלי להקליד קוד.")
         }
         // Widgets and the workout Live Activity open the matching tab.
         .onOpenURL { url in
             guard url.scheme == "khome" else { return }
-            switch url.host { case "health": tab = .health; case "home": tab = .home; default: break }
+            switch url.host {
+            case "health": tab = .health
+            case "home": tab = .home
+            // The shopping widget: that list on the home screen.
+            case "shopping":
+                tab = .home
+                if let id = url.pathComponents.dropFirst().first, home.sections.contains(where: { $0.id == id }) { home.selectedSectionID = id }
+            default: break
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, started { home.startRealtime(); Task { await home.refreshIfLive(); await PushManager.shared.refresh() }; analysis.resumeIfNeeded(store: store) }

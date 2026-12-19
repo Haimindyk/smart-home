@@ -66,11 +66,11 @@ struct RecipeEditorSheet: View {
         NavigationStack {
             List {
                 Section("שם המתכון") { TextField("שם", text: $name).accessibilityIdentifier("recipe-name") }
-                Section("מספר מנות") { TextField("1", text: $servings).keyboardType(.decimalPad) }
+                Section("מספר מנות") { TextField("1", text: $servings).keyboardType(.decimalPad).decimalInput($servings, integer: 2, fraction: 1) }
                 Section("מרכיבים (גרם)") {
                     ForEach(Array(row.data["items"].arrayValue.enumerated()), id: \.offset) { _, item in
                         let id = item["id"].stringValue ?? ""
-                        HStack { Text(item["food"]["name"].stringValue ?? "מרכיב"); Spacer(); TextField("0", text: Binding(get: { grams[id] ?? "" }, set: { grams[id] = $0 })).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90) }
+                        HStack { Text(item["food"]["name"].stringValue ?? "מרכיב"); Spacer(); TextField("0", text: Binding(get: { grams[id] ?? "" }, set: { grams[id] = $0 })).keyboardType(.decimalPad).decimalInput(Binding(get: { grams[id] ?? "" }, set: { grams[id] = $0 }), integer: 4, fraction: 1).multilineTextAlignment(.trailing).frame(width: 90) }
                     }
                 }
             }

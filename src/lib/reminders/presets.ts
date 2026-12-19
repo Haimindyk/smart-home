@@ -23,8 +23,17 @@ export function toLocalInputValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** What "before the due date" counts from: the due time, or 09:00 on the day for an all-day date (as the server does). */
+export function reminderBase(due: Date): Date {
+  if (due.getHours() !== 0 || due.getMinutes() !== 0) return due;
+  const base = new Date(due);
+  base.setHours(9, 0, 0, 0);
+  return base;
+}
+
 /** Choices for "before the due date", in minutes. */
 export const BEFORE_DUE_OPTIONS = [
+  { minutes: 0, key: "reminderAtDue" },
   { minutes: 60, key: "reminderHourBefore" },
   { minutes: 24 * 60, key: "reminderDayBefore" },
   { minutes: 2 * 24 * 60, key: "reminderTwoDaysBefore" },
