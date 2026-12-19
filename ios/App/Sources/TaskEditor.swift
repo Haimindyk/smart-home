@@ -61,7 +61,7 @@ struct TaskEditorSheet: View {
                     }
                 }
                 if section.kind == "shopping" {
-                    Section { HStack { TextField("כמות", text: $quantity).keyboardType(.decimalPad); Divider(); TextField("יחידה (ק״ג, יח׳…)", text: $unit) } }
+                    Section { HStack { TextField("כמות", text: $quantity).keyboardType(.decimalPad).decimalInput($quantity, integer: 4, fraction: 2); Divider(); TextField("יחידה (ק״ג, יח׳…)", text: $unit) } }
                 }
                 AttachmentsSection(taskID: task.id)
                 if !isInfo && !isDocument && task.parentID == nil { subtasks }

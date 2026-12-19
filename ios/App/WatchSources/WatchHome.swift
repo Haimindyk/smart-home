@@ -187,7 +187,7 @@ private struct WatchHealthPage: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                if let s = model.summary {
+                if let s = model.summary?.current() {
                     VStack(spacing: 14) {
                         calories(s)
                         if let h = model.household, let protein = h.protein, let target = h.proteinTarget, target > 0 {

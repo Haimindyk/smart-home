@@ -14,6 +14,15 @@ struct WatchSummary: Codable, Equatable {
     var kcalProgress: Double { guard let target = kcalTarget, target > 0 else { return 0 }; return min(1, max(0, kcalConsumed / target)) }
     var waterProgress: Double { waterTarget > 0 ? min(1, max(0, waterML / waterTarget)) : 0 }
 
+    /// After midnight, until the phone sends the new day, yesterday's numbers would read as today's: a new day
+    /// starts empty, with the same targets.
+    func current(now: Date = Date(), calendar: Calendar = .current) -> WatchSummary {
+        let d = calendar.dateComponents([.year, .month, .day], from: now)
+        let today = String(format: "%04d-%02d-%02d", d.year ?? 1970, d.month ?? 1, d.day ?? 1)
+        guard date < today else { return self }
+        return WatchSummary(date: today, kcalConsumed: 0, kcalTarget: kcalTarget, waterML: 0, waterTarget: waterTarget, steps: nil, updatedAt: updatedAt)
+    }
+
     static let contextKey = "summary"
     func encoded() -> [String: Any]? { (try? JSONEncoder().encode(self)).map { [Self.contextKey: $0] } }
     static func decode(_ context: [String: Any]) -> WatchSummary? {

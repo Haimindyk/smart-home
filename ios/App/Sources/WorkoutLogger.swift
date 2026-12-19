@@ -1,5 +1,6 @@
 import Combine
 import SwiftUI
+import UserNotifications
 import WellnessCore
 
 /// Live workout: tick sets, adjust reps/weight, rest timer, autosave to the same `workout_sessions` row the web app uses.
@@ -74,7 +75,7 @@ struct ActiveWorkoutView: View {
             // The workout stays on the Lock Screen and in the Dynamic Island, with the rest timer.
             .onAppear { publishLiveActivity() }
             .onChange(of: doneSets) { _, _ in publishLiveActivity() }
-            .onChange(of: restEnd) { _, _ in publishLiveActivity() }
+            .onChange(of: restEnd) { _, end in publishLiveActivity(); RestTimerNotification.schedule(at: end) }
             .modifier(SheetsModifier(build: workoutSheets))
         }
         .interactiveDismissDisabled(saving)
@@ -256,7 +257,7 @@ struct ActiveWorkoutView: View {
         guard case .object(var payload) = row.data else { return }
         payload["status"] = .string(doneSets == totalSets ? "completed" : "partial"); payload["endedAt"] = .string(store.finishedTimestamp())
         saving = true; defer { saving = false }
-        if await store.saveWorkout(row, payload: .object(payload)) != nil { WorkoutLiveActivityController.end(); dismiss() }
+        if await store.saveWorkout(row, payload: .object(payload)) != nil { RestTimerNotification.schedule(at: nil); WorkoutLiveActivityController.end(); dismiss() }
     }
     private func publishLiveActivity() {
         guard isActive else { return }
@@ -369,4 +370,20 @@ private struct WarmUpSheet: View {
 private struct SheetsModifier<Result: View>: ViewModifier {
     let build: (AnyView) -> Result
     func body(content: Content) -> some View { build(AnyView(content)) }
+}
+
+/// "The rest is over" when the phone is locked or in another app: the in-app timer only buzzes while it is on screen.
+enum RestTimerNotification {
+    static let id = "workout-rest-timer"
+    static func schedule(at end: Date?) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        guard let end, end.timeIntervalSinceNow >= 5 else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "המנוחה נגמרה"
+        content.body = "זמן לסט הבא 💪"
+        content.sound = .default
+        content.threadIdentifier = id
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: end.timeIntervalSinceNow, repeats: false)))
+    }
 }

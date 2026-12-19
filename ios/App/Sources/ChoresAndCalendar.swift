@@ -147,7 +147,7 @@ struct QuickAddSheet: View {
                             Divider()
                             HStack(spacing: 10) {
                                 Image(systemName: "number").font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessSecondary)
-                                TextField("כמות (לא חובה)", text: $quantity).keyboardType(.decimalPad).font(.hb(.body))
+                                TextField("כמות (לא חובה)", text: $quantity).keyboardType(.decimalPad).decimalInput($quantity, integer: 4, fraction: 2).font(.hb(.body))
                             }
                         }
                     }.wellnessCard()

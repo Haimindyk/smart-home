@@ -404,9 +404,10 @@ final class HomeStore: ObservableObject {
         return nil
     }
     func addShoppingItem(title: String, price: Double?, section: HSection) async {
-        let before = Set(tasks.map(\.id))
-        await addTask(title: title, section: section)
-        if let price, let added = tasks.first(where: { !before.contains($0.id) && $0.title == title }) {
+        // The id also covers an item that was already on the list (the scanned price then updates it); matching by
+        // title missed names with spaces around them, which addTask trims.
+        let id = await addTask(title: title, section: section)
+        if let price, let id, let added = tasks.first(where: { $0.id == id }), added.price != price {
             await update(added, fields: ["price": .number(price), "currency": .string("ILS")]) { $0.price = price }
         }
     }

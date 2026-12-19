@@ -16,7 +16,11 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         Task { @MainActor in PushManager.shared.registrationFailed() }
     }
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound, .list] }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        // In the app the rest timer already buzzes and shows on the Lock Screen activity: no extra banner.
+        if notification.request.identifier == RestTimerNotification.id { return [] }
+        return [.banner, .sound, .list]
+    }
     /// "בוצע" / "הזכר לי בעוד שעה" on a reminder.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         if await TaskReminderActions.handle(response) { return }

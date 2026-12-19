@@ -347,7 +347,7 @@ struct ManualFoodSheet: View {
             }
         }
     }
-    private func row(_ title: String, _ binding: Binding<String>) -> some View { HStack { Text(title); Spacer(); TextField("0", text: binding).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 90) } }
+    private func row(_ title: String, _ binding: Binding<String>) -> some View { HStack { Text(title); Spacer(); TextField("0", text: binding).keyboardType(.decimalPad).decimalInput(binding, integer: 4, fraction: 1).multilineTextAlignment(.trailing).frame(width: 90) } }
     private func finish() {
         let food: JSONValue = .object(["id": .string(UUID().uuidString.lowercased()), "name": .string(String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))), "basis": .string(basis), "source": .string("manual"),
                                         "per100": .object(["kcal": .number(n(kcal) ?? 0), "protein": .number(n(protein) ?? 0), "carbs": .number(n(carbs) ?? 0), "fat": .number(n(fat) ?? 0)])])
