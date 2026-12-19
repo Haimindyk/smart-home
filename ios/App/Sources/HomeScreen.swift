@@ -300,6 +300,7 @@ struct SectionPanel: View {
     @State private var editing = false
     @State private var chatting = false
     @State private var arranging = false
+    @State private var shopping = false
     private var openTop: [HTask] { home.tasks(in: section.id).filter { $0.parentID == nil && !$0.isCompleted } }
     private var doneTop: [HTask] { home.tasks(in: section.id).filter { $0.parentID == nil && $0.isCompleted } }
     private var dueChores: Int { home.chores(in: section.id).filter { ($0.nextDue ?? .distantFuture) <= Date() }.count }
@@ -322,7 +323,7 @@ struct SectionPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if !section.toolSet.isEmpty { shoppingActions }
+            if !section.toolSet.isEmpty || section.kind == "shopping" { shoppingActions }
             if !["info", "medical", "documents"].contains(section.kind) { ProgressBar(value: progress, tint: section.kindColor) }
             switch section.kind {
             case "chores": ChorePanelBody(section: section)
@@ -351,6 +352,7 @@ struct SectionPanel: View {
         .sheet(isPresented: $editing) { SectionEditorSheet(section: section).environmentObject(home) }
         .sheet(isPresented: $chatting) { ChatSheet(target: .section(section)).environmentObject(home).presentationDragIndicator(.visible) }
         .sheet(isPresented: $arranging) { ArrangeSectionsSheet().environmentObject(home) }
+        .fullScreenCover(isPresented: $shopping) { ShoppingModeScreen(section: section).environmentObject(home) }
         .fullScreenCover(isPresented: $scanning) {
             ZStack(alignment: .topLeading) {
                 BarcodeScanner { code in scanning = false; Task { await handle(code) } }.ignoresSafeArea()
@@ -409,8 +411,16 @@ struct SectionPanel: View {
         }
     }
     private var shoppingActions: some View {
+        // Scrolls sideways on narrow phones when all four buttons are on.
+        ScrollView(.horizontal, showsIndicators: false) { shoppingButtons }.scrollBounceBehavior(.basedOnSize)
+    }
+    private var shoppingButtons: some View {
         HStack(spacing: 6) {
             let tools = section.toolSet
+            if section.kind == "shopping" && !openTop.isEmpty {
+                Button { shopping = true } label: { Label("בסופר", systemImage: "cart.fill").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessOnPrimary).background(Color.kindShopping, in: Capsule()) }
+                    .buttonStyle(PressableStyle()).accessibilityLabel("מצב סופר: הרשימה לפי מחלקות, עם סימון בלחיצה").accessibilityIdentifier("shopping-mode")
+            }
             if tools.contains("scan") {
                 Button { scanning = true } label: { Label("סריקה", systemImage: "barcode.viewfinder").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessOnPrimary).background(Color.wellnessPrimary, in: Capsule()) }
                     .buttonStyle(PressableStyle()).accessibilityLabel("סריקת ברקוד").accessibilityIdentifier("scan-barcode")
