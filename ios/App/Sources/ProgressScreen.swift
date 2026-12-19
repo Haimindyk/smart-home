@@ -88,6 +88,7 @@ struct ProgressScreen: View {
                     muscleVolumeCard
                     recoveryCard
                     measurementsCard
+                    ProgressPhotosCard()
                 }.padding(16).padding(.bottom, 110)  // clear of the floating tab bar and add button
             }.wellnessScreen().safeAreaInset(edge: .top, spacing: 0) { HealthTabBar() }.toolbar(.hidden, for: .navigationBar).refreshable { await Task { await store.refresh() }.value }
             .sheet(isPresented: $addingWeight) { WeightSheet().presentationDetents([.medium]) }
