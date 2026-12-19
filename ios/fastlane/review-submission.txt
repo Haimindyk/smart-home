@@ -10,3 +10,4 @@
 2026-12-15: version 1.1.2 again, replacing the build in review: all AI on Google Gemini (the coach works again), one consent naming Google; the build from this merge, automatic release
 2026-12-16: version 1.1.3 replaces 1.1.2 in review (1.1.2 withdrawn): Siri shortcuts, whole-unit and typed amounts for scanned products, meal parts kept separate; the build from this merge, automatic release
 2026-12-16: version 1.1.3 again, replacing the build in review: watch workout integration, measurements and adaptive expenditure, favorites, calendar event time/place/participants, bug-review fixes; the build from this merge, automatic release
+2026-12-20: version 1.1.3 again, replacing the build in review: reminders for calendar events and tasks, supermarket mode, renewals, progress photos, shopping widget, watch sign-in from the iPhone; the build from this merge, automatic release
