@@ -271,3 +271,21 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261215120000','gemini_only',array['Applied from reviewed Git merge; see repository migration 20261215120000_gemini_only.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261216120000') as body_measurements_applied \gset
+\if :body_measurements_applied
+\echo 'Body measurements already applied.'
+\else
+\ir ../supabase/migrations/20261216120000_body_measurements.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261216120000','body_measurements',array['Applied from reviewed Git merge; see repository migration 20261216120000_body_measurements.sql']);
+\endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261216150000') as event_time_location_participants_applied \gset
+\if :event_time_location_participants_applied
+\echo 'Event time, location and participants already applied.'
+\else
+\ir ../supabase/migrations/20261216150000_event_time_location_participants.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261216150000','event_time_location_participants',array['Applied from reviewed Git merge; see repository migration 20261216150000_event_time_location_participants.sql']);
+\endif
