@@ -142,7 +142,7 @@ final class WatchModel: ObservableObject {
             let since = Self.dateKey(Date().addingTimeInterval(-21 * 86_400), zone: zone)
             async let sections = backend.householdRows(table: "sections", owner: owner, columns: "id,name,emoji,kind,position", order: "position.asc")
             async let tasks = backend.householdRows(table: "tasks", owner: owner,
-                columns: "id,section_id,title,emoji,due_at,quantity,unit,is_completed,position,assignee_member_id,assignee_member_ids",
+                columns: "id,section_id,title,emoji,due_at,quantity,unit,is_completed,completed_at,position,assignee_member_id,assignee_member_ids",
                 filters: [.init(name: "parent_task_id", value: "is.null"), .init(name: "is_note", value: "is.false")], order: "position.asc")
             async let meals = backend.rows(table: "meals", owner: owner, extra: [.init(name: "data->>date", value: "eq.\(today)")])
             async let water = backend.rows(table: "water_logs", owner: owner, extra: [.init(name: "data->>date", value: "eq.\(today)")])
@@ -341,8 +341,20 @@ final class WatchModel: ObservableObject {
         }
         let recent = workouts.sorted { ($0.data["startedAt"].stringValue ?? $0.data["date"].stringValue ?? "") > ($1.data["startedAt"].stringValue ?? $1.data["date"].stringValue ?? "") }
             .prefix(8).map(workout)
+        // Bought before and not on the list now, most recent first: one tap on the watch adds it back.
+        var suggestions: [String: [String]] = [:]
+        for section in lists where section.kind == "shopping" {
+            let rows = tasks.filter { $0["section_id"].stringValue == section.id }
+            let open = Set(rows.filter { $0["is_completed"].boolValue != true }.compactMap { $0["title"].stringValue.map(fold) })
+            var seen = Set<String>()
+            suggestions[section.id] = rows.filter { $0["is_completed"].boolValue == true }
+                .sorted { ($0["completed_at"].stringValue ?? "") > ($1["completed_at"].stringValue ?? "") }
+                .compactMap { $0["title"].stringValue }
+                .filter { !open.contains(fold($0)) && seen.insert(fold($0)).inserted }
+                .prefix(8).map { String($0.prefix(80)) }
+        }
         return WatchHousehold(sections: orderedLists, items: items, meals: Array(mealItems), protein: nutrientTotal(meals: meals, nutrient: "protein"),
-                              proteinTarget: goal?.data["protein"].doubleValue, workouts: Array(recent), updatedAt: Date())
+                              proteinTarget: goal?.data["protein"].doubleValue, workouts: Array(recent), updatedAt: Date(), suggestions: suggestions)
     }
     private static func mealName(_ meal: HealthRow) -> String {
         let name = meal.data["name"].stringValue ?? ""

@@ -57,6 +57,10 @@ Deno.serve(async (req) => {
       if (!caller?.user) return json({ error: "unauthorized" }, 401);
       const { data: owner } = await admin.from("members").select("id, email, user_id").eq("user_id", caller.user.id).maybeSingle();
       if (!owner) return json({ error: "unauthorized" }, 401);
+      // A handful an hour is plenty for a real watch; more means something is looping or misusing the token.
+      const { data: allowed, error: limitError } = await admin.rpc("watch_handoff_allowed", { p_member: owner.id });
+      if (limitError) return json({ error: "not_configured" });
+      if (!allowed) return json({ error: "rate_limited", retryAfter: 3600 });
       return await issue(admin, owner as Member, "watch");
     }
     if (typeof input.pin !== "string" || !/^\d{4}$/.test(input.pin))

@@ -51,6 +51,8 @@ struct WatchHousehold: Codable, Equatable {
     var proteinTarget: Double?
     var workouts: [Workout]
     var updatedAt: Date
+    /// Per shopping list: items bought before and not on the list now, most recent first (one tap adds them back).
+    var suggestions: [String: [String]]? = nil
 
     static let contextKey = "household"
     func encoded() -> Data? { try? JSONEncoder().encode(self) }

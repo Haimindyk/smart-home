@@ -238,6 +238,18 @@ private struct WatchItemsScreen: View {
                 TextField(kind == "shopping" ? "מה לקנות?" : kind == "medical" ? "תור חדש" : "משימה חדשה", text: $draft)
                     .onSubmit { model.add(draft, to: sectionID); draft = "" }
                     .accessibilityIdentifier("watch-add")
+                let suggested = (model.household?.suggestions?[sectionID] ?? []).filter { title in !items().contains { $0.title == title } }
+                if !suggested.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(suggested.prefix(6), id: \.self) { title in
+                                Button { model.add(title, to: sectionID); WKInterfaceDevice.current().play(.click) } label: {
+                                    Label(title, systemImage: "plus").font(.caption2).lineLimit(1)
+                                }.buttonStyle(.bordered).tint(WatchListsPage.tint(kind)).accessibilityLabel("הוספת \(title)")
+                            }
+                        }
+                    }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                }
             }
             if let lastTicked {
                 Button { model.undoTick(lastTicked); self.lastTicked = nil } label: { Label("ביטול: \(lastTicked.title)", systemImage: "arrow.uturn.backward").lineLimit(1) }

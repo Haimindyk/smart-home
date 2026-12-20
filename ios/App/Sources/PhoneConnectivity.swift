@@ -1,6 +1,7 @@
 import Foundation
 import WellnessCore
 import WatchConnectivity
+import UserNotifications
 
 /// iPhone side of the watch link: pushes the daily summary and applies water requests from the watch.
 @MainActor
@@ -91,7 +92,10 @@ final class PhoneConnectivity: NSObject, WCSessionDelegate, ObservableObject {
         }
         do {
             let handoff = try await backend.watchHandoff()
+            Self.notifyWatchSignedIn()
             return ["access": handoff.accessToken, "refresh": handoff.refreshToken, "member": handoff.member]
+        } catch BackendError.rateLimited {
+            return ["error": "failed"]
         } catch BackendError.alreadySignedIn {
             return ["error": "already_signed_in"]
         } catch BackendError.connection {
@@ -99,6 +103,13 @@ final class PhoneConnectivity: NSObject, WCSessionDelegate, ObservableObject {
         } catch {
             return ["error": "failed"]
         }
+    }
+    /// Says on the iPhone that a watch was just signed in to this account, so a sign-in nobody asked for is noticed.
+    private static func notifyWatchSignedIn() {
+        let content = UNMutableNotificationContent()
+        content.title = "השעון התחבר"
+        content.body = "Apple Watch התחבר לחשבון שלך דרך האייפון. אם זה לא אתה, אפשר לנתק אותו בהגדרות."
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "watch-signed-in", content: content, trigger: nil))
     }
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) { Task { @MainActor in self.handle(userInfo) } }
 }
@@ -135,6 +146,14 @@ extension PhoneConnectivity {
         push(WatchHousehold(sections: sections.map { .init(id: $0.id, name: $0.name, emoji: $0.emoji, kind: $0.kind) },
                             items: items.filter { sectionIDs.contains($0.sectionID) }, meals: Array(meals),
                             protein: nutrientTotal(meals: todaysMeals, nutrient: "protein"), proteinTarget: store.goal["protein"].doubleValue,
-                            workouts: Array(workouts), updatedAt: Date()))
+                            workouts: Array(workouts), updatedAt: Date(),
+                            suggestions: Dictionary(uniqueKeysWithValues: sections.filter { $0.kind == "shopping" }.map { section in
+                                let tasks = home.tasks(in: section.id).filter { $0.parentID == nil && !$0.isNote }
+                                let open = Set(tasks.filter { !$0.isCompleted }.map { $0.title.lowercased() })
+                                var seen = Set<String>()
+                                let bought = tasks.filter(\.isCompleted).sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
+                                    .map(\.title).filter { !open.contains($0.lowercased()) && seen.insert($0.lowercased()).inserted }
+                                return (section.id, Array(bought.prefix(8)))
+                            })))
     }
 }
