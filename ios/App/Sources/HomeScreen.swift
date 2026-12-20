@@ -506,6 +506,7 @@ struct TaskPanelBody: View {
     @State private var collapsed: Set<String> = []
     @State private var addingSubFor: String?
     @State private var subDraft = ""
+    @State private var groupTick = 0
     private var open: [HTask] { home.tasks(in: section.id).filter { $0.parentID == nil && !$0.isCompleted } }
     @State private var addedCount = 0
     private var done: [HTask] { home.tasks(in: section.id).filter { $0.parentID == nil && $0.isCompleted } }
@@ -561,14 +562,20 @@ struct TaskPanelBody: View {
             if open.isEmpty && done.isEmpty {
                 Text(section.kind == "shopping" ? "הרשימה ריקה" : "אין כאן כלום עדיין").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).frame(maxWidth: .infinity).padding(.vertical, 22)
             }
-            ForEach(open) { task in
-                let kids = children(task)
-                row(task, depth: 0, kids: kids.count)
-                if addingSubFor == task.id { subtaskField(task) }
-                if !kids.isEmpty && !collapsed.contains(task.id) {
-                    VStack(spacing: 0) { ForEach(kids) { row($0, depth: 1, kids: 0) } }
-                        .padding(.leading, 22).overlay(alignment: .leading) { Rectangle().fill(Color.wellnessHairline).frame(width: 1).padding(.leading, 12).padding(.vertical, 4) }
+            if section.kind == "shopping" && open.count >= 4 {
+                Toggle(isOn: Binding(get: { byAisle }, set: { on in withAnimation(.snappy) { byAisle = on } })) {
+                    Label("לפי מחלקות בסופר", systemImage: "square.grid.2x2").font(.hb(.footnote, .semibold)).foregroundStyle(Color.wellnessSecondary)
+                }.toggleStyle(.button).buttonStyle(.plain).tint(Color.kindShopping).frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("group-by-aisle-\(section.id)")
+            }
+            if section.kind == "shopping" && byAisle {
+                ForEach(home.aisleMemory(for: section.id).group(open, title: { $0.title })) { group in
+                    Text("\(group.aisle.emoji) \(group.aisle.name)").font(.hb(.caption, .semibold)).foregroundStyle(Color.wellnessSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8).accessibilityAddTraits(.isHeader)
+                    ForEach(group.items) { openRow($0) }
                 }
+            } else {
+                ForEach(open) { openRow($0) }
             }
             if section.kind == "shopping", !home.boughtStaples(in: section).isEmpty {
                 Button { Task { await home.restockStaples(in: section) } } label: {
@@ -589,6 +596,20 @@ struct TaskPanelBody: View {
         .task(id: section.id) { await home.loadShoppingHistory(for: section) }
         .sheet(item: $editing) { TaskEditorSheet(task: $0, section: section).environmentObject(home) }
         .sheet(item: $chatTask) { ChatSheet(target: .task($0)).environmentObject(home).presentationDragIndicator(.visible) }
+    }
+    @ViewBuilder private func openRow(_ task: HTask) -> some View {
+        let kids = children(task)
+        row(task, depth: 0, kids: kids.count)
+        if addingSubFor == task.id { subtaskField(task) }
+        if !kids.isEmpty && !collapsed.contains(task.id) {
+            VStack(spacing: 0) { ForEach(kids) { row($0, depth: 1, kids: 0) } }
+                .padding(.leading, 22).overlay(alignment: .leading) { Rectangle().fill(Color.wellnessHairline).frame(width: 1).padding(.leading, 12).padding(.vertical, 4) }
+        }
+    }
+    /// The list grouped by supermarket department (the same grouping as supermarket mode), remembered per list.
+    private var byAisle: Bool {
+        get { UserDefaults.standard.bool(forKey: "shopping-group.\(section.id)") && groupTick >= 0 }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: "shopping-group.\(section.id)"); groupTick += 1 }
     }
     private func subtaskField(_ parent: HTask) -> some View {
         HStack(spacing: 8) {

@@ -209,3 +209,14 @@ struct HAttachment: Identifiable, Equatable {
         return String((cleaned.isEmpty ? "file" : cleaned).suffix(80))
     }
 }
+
+/// A gift idea (gift_ideas): for a member (hidden from them by the server), a calendar event, or a named person.
+struct HGift: Identifiable, Equatable {
+    let id: String; var title: String; var forMemberID: String?; var forName: String?; var eventID: String?
+    var price: Double?; var url: URL?; var notes: String?; var takenBy: String?; var createdBy: String?
+    init?(_ j: JSONValue) {
+        guard let id = j.str("id"), let title = j.str("title") else { return nil }
+        self.id = id; self.title = title; forMemberID = j.str("for_member_id"); forName = j.str("for_name"); eventID = j.str("event_id")
+        price = j.num("price"); url = j.str("url").flatMap(URL.init(string:)); notes = j.str("notes"); takenBy = j.str("taken_by"); createdBy = j.str("created_by")
+    }
+}

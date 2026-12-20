@@ -112,6 +112,14 @@ public enum ShoppingAisles {
         public var ranks: [String: Double] = [:]
         public var trips: [String: Int] = [:]
         public init() {}
+        /// Missing parts read as empty (the web app and older rows may leave some out).
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            overrides = (try? c.decodeIfPresent([String: String].self, forKey: .overrides)) ?? [:]
+            ranks = (try? c.decodeIfPresent([String: Double].self, forKey: .ranks)) ?? [:]
+            trips = (try? c.decodeIfPresent([String: Int].self, forKey: .trips)) ?? [:]
+        }
+        private enum CodingKeys: String, CodingKey { case overrides, ranks, trips }
 
         public func aisle(for title: String) -> Aisle {
             if let id = overrides[ShoppingAisles.fold(title)], let chosen = ShoppingAisles.aisle(id: id) { return chosen }

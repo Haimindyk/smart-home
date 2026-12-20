@@ -26,6 +26,10 @@ final class HomeStore: ObservableObject {
     @Published var recentlyDeleted: [HDeleted] = []
     @Published var suggestions: [HSuggestion] = []
     @Published var notes: [HPrivateNote] = []
+    /// Supermarket mode's learned departments and store order, per shopping list (shared by the household).
+    @Published private(set) var aisleMemories: [String: ShoppingAisles.Memory] = [:]
+    /// Gift ideas (never the ones for me: the server hides those).
+    @Published var gifts: [HGift] = []
     /// Changes made without a connection, waiting to be sent in order (persisted, so they survive the app closing).
     @Published private(set) var pendingWrites: [QueuedHouseholdWrite] = []
     /// Changes the server refused; shown so the person can retry or discard them.
@@ -102,13 +106,15 @@ final class HomeStore: ObservableObject {
             async let boardRows = backend.householdRows(table: "boards", owner: owner, columns: "id,personal_member_id")
             async let boardMemberRows = backend.householdRows(table: "board_members", owner: owner, columns: "board_id,member_id")
             async let comments: Void = loadRecentComments()     // counts and unread marks; quiet on failure
+            async let aisles: Void = loadAisles()
+            async let giftIdeas: Void = loadGifts()
             let checkAdmin = !adminChecked
             async let admin: Bool? = checkAdmin ? (try? await backend.isAppAdmin(owner: owner)) : nil
             let result = try await (s, t, c, e, m)
             let assistant = (try? await (sg, pn)) ?? ([], [])
             let files = (try? await f) ?? []
             let boardsLoaded = try? await (boardRows, boardMemberRows)
-            _ = await comments
+            _ = await (comments, aisles, giftIdeas)
             let isAdminNow = await admin
             guard request == revision, app.session?.owner == owner else { return }
             snapshotFile.save(HouseholdSnapshot(owner: owner, sections: result.0, tasks: result.1, chores: result.2, events: result.3, members: result.4))
@@ -144,7 +150,7 @@ final class HomeStore: ObservableObject {
     }
     private var retryingQuietly = false
     func reset() {
-        revision += 1; isAdmin = false; adminChecked = false; refreshAgain = false; lastDeleted = nil; notice = nil; shoppingHistory = [:]; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
+        revision += 1; isAdmin = false; adminChecked = false; refreshAgain = false; lastDeleted = nil; notice = nil; shoppingHistory = [:]; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; aisleMemories = [:]; gifts = []; selectedSectionID = nil; error = nil
         stopRealtime(); realtime = nil; reminders = [:]; eventReminders = [:]
         snapshotFile.remove()   // household data does not stay on the phone after signing out
     }
@@ -162,13 +168,83 @@ final class HomeStore: ObservableObject {
         guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
         if realtime == nil {
             realtime = HouseholdRealtime(root: backend.realtimeRoot, publicKey: backend.realtimePublicKey,
-                                         tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members", "task_comments", "task_reminders"],
+                                         tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members", "task_comments", "task_reminders", "shopping_aisles", "gift_ideas"],
                                          token: { await backend.accessToken(owner: owner) },
                                          onChange: { [weak self] changes in Task { @MainActor in await self?.applyLive(changes) } })
         }
         realtime?.start()
     }
     func stopRealtime() { realtime?.stop() }
+
+    // MARK: Supermarket mode memory (shared)
+    func aisleMemory(for sectionID: String) -> ShoppingAisles.Memory {
+        if let shared = aisleMemories[sectionID] { return shared }
+        // Learned on this phone before it was shared.
+        if let data = UserDefaults.standard.data(forKey: "shopping-aisles.\(sectionID)"),
+           let local = try? JSONDecoder().decode(ShoppingAisles.Memory.self, from: data) { return local }
+        return .init()
+    }
+    func saveAisleMemory(_ memory: ShoppingAisles.Memory, for sectionID: String) {
+        guard aisleMemory(for: sectionID) != memory else { return }
+        aisleMemories[sectionID] = memory
+        if let data = try? JSONEncoder().encode(memory) { UserDefaults.standard.set(data, forKey: "shopping-aisles.\(sectionID)") }
+        guard let app, let owner = app.session?.owner, let backend = app.backend, let me,
+              let data = try? JSONEncoder().encode(memory), let json = try? JSONDecoder().decode(JSONValue.self, from: data) else { return }
+        Task { try? await backend.saveShoppingAisles(sectionID: sectionID, data: json, memberID: me.id, owner: owner) }
+    }
+    func loadAisles() async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend,
+              let rows = try? await backend.householdRows(table: "shopping_aisles", owner: owner, columns: "section_id,data"), app.session?.owner == owner else { return }
+        var loaded: [String: ShoppingAisles.Memory] = [:]
+        for row in rows {
+            guard let id = row["section_id"].stringValue, let data = try? JSONEncoder().encode(row["data"]),
+                  let memory = try? JSONDecoder().decode(ShoppingAisles.Memory.self, from: data) else { continue }
+            loaded[id] = memory
+        }
+        aisleMemories = loaded
+    }
+
+    // MARK: Gift ideas
+    func loadGifts() async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend,
+              let rows = try? await backend.householdRows(table: "gift_ideas", owner: owner, order: "created_at.asc"), app.session?.owner == owner else { return }
+        gifts = rows.compactMap(HGift.init)
+    }
+    @discardableResult
+    func addGift(title: String, forMember: String?, forName: String?, eventID: String?, price: Double?, url: String?) async -> Bool {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return false }
+        var fields: [String: JSONValue] = ["id": .string(UUID().uuidString.lowercased()), "title": .string(title)]
+        if let forMember { fields["for_member_id"] = .string(forMember) }
+        if let forName, !forName.isEmpty { fields["for_name"] = .string(forName) }
+        if let eventID { fields["event_id"] = .string(eventID) }
+        if let price { fields["price"] = .number(price) }
+        if let url, !url.isEmpty { fields["url"] = .string(url) }
+        do {
+            let row = try await backend.householdInsert(table: "gift_ideas", owner: owner, fields: fields)
+            if let gift = HGift(row) { gifts.removeAll { $0.id == gift.id }; gifts.append(gift) }
+            return true
+        } catch { self.error = "לא הצלחנו לשמור את הרעיון. בדקו חיבור ונסו שוב."; return false }
+    }
+    func setGiftTaken(_ gift: HGift, _ taken: Bool) async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return }
+        let old = gifts
+        if let i = gifts.firstIndex(where: { $0.id == gift.id }) { gifts[i].takenBy = taken ? me.id : nil }
+        do { _ = try await backend.householdUpdate(table: "gift_ideas", owner: owner, id: gift.id, fields: ["taken_by": taken ? .string(me.id) : .null]) }
+        catch { gifts = old; self.error = "לא הצלחנו לעדכן. בדקו חיבור ונסו שוב." }
+    }
+    func deleteGift(_ gift: HGift) async {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return }
+        let old = gifts
+        gifts.removeAll { $0.id == gift.id }
+        do { try await backend.deleteGiftIdea(id: gift.id, owner: owner) } catch { gifts = old; self.error = "לא הצלחנו למחוק. בדקו חיבור ונסו שוב." }
+    }
+
+    // MARK: Guest links
+    func guestLink(for section: HSection, days: Int = 7) async -> URL? {
+        guard let app, let owner = app.session?.owner, let backend = app.backend,
+              let token = try? await backend.createGuestLink(sectionID: section.id, days: days, owner: owner) else { return nil }
+        return URL(string: "https://smart-home-kh-home.vercel.app/g/\(token)")
+    }
     /// Applies what changed instead of reading the whole household again. Rows in tables kept elsewhere reload only
     /// their own part; a batch the channel could not describe (nil) falls back to a full read.
     private func applyLive(_ changes: [RealtimeChange]?) async {
@@ -191,6 +267,7 @@ final class HomeStore: ObservableObject {
         if tables.contains("members") { members = RealtimeDelta.apply(of("members"), to: members, id: \.id, make: HMember.init) }
         if tables.contains("attachments") { attachments = RealtimeDelta.apply(of("attachments"), to: attachments, id: \.id, make: HAttachment.init) }
         if tables.contains("shopping_aisles") { await loadAisles() }
+        if tables.contains("gift_ideas") { gifts = RealtimeDelta.apply(of("gift_ideas"), to: gifts, id: \.id, make: HGift.init) }
         if tables.contains("chore_completions"), let app, let owner = app.session?.owner, let backend = app.backend,
            let rows = try? await backend.householdRows(table: "chores", owner: owner, order: "next_due_at.asc"), app.session?.owner == owner {
             chores = rows.compactMap(HChore.init)
