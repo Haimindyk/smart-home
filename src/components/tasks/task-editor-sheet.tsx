@@ -4,7 +4,7 @@ import { RENEWAL_PERIODS, renewalPeriodLabel } from "@/lib/renewals/next";
 import { useRef, useState } from "react";
 import { isStaple, withStaple } from "@/lib/shopping/staples";
 import { format } from "date-fns";
-import { CalendarIcon, Paperclip, Trash2, X } from "lucide-react";
+import { CalendarIcon, MapPin, Paperclip, Trash2, X } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
 import { useIdentity } from "@/lib/identity";
 import { useLocaleStore, useT } from "@/lib/i18n/store";
@@ -34,6 +34,7 @@ import { AssigneeMultiSelect } from "@/components/tasks/assignee-multi-select";
 import { MemberAvatar } from "@/components/identity/member-avatar";
 import { ReminderPicker } from "@/components/tasks/reminder-picker";
 import { TaskComments } from "@/components/tasks/task-comments";
+import { PlaceLinks } from "@/components/common/place-links";
 import type { Task, SectionKind } from "@/types/domain";
 
 const PRIORITIES = [
@@ -323,6 +324,21 @@ export function TaskEditorSheet({
                       ))}
                     </select>
                   </div>
+                </div>
+              )}
+
+              {sectionKind !== "shopping" && sectionKind !== "documents" && (
+                <div className="grid gap-2">
+                  <Label className="gap-1"><MapPin className="size-3.5" />{t("taskLocation")}</Label>
+                  <Input
+                    dir="auto"
+                    maxLength={200}
+                    placeholder={t("taskLocationPlaceholder")}
+                    value={local.location ?? ""}
+                    onChange={(e) => setLocal({ ...local, location: e.target.value })}
+                    onBlur={(e) => commit({ location: e.target.value.trim().slice(0, 200) || null })}
+                  />
+                  <PlaceLinks place={local.location} />
                 </div>
               )}
 

@@ -476,13 +476,7 @@ struct EventEditorSheet: View {
                     .onChange(of: timed) { _, _ in if !reminderOptions.contains(where: { $0.0 == reminder }) { reminder = reminder >= 1440 ? 1440 : 0 } }
                 } footer: { if reminder >= 0 { Text("התזכורת נשלחת רק אליך.") } }
                 Section {
-                    HStack {
-                        Image(systemName: "mappin.and.ellipse").foregroundStyle(Color.wellnessSecondary)
-                        TextField("מיקום", text: $location).accessibilityIdentifier("event-location")
-                        if !location.trimmingCharacters(in: .whitespaces).isEmpty {
-                            Button { openMaps() } label: { Image(systemName: "map") }.buttonStyle(.borderless).accessibilityLabel("פתיחה במפות")
-                        }
-                    }
+                    PlaceField(place: $location, prompt: "מיקום", identifier: "event-location")
                 }
                 if !home.members.isEmpty {
                     Section("משתתפים") {
@@ -546,11 +540,6 @@ extension EventEditorSheet {
         let parts = text.split(separator: ":").compactMap { Int($0) }
         guard parts.count >= 2 else { return nil }
         return Calendar.current.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: Date())
-    }
-    func openMaps() {
-        var c = URLComponents(string: "https://maps.apple.com/")!
-        c.queryItems = [.init(name: "q", value: location.trimmingCharacters(in: .whitespaces))]
-        if let url = c.url { openURL(url) }
     }
 }
 

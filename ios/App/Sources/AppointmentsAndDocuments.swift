@@ -82,9 +82,13 @@ struct AppointmentCard: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("appointment-open-\(task.id)")
             VStack(spacing: 2) {
-                if let place = task.location, !place.isEmpty, let url = mapsURL(place) {
-                    Button { openURL(url) } label: { Image(systemName: "map.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.proteinBlue).frame(width: 36, height: 36) }
-                        .buttonStyle(.plain).accessibilityLabel("ניווט אל \(place)")
+                if let place = task.location, !place.isEmpty, let url = PlaceLinks.waze(place) {
+                    Button { openURL(url) } label: { Image(systemName: "car.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.proteinBlue).frame(width: 36, height: 36) }
+                        .buttonStyle(.plain).accessibilityLabel("ניווט ב־Waze אל \(place)")
+                        .contextMenu {
+                            Button { openURL(url) } label: { Label("ניווט ב־Waze", systemImage: "car.fill") }
+                            if let maps = PlaceLinks.appleMaps(place) { Button { openURL(maps) } label: { Label("פתיחה במפות", systemImage: "map") } }
+                        }
                 }
                 Button(action: onChat) {
                     Image(systemName: home.chatThread(forTask: task.id)?.unread == true ? "bubble.left.and.bubble.right.fill" : "bubble.left").font(.system(size: 13, weight: .semibold))
@@ -109,9 +113,6 @@ struct AppointmentCard: View {
         }.frame(width: 58, height: 64).background(Color.wellnessCard, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityElement(children: .combine)
     }
-    private func mapsURL(_ place: String) -> URL? {
-        var parts = URLComponents(string: "https://maps.apple.com/"); parts?.queryItems = [.init(name: "q", value: place)]; return parts?.url
-    }
 }
 
 /// A new appointment in one screen: what, for whom, when, with whom, where, and reminders before it.
@@ -124,6 +125,7 @@ struct AppointmentSheet: View {
     @State private var when = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date().addingTimeInterval(86400)) ?? Date()
     @State private var provider = ""
     @State private var location = ""
+    @State private var pickingPlace = false
     @State private var notes = ""
     @State private var dayBefore = true
     @State private var hourBefore = true
@@ -163,7 +165,11 @@ struct AppointmentSheet: View {
                 }
                 Section {
                     TextField("אצל מי (רופא, מטפל, מרפאה)", text: $provider).accessibilityIdentifier("appointment-provider")
-                    TextField("איפה (כתובת או שם המקום)", text: $location).textContentType(.fullStreetAddress).accessibilityIdentifier("appointment-location")
+                    HStack {
+                        TextField("איפה (כתובת או שם המקום)", text: $location).textContentType(.fullStreetAddress).accessibilityIdentifier("appointment-location")
+                        Button { pickingPlace = true } label: { Image(systemName: "magnifyingglass") }
+                            .buttonStyle(.borderless).accessibilityLabel("חיפוש מקום במפות").accessibilityIdentifier("appointment-place-search")
+                    }
                     TextField("הכנה או הערות (צום, הפניה, מה להביא…)", text: $notes, axis: .vertical).lineLimit(1...4)
                 }
                 Section {
@@ -172,6 +178,7 @@ struct AppointmentSheet: View {
                 } header: { Text("תזכורת אליי") } footer: { Text("אפשר להוסיף תזכורות נוספות, גם לבני בית אחרים, מתוך התור.") }
             }
             .wellnessList().navigationTitle("תור חדש").navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $pickingPlace) { PlacePickerSheet(place: $location) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
