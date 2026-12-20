@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 import WellnessCore
 
 @main
@@ -10,7 +11,18 @@ struct WellnessWatchApp: App {
                 .environmentObject(model)
                 .environment(\.layoutDirection, .rightToLeft)
                 .environment(\.locale, Locale(identifier: "he_IL"))
+                .onAppear { Self.scheduleRefresh() }
         }
+        // Keeps the watch face complications current while the app is closed (watchOS decides the exact time).
+        .backgroundTask(.appRefresh("glance")) {
+            await model.refresh()
+            await model.publishGlance()
+            await Self.scheduleRefresh()
+        }
+    }
+
+    @MainActor static func scheduleRefresh() {
+        WKApplication.shared().scheduleBackgroundRefresh(withPreferredDate: Date().addingTimeInterval(30 * 60), userInfo: nil) { _ in }
     }
 }
 
@@ -115,6 +127,7 @@ final class WatchModel: ObservableObject {
     private func endSession() {
         demo = false; session = nil; summary = nil; household = nil; taskRows = []; plans = []; sessions = []; ticked = []; added = []; pendingWater = 0; error = nil
         try? FileManager.default.removeItem(at: cacheURL)
+        WatchGlanceStore.save(.signedOut)
         phase = .signedOut
     }
     /// The server no longer accepts this sign-in (signed out elsewhere, or the admin disconnected it).
@@ -187,12 +200,12 @@ final class WatchModel: ObservableObject {
     func tick(_ item: WatchHousehold.Item) {
         ticked.insert(item.id); feedback += 1
         if demo { return }
-        Task { if await !setDone(item.id, true) { ticked.remove(item.id) } }
+        Task { if await !setDone(item.id, true) { ticked.remove(item.id) }; publishGlance() }
     }
     func undoTick(_ item: WatchHousehold.Item) {
         ticked.remove(item.id)
         if demo { return }
-        Task { if await !setDone(item.id, false) { ticked.insert(item.id) } }
+        Task { if await !setDone(item.id, false) { ticked.insert(item.id) }; publishGlance() }
     }
     private func setDone(_ id: String, _ done: Bool) async -> Bool {
         guard let backend, let session else { return false }
@@ -252,6 +265,7 @@ final class WatchModel: ObservableObject {
                 _ = try await backend.save(table: "water_logs", owner: session.owner, payload: .object(["date": .string(date), "amount": .number(Double(ml))]))
                 if var s = summary, s.date == date { s.waterML += Double(ml); s.updatedAt = Date(); summary = s }
                 pendingWater = max(0, pendingWater - ml)
+                publishGlance()
             } catch { pendingWater = max(0, pendingWater - ml); handle(error, message: "לא הצלחנו לשמור את המים.") }
         }
     }
@@ -392,6 +406,17 @@ final class WatchModel: ObservableObject {
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: cacheURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        publishGlance()
+    }
+    /// What the watch face complications show (kcal left, items to buy, tasks due today).
+    func publishGlance() {
+        guard !demo, session != nil else { return }
+        let shopping = household?.sections.filter { $0.kind == "shopping" }.reduce(0) { $0 + openItems(in: $1.id).count } ?? 0
+        let s = summary
+        WatchGlanceStore.save(WatchGlance(signedIn: true, date: s?.date ?? Self.dateKey(Date(), zone: timeZone),
+                                          kcalConsumed: s?.kcalConsumed ?? 0, kcalTarget: s?.kcalTarget,
+                                          waterML: s?.waterML ?? 0, waterTarget: s?.waterTarget ?? 0,
+                                          shoppingCount: shopping, tasksToday: dueToday().count, updatedAt: Date()))
     }
     private func loadCache(owner: String) {
         guard let data = try? Data(contentsOf: cacheURL), let cache = try? JSONDecoder().decode(Cache.self, from: data), cache.owner == owner else { return }
