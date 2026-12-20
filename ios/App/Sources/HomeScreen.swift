@@ -299,6 +299,7 @@ struct SectionPanel: View {
     @State private var typedName = ""
     @State private var editing = false
     @State private var chatting = false
+    @State private var guestSharing = false
     @State private var arranging = false
     @State private var shopping = false
     private var openTop: [HTask] { home.tasks(in: section.id).filter { $0.parentID == nil && !$0.isCompleted } }
@@ -353,6 +354,7 @@ struct SectionPanel: View {
         .sheet(isPresented: $comparing) { PriceComparisonSheet(section: section).environmentObject(home) }
         .sheet(isPresented: $editing) { SectionEditorSheet(section: section).environmentObject(home) }
         .sheet(isPresented: $chatting) { ChatSheet(target: .section(section)).environmentObject(home).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $guestSharing) { GuestLinkSheet(section: section).environmentObject(home).presentationDragIndicator(.visible) }
         .sheet(isPresented: $arranging) { ArrangeSectionsSheet().environmentObject(home) }
         .fullScreenCover(isPresented: $shopping) { ShoppingModeScreen(section: section).environmentObject(home) }
         .fullScreenCover(isPresented: $scanning) {
@@ -405,6 +407,7 @@ struct SectionPanel: View {
             Menu {
                 Button { editing = true } label: { Label("עריכת הקטגוריה", systemImage: "pencil") }
                 Button { chatting = true } label: { Label("שיחה על הקטגוריה", systemImage: "bubble.left.and.bubble.right") }
+                if !section.isPersonal { Button { guestSharing = true } label: { Label("קישור צפייה לאורח", systemImage: "link") } }
                 if home.sections.count > 1 { Button { arranging = true } label: { Label("סידור הקטגוריות", systemImage: "arrow.up.arrow.down") } }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(Color.wellnessSecondary)

@@ -245,6 +245,20 @@ final class HomeStore: ObservableObject {
               let token = try? await backend.createGuestLink(sectionID: section.id, days: days, owner: owner) else { return nil }
         return URL(string: "https://smart-home-kh-home.vercel.app/g/\(token)")
     }
+    static func guestURL(token: String) -> URL? { URL(string: "https://smart-home-kh-home.vercel.app/g/\(token)") }
+    /// The list's links that still work (not revoked, not expired), newest first.
+    func guestLinks(for section: HSection) async -> [HGuestLink] {
+        guard let app, let owner = app.session?.owner, let backend = app.backend,
+              let rows = try? await backend.householdRows(table: "guest_links", owner: owner, columns: "id,token,expires_at,revoked_at,created_at",
+                                                          filters: [.init(name: "section_id", value: "eq.\(section.id)"), .init(name: "revoked_at", value: "is.null")],
+                                                          order: "created_at.desc") else { return [] }
+        return rows.compactMap(HGuestLink.init).filter { $0.expiresAt > Date() }
+    }
+    func revokeGuestLink(_ link: HGuestLink) async -> Bool {
+        guard let app, let owner = app.session?.owner, let backend = app.backend else { return false }
+        do { try await backend.revokeGuestLink(id: link.id, owner: owner); return true }
+        catch { self.error = "לא הצלחנו לבטל את הקישור. בדקו חיבור ונסו שוב."; return false }
+    }
     /// Applies what changed instead of reading the whole household again. Rows in tables kept elsewhere reload only
     /// their own part; a batch the channel could not describe (nil) falls back to a full read.
     private func applyLive(_ changes: [RealtimeChange]?) async {

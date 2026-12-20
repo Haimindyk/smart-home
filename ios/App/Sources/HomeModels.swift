@@ -211,6 +211,15 @@ struct HAttachment: Identifiable, Equatable {
 }
 
 /// A gift idea (gift_ideas): for a member (hidden from them by the server), a calendar event, or a named person.
+struct HGuestLink: Identifiable, Equatable {
+    let id: String; let token: String; let expiresAt: Date
+    var url: URL? { HomeStore.guestURL(token: token) }
+    init?(_ j: JSONValue) {
+        guard let id = j.str("id"), let token = j.str("token"), let exp = DateParsing.timestamp(j.str("expires_at")) else { return nil }
+        self.id = id; self.token = token; expiresAt = exp
+    }
+}
+
 struct HGift: Identifiable, Equatable {
     let id: String; var title: String; var forMemberID: String?; var forName: String?; var eventID: String?
     var price: Double?; var url: URL?; var notes: String?; var takenBy: String?; var createdBy: String?
