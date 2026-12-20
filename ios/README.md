@@ -134,11 +134,7 @@ Every merge to `main` that touches `ios/` uploads a new TestFlight build. If Tes
   environment (this repository is public, so they are not in the files). The email is also the TestFlight feedback address.
 - Still done by hand in App Store Connect: App Privacy answers, the age rating questionnaire, price and availability.
 
-## Installing from the website (ad-hoc, no TestFlight)
+## Test builds
 
-The website offers iPhone visitors who have not installed it as a PWA a button that installs the native app over the air
-(`itms-services`). The IPA and its manifest are served from `public/ios/` and `/ios/manifest.plist`. To ship a newer build,
-run `scripts/update-ios-ipa.sh <run-id>` with a "Native iOS checks" run whose `adhoc-ipa` artifact has not expired
-(3 days), and commit the result in a pull request. An ad-hoc build installs only on iPhones registered in the Apple
-developer account (the provisioning profile lists them); register a new family iPhone's UDID, then rebuild.
-
+Test builds go out only through TestFlight (the "iOS Beta (TestFlight)" workflow after a merge to `main`). Pull requests
+no longer build an ad-hoc IPA, so the website's over-the-air install button and `/install` page get no new builds.
