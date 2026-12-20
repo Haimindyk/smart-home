@@ -7,6 +7,7 @@ import { Bell, CalendarIcon, Clock, Gift, MapPin, Trash2 } from "lucide-react";
 import { MemberAvatar } from "@/components/identity/member-avatar";
 import { useAppStore } from "@/lib/store/app-store";
 import { GiftsDialog } from "@/components/gifts/gifts-dialog";
+import { PlaceLinks } from "@/components/common/place-links";
 import { useIdentity } from "@/lib/identity";
 import { useT } from "@/lib/i18n/store";
 import { EVENT_REMINDER_OPTIONS, useEventReminders } from "@/lib/reminders/event-store";
@@ -262,6 +263,7 @@ export function EventDialog({
           <div className="grid gap-2">
             <Label className="gap-1"><MapPin className="size-3.5" />{t("eventLocation")}</Label>
             <Input dir="auto" value={location} maxLength={300} onChange={(e) => setLocation(e.target.value)} />
+            <PlaceLinks place={location} />
           </div>
 
           <div className="grid gap-2">

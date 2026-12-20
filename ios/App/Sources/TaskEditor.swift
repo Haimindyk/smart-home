@@ -34,6 +34,8 @@ struct TaskEditorSheet: View {
     private var isMedical: Bool { section.kind == "medical" }
     private var isDocument: Bool { section.kind == "documents" }
     private var isRenewal: Bool { section.kind == "renewals" }
+    /// Tasks that can have a place (where to go): everything except shopping items, notes and documents.
+    private var hasPlace: Bool { !isInfo && !isDocument && section.kind != "shopping" }
 
     var body: some View {
         NavigationStack {
@@ -47,8 +49,10 @@ struct TaskEditorSheet: View {
                 if isMedical {
                     Section {
                         Label { TextField("אצל מי (רופא, מטפל, מרפאה)", text: $provider) } icon: { Image(systemName: "stethoscope").foregroundStyle(Color.kindMedical) }
-                        Label { TextField("איפה", text: $location) } icon: { Image(systemName: "mappin.and.ellipse").foregroundStyle(Color.kindMedical) }
+                        PlaceField(place: $location, prompt: "איפה", tint: .kindMedical, identifier: "task-location")
                     }
+                } else if hasPlace {
+                    Section { PlaceField(place: $location, identifier: "task-location") }
                 }
                 if isRenewal {
                     Section {
@@ -225,10 +229,8 @@ struct TaskEditorSheet: View {
         ]
         if section.kind == "shopping" { fields["quantity"] = qty.map { .number($0) } ?? .null; fields["unit"] = unit.isEmpty ? .null : .string(String(unit.prefix(40))) }
         let cleanProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines), cleanPlace = location.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isMedical {
-            fields["provider"] = cleanProvider.isEmpty ? .null : .string(String(cleanProvider.prefix(120)))
-            fields["location"] = cleanPlace.isEmpty ? .null : .string(String(cleanPlace.prefix(200)))
-        }
+        if isMedical { fields["provider"] = cleanProvider.isEmpty ? .null : .string(String(cleanProvider.prefix(120))) }
+        if hasPlace { fields["location"] = cleanPlace.isEmpty ? .null : .string(String(cleanPlace.prefix(200))) }
         let price = Double(amount.replacingOccurrences(of: ",", with: ".")).flatMap { $0 > 0 ? $0 : nil }
         if isRenewal {
             fields["provider"] = cleanProvider.isEmpty ? .null : .string(String(cleanProvider.prefix(120)))
@@ -242,7 +244,8 @@ struct TaskEditorSheet: View {
             t.title = cleanTitle; t.notes = notes.isEmpty ? nil : notes; t.priority = priority == 0 ? nil : priority; t.dueAt = hasDue ? due : nil; t.dueEndAt = end
             t.assigneeIDs = ids; t.assigneeKind = ids.isEmpty ? "unassigned" : "member"
             if section.kind == "shopping" { t.quantity = qty; t.unit = unit.isEmpty ? nil : unit }
-            if isMedical { t.provider = cleanProvider.isEmpty ? nil : cleanProvider; t.location = cleanPlace.isEmpty ? nil : cleanPlace }
+            if isMedical { t.provider = cleanProvider.isEmpty ? nil : cleanProvider }
+            if hasPlace { t.location = cleanPlace.isEmpty ? nil : cleanPlace }
             if isRenewal { t.provider = cleanProvider.isEmpty ? nil : cleanProvider; t.price = price; t.repeatMonths = repeatMonths }
         }
     }
