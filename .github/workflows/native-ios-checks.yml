@@ -5,9 +5,6 @@ on:
     paths:
       - 'ios/**'
       - 'scripts/boot-screenshot-simulator.sh'
-      - 'scripts/publish-test-build.sh'
-      - 'scripts/collect-appstore-screenshots.py'
-      - 'scripts/watch-appstore-screenshot.sh'
       - '.github/workflows/native-ios-checks.yml'
   workflow_dispatch:
 permissions:
@@ -36,13 +33,13 @@ jobs:
           -destination 'generic/platform=iOS Simulator'
           -derivedDataPath "$RUNNER_TEMP/WellnessDerivedData"
           CODE_SIGNING_ALLOWED=NO build
-      # The full simulator UI suite (~12 min) is not part of the PR checks; ui-smoke runs the App Review demo and the App Store screenshots.
+      # The full simulator UI suite (~12 min) is not part of the PR checks; ui-smoke runs the App Review demo and a few core flows.
 
-  # The App Review demo sign-in and the App Store screenshots, on the 6.9" iPhone the App Store asks for.
-  # The screenshots are kept as a short-lived artifact to look at before merging.
+  # The App Review demo sign-in and a few core flows. The App Store screenshots are taken only by the
+  # "App Store information" workflow after a merge, so pull requests do not wait for them.
   ui-smoke:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Install project generator
@@ -53,36 +50,20 @@ jobs:
       - name: Start a 6.9-inch iPhone simulator
         id: sim
         run: scripts/boot-screenshot-simulator.sh >> "$GITHUB_OUTPUT"
-      - name: Demo sign-in and App Store screenshots
+      - name: Demo sign-in and core flows
         working-directory: ios/App
         run: >-
           xcodebuild -project SmartHomeWellness.xcodeproj
           -scheme SmartHomeWellness -configuration Debug
           -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}"
           -derivedDataPath "$RUNNER_TEMP/WellnessDerivedData"
-          -resultBundlePath "$RUNNER_TEMP/Smoke.xcresult"
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testDemoCodeOpensSampleHousehold
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testDemoReportBlockAndDeleteAccount
-          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHousehold
-          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHealth
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testFirstHealthVisitSetsUpGoals
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testNotificationsOffBannerOffersToEnableOrStopReminding
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testShoppingDeleteCanBeUndoneAndRepeatsAreNotAddedTwice
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testTappingACategoryNameOpensItsSettings
           -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
-      - name: Collect the screenshots
-        if: always()
-        run: |
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Smoke.xcresult" --output-path "$RUNNER_TEMP/Attachments"
-          python3 -I scripts/collect-appstore-screenshots.py "$RUNNER_TEMP/Attachments" "$RUNNER_TEMP/AppStoreScreenshots"
-      - name: Apple Watch screenshot
-        run: scripts/watch-appstore-screenshot.sh "$RUNNER_TEMP/WellnessDerivedData" "$RUNNER_TEMP/AppStoreScreenshots"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: appstore-screenshots
-          path: ${{ runner.temp }}/AppStoreScreenshots/he
-          retention-days: 3
 
   # Validates the release toolchain (Xcode 27, cloud-managed signing, export) without uploading anything.
   release-build-check:
