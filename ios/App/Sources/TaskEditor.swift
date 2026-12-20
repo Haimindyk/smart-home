@@ -540,18 +540,26 @@ struct TaskReminderSheet: View {
                         }
                     }
                 }
-                let active = all.filter { ($0.status == "active" && $0.memberID == myID) || ($0.status == "proposed" && $0.proposedBy == myID && $0.memberID != myID) }
+                let active = all.filter { ($0.status == "active" && $0.memberID == myID) || ($0.proposedBy == myID && $0.memberID != myID) }
                 if !active.isEmpty {
                     Section(active.count > 1 ? "מוגדרות \(active.count) תזכורות" : "מוגדר") {
                         ForEach(active) { r in
                             let waiting = r.status == "proposed"
+                            let forOther = r.memberID != myID
+                            // Set for me by the admin: it stays until the admin removes it.
+                            let setByAdmin = !forOther && r.proposedBy != nil && r.proposedBy != myID
+                            let text = waiting ? "\(ReminderText.describe(r)) · ממתין ל\(home.member(r.memberID)?.name ?? "")"
+                                : forOther ? "\(ReminderText.describe(r)) · ל\(home.member(r.memberID)?.name ?? "")"
+                                : setByAdmin ? "\(ReminderText.describe(r)) · נקבעה ע״י \(home.member(r.proposedBy)?.name ?? "")"
+                                : ReminderText.describe(r)
                             HStack {
-                                Label(waiting ? "\(ReminderText.describe(r)) · ממתין ל\(home.member(r.memberID)?.name ?? "")" : ReminderText.describe(r),
-                                      systemImage: waiting ? "hourglass" : r.repeatRule == "none" ? "bell.fill" : "repeat")
+                                Label(text, systemImage: waiting ? "hourglass" : r.repeatRule == "none" ? "bell.fill" : "repeat")
                                     .foregroundStyle(waiting ? Color.wellnessSecondary : Color.wellnessInk)
                                 Spacer()
-                                Button { run { await home.removeReminder(r) } } label: { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(Color.wellnessSecondary) }
-                                    .buttonStyle(.plain).accessibilityLabel("ביטול")
+                                if !setByAdmin {
+                                    Button { run { await home.removeReminder(r) } } label: { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(Color.wellnessSecondary) }
+                                        .buttonStyle(.plain).accessibilityLabel("ביטול")
+                                }
                             }
                         }
                     }
@@ -584,7 +592,7 @@ struct TaskReminderSheet: View {
                         Button("קבע תזכורת חוזרת") { add(firstRepeat(), repeatRule: repeatRule) }.disabled(busy).accessibilityIdentifier("reminder-repeat-set")
                     }
                 } header: { Text(task.dueAt.map { $0 > Date() } == true ? "להזכיר לפני המועד · אפשר לבחור כמה" : "להזכיר · אפשר לבחור כמה") } footer: {
-                    Text(forMember.isEmpty ? (task.dueAt != nil ? "תזכורת לפני המועד זזה איתו אם משנים את התאריך. כל תזכורת מגיעה רק אליך, פעם אחת, ואפשר לסמן ממנה \"בוצע\"." : "כל תזכורת מגיעה רק אליך, פעם אחת, ואפשר לסמן ממנה \"בוצע\".") : "זו הצעה: היא תפעל רק אחרי ש\(home.member(forMember)?.name ?? "בן הבית") יאשר/תאשר אותה.")
+                    Text(forMember.isEmpty ? (task.dueAt != nil ? "תזכורת לפני המועד זזה איתו אם משנים את התאריך. כל תזכורת מגיעה רק אליך, פעם אחת, ואפשר לסמן ממנה \"בוצע\"." : "כל תזכורת מגיעה רק אליך, פעם אחת, ואפשר לסמן ממנה \"בוצע\".") : home.isAdmin ? "התזכורת נקבעת ל\(home.member(forMember)?.name ?? "בן הבית") מיד, בלי צורך באישור, ותישלח אליו/ה הודעה." : "זו הצעה: היא תפעל רק אחרי ש\(home.member(forMember)?.name ?? "בן הבית") יאשר/תאשר אותה.")
                 }
                 let others = home.members.filter { $0.id != myID }
                 if !others.isEmpty {

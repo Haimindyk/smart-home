@@ -30,7 +30,8 @@ type ReminderState = {
   /** Loads again (a reminder was added, approved or removed on another device). */
   reload: (memberId: string) => Promise<void>;
   /** Adds a reminder for a task, for me, or as a suggestion to `forMemberId`. Returns false when it could not be saved. */
-  add: (memberId: string, taskId: string, reminder: NewReminder, forMemberId?: string) => Promise<boolean>;
+  /** `direct`: the household admin sets it for someone else at once, without their approval (the server checks). */
+  add: (memberId: string, taskId: string, reminder: NewReminder, forMemberId?: string, direct?: boolean) => Promise<boolean>;
   /** Approves a reminder someone suggested to me. */
   approve: (taskId: string, reminderId: string) => Promise<boolean>;
   remove: (taskId: string, reminderId: string) => Promise<boolean>;
@@ -64,15 +65,15 @@ export const useReminders = create<ReminderState>()((set, get) => ({
     set({ loadedFor: null });
     await get().load(memberId);
   },
-  add: async (memberId, taskId, reminder, forMemberId) => {
+  add: async (memberId, taskId, reminder, forMemberId, direct) => {
     const target = forMemberId ?? memberId;
     const base =
       reminder.kind === "at"
         ? { task_id: taskId, member_id: target, remind_at: reminder.at.toISOString(), repeat: reminder.repeat }
         : // The server sets remind_at from the task's due date.
           { task_id: taskId, member_id: target, remind_at: new Date().toISOString(), before_due_minutes: reminder.minutes };
-    // For someone else it is only a suggestion: it waits for them to approve it.
-    const row = target === memberId ? base : { ...base, status: "proposed", proposed_by: memberId };
+    // For someone else it is only a suggestion that waits for their approval, unless the admin sets it directly.
+    const row = target === memberId ? base : { ...base, status: direct ? "active" : "proposed", proposed_by: memberId };
     const { data, error } = await table().insert(row as never).select(COLUMNS).single();
     if (error || !data) return false;
     const saved = data as unknown as Reminder;
@@ -92,8 +93,9 @@ export const useReminders = create<ReminderState>()((set, get) => ({
     return true;
   },
   remove: async (taskId, reminderId) => {
-    const { error } = await table().delete().eq("id", reminderId);
-    if (error) return false;
+    // Row security can refuse a delete silently (a reminder the admin set): only what was really removed goes.
+    const { data, error } = await table().delete().eq("id", reminderId).select("id");
+    if (error || !data?.length) return false;
     set((s) => ({ byTask: { ...s.byTask, [taskId]: (s.byTask[taskId] ?? []).filter((r) => r.id !== reminderId) } }));
     return true;
   },

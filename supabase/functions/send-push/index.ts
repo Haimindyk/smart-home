@@ -208,7 +208,7 @@ function dueText(dueAt: string, english: boolean): string {
 }
 
 type ProposalPayload = {
-  kind: "reminder_proposal" | "reminder_accepted";
+  kind: "reminder_proposal" | "reminder_accepted" | "reminder_set";
   reminder_id: string;
   to_member_id: string;
   member_id: string;
@@ -241,7 +241,7 @@ function proposalWhen(p: ProposalPayload): string {
 
 // deno-lint-ignore no-explicit-any
 async function sendProposal(supabase: any, p: ProposalPayload): Promise<{ sent: number; skipped: number }> {
-  const otherId = p.kind === "reminder_proposal" ? p.proposed_by : p.member_id;
+  const otherId = p.kind === "reminder_accepted" ? p.member_id : p.proposed_by;
   const [{ data: other }, { data: subscriptions }, { data: devices }] = await Promise.all([
     otherId ? supabase.from("members").select("display_name, avatar_emoji").eq("id", otherId).maybeSingle() : Promise.resolve({ data: null }),
     supabase.from("push_subscriptions").select("id, member_id, endpoint, p256dh, auth").eq("member_id", p.to_member_id),
@@ -251,6 +251,8 @@ async function sendProposal(supabase: any, p: ProposalPayload): Promise<{ sent: 
   const what = [p.emoji, p.title].filter(Boolean).join(" ") || "משימה";
   const note = p.kind === "reminder_proposal"
     ? { title: `🔔 ${who} מציע/ה תזכורת`, body: truncateForPush(`${what} · ${proposalWhen(p)}. אפשר לאשר או לדחות במשימה.`), tag: `proposal-${p.reminder_id}` }
+    : p.kind === "reminder_set"
+    ? { title: `🔔 ${who} קבע/ה לך תזכורת`, body: truncateForPush(`${what} · ${proposalWhen(p)}`), tag: `proposal-${p.reminder_id}` }
     : { title: `✅ ${who} אישר/ה את התזכורת`, body: truncateForPush(`${what} · ${proposalWhen(p)}`), tag: `proposal-${p.reminder_id}` };
   let sent = 0;
   let skipped = 0;
@@ -533,7 +535,7 @@ Deno.serve(async (req) => {
   }
   // A reminder someone suggested to a member, or the member's approval going back (notify_reminder_proposal).
   const proposal = activity as unknown as ProposalPayload;
-  if (proposal.kind === "reminder_proposal" || proposal.kind === "reminder_accepted") {
+  if (proposal.kind === "reminder_proposal" || proposal.kind === "reminder_accepted" || proposal.kind === "reminder_set") {
     return json(await sendProposal(supabase, proposal));
   }
   const opsAlert = activity as unknown as OpsAlertPayload;
