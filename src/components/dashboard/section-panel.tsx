@@ -19,10 +19,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TaskList } from "@/components/tasks/task-list";
+import { RenewalsList } from "@/components/renewals/renewals-list";
 import { ChoreQuickAdd } from "@/components/chores/chore-quick-add";
 import { ChoreRow } from "@/components/chores/chore-row";
 import { PriceComparisonButton } from "@/components/shopping/price-comparison-button";
 import { ShareWhatsappButton } from "@/components/shopping/share-whatsapp-button";
+import { ReceiptScanButton } from "@/components/shopping/receipt-scan-button";
 import { excludedChainsForSection } from "@/lib/price-comparison/chains";
 import { SECTION_TOOLS, sectionTools } from "@/lib/sections/tools";
 import { sortByPosition } from "@/lib/ordering/rank";
@@ -202,8 +204,9 @@ export const SectionPanel = forwardRef<HTMLDivElement, { section: Section; dragH
           </DropdownMenu>
         </div>
 
-        {(tools.has("prices") || tools.has("share")) && (
+        {(tools.has("prices") || tools.has("share") || section.kind === "shopping") && (
           <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+            {section.kind === "shopping" && <ReceiptScanButton sectionId={section.id} />}
             {tools.has("prices") && <PriceComparisonButton items={shoppingItems} excludeChains={excludedChainsForSection(section.name)} />}
             {tools.has("share") && <ShareWhatsappButton sectionName={section.name} items={shoppingItems} />}
           </div>
@@ -258,6 +261,8 @@ export const SectionPanel = forwardRef<HTMLDivElement, { section: Section; dragH
               <ChoreRow key={chore.id} chore={chore} />
             ))}
           </div>
+        ) : section.kind === "renewals" ? (
+          <RenewalsList section={section} />
         ) : (
           <TaskList section={section} />
         )}

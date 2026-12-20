@@ -384,6 +384,79 @@ async function saveFamilyFacts(supabase: any, facts: string[], existing: { fact:
   await supabase.from("family_facts").insert(toInsert);
 }
 
+// --- Document scans --------------------------------------------------------
+// A photographed renewal document (insurance policy, license, subscription
+// invoice) or a supermarket receipt, read into fields the app fills in for the
+// person to check. Structured output, no tools: nothing is written here.
+type ScanKind = "renewal" | "receipt";
+
+const SCAN_SCHEMAS: Record<ScanKind, unknown> = {
+  renewal: {
+    type: "OBJECT",
+    properties: {
+      title: { type: "STRING", description: "What renews, short Hebrew, e.g. 'ביטוח רכב', 'רישיון נהיגה', 'מנוי נטפליקס'" },
+      provider: { type: "STRING", description: "Company or authority, as printed" },
+      dueDate: { type: "STRING", description: "Expiry / next renewal or payment date as YYYY-MM-DD, empty if not printed" },
+      amount: { type: "NUMBER", description: "Amount to pay for one period, 0 if not printed" },
+      currency: { type: "STRING", description: "ISO code, ILS when the sign is ₪" },
+      repeatMonths: { type: "INTEGER", description: "Months between renewals (1 monthly, 12 yearly, 120 for a 10-year document), 0 if one-time" },
+    },
+    required: ["title", "provider", "dueDate", "amount", "currency", "repeatMonths"],
+  },
+  receipt: {
+    type: "OBJECT",
+    properties: {
+      store: { type: "STRING", description: "Store or chain name as printed" },
+      date: { type: "STRING", description: "Purchase date YYYY-MM-DD, empty if not printed" },
+      items: {
+        type: "ARRAY",
+        items: {
+          type: "OBJECT",
+          properties: {
+            name: { type: "STRING", description: "Product name in Hebrew as a shopper would write it on a list, without codes" },
+            unitPrice: { type: "NUMBER", description: "Price for one unit (or per kg for weighed items), after line discounts" },
+            quantity: { type: "NUMBER" },
+          },
+          required: ["name", "unitPrice", "quantity"],
+        },
+      },
+    },
+    required: ["store", "date", "items"],
+  },
+};
+
+const SCAN_PROMPTS: Record<ScanKind, string> = {
+  renewal:
+    "Read this photographed document (an insurance policy, a license, a subscription or a bill) and extract when it must be renewed or paid next. Use only what is printed; leave a field empty (or 0) when it is not there. Today's date is TODAY.",
+  receipt:
+    "Read this photographed supermarket receipt and list every purchased product with its unit price. Skip totals, VAT, deposits (פיקדון), bags and payment lines. Apply a discount line to the product above it. Today's date is TODAY.",
+};
+
+async function scanDocument(apiKey: string, kind: ScanKind, mimeType: string, data: string): Promise<unknown> {
+  let lastErr: unknown;
+  for (const model of GEMINI_MODELS) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{
+          role: "user",
+          parts: [{ text: SCAN_PROMPTS[kind].replace("TODAY", new Date().toISOString().slice(0, 10)) }, { inlineData: { mimeType, data } }],
+        }],
+        generationConfig: { responseMimeType: "application/json", responseSchema: SCAN_SCHEMAS[kind], temperature: 0 },
+      }),
+    });
+    if (res.ok) {
+      const out = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+      const text = out.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+      return JSON.parse(text);
+    }
+    lastErr = new Error(`Gemini scan error ${res.status} (${model}): ${(await res.text()).slice(0, 300)}`);
+    if (res.status !== 429 && res.status < 500) break;
+  }
+  throw lastErr;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
 
@@ -411,7 +484,8 @@ Deno.serve(async (req) => {
   });
 
   let body: {
-    intent?: "chat";
+    intent?: "chat" | "scan";
+    scan?: ScanKind;
     message?: string;
     imageBase64?: string;
     imageMimeType?: string;
@@ -429,7 +503,7 @@ Deno.serve(async (req) => {
   // asking for one is either a stale database or someone poking at the
   // endpoint. Either way, say so rather than silently falling through to a
   // chat reply.
-  if (body.intent && body.intent !== "chat") {
+  if (body.intent && body.intent !== "chat" && body.intent !== "scan") {
     return json({ error: "unsupported_intent" }, 400);
   }
 
@@ -450,6 +524,17 @@ Deno.serve(async (req) => {
   }
   if ((memberCalls as number) > MEMBER_DAILY_CALL_CAP || (callsToday as number) > DAILY_CALL_CAP) {
     return json({ error: "rate_limited" }, 429);
+  }
+
+  if (body.intent === "scan") {
+    if (body.scan !== "renewal" && body.scan !== "receipt") return json({ error: "invalid_body" }, 400);
+    if (!body.imageBase64 || !body.imageMimeType?.startsWith("image/")) return json({ error: "empty_message" }, 400);
+    try {
+      return json({ result: await scanDocument(geminiKey, body.scan, body.imageMimeType, body.imageBase64) });
+    } catch (err) {
+      console.error("assistant: scan failed", err);
+      return json({ error: "assistant_failed" }, 502);
+    }
   }
 
   // The household context Jessica needs, trimmed to what is current: every

@@ -173,6 +173,14 @@ struct RenewalSheet: View {
         NavigationStack {
             Form {
                 Section {
+                    if scanning {
+                        HStack { ProgressView(); Text("קורא את המסמך…").foregroundStyle(Color.wellnessSecondary) }
+                    } else {
+                        ScanPhotoButton(title: "צלמו פוליסה, רישיון או חשבונית") { image in Task { await fill(from: image) } }
+                            .accessibilityIdentifier("renewal-scan")
+                    }
+                } footer: { if let scanNote { Text(scanNote) } }
+                Section {
                     TextField("מה (למשל: טסט לרכב)", text: $title).font(.hb(.title3, .semibold)).accessibilityIdentifier("renewal-title")
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -212,6 +220,18 @@ struct RenewalSheet: View {
                 }
             }
         }
+    }
+    @State private var scanning = false
+    @State private var scanNote: String?
+    @MainActor private func fill(from image: UIImage) async {
+        scanning = true; defer { scanning = false }
+        guard let read = await home.scanRenewal(image) else { scanNote = "לא הצלחנו לקרוא את המסמך. אפשר למלא ידנית."; return }
+        if !read.title.isEmpty { title = read.title }
+        if !read.provider.isEmpty { provider = read.provider }
+        if let due = read.due { date = due }
+        if let amount = read.amount { self.amount = String(format: amount.rounded() == amount ? "%.0f" : "%.2f", amount) }
+        if let m = read.months { months = RenewalText.periods.compactMap(\.months).contains(m) ? m : 12 }
+        scanNote = "מילאנו מהמסמך. בדקו את הפרטים לפני השמירה."
     }
     @MainActor private func save() async {
         saving = true; defer { saving = false }

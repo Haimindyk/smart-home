@@ -431,6 +431,7 @@ struct SectionPanel: View {
                 ShareLink(item: home.shareText(for: section)) { Label("שיתוף", systemImage: "square.and.arrow.up").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
                     .accessibilityLabel("שיתוף הרשימה").accessibilityIdentifier("share-list")
             }
+            if section.kind == "shopping" { ReceiptScanChip(section: section) }
             if tools.contains("prices") {
                 Button { comparing = true } label: { Label("מחירים", systemImage: "chart.line.downtrend.xyaxis").font(.hb(.footnote, .semibold)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 36).foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule()) }
                     .buttonStyle(PressableStyle()).accessibilityLabel("השוואת מחירים").accessibilityIdentifier("compare-prices")

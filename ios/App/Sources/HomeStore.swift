@@ -30,7 +30,7 @@ final class HomeStore: ObservableObject {
     @Published private(set) var pendingWrites: [QueuedHouseholdWrite] = []
     /// Changes the server refused; shown so the person can retry or discard them.
     @Published private(set) var refusedWrites: [QueuedHouseholdWrite] = []
-    private weak var app: AppStore?
+    private(set) weak var app: AppStore?
     private var revision = 0
     private var flushing = false
     private var realtime: HouseholdRealtime?

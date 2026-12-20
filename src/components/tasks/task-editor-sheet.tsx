@@ -1,5 +1,6 @@
 "use client";
 
+import { RENEWAL_PERIODS, renewalPeriodLabel } from "@/lib/renewals/next";
 import { useRef, useState } from "react";
 import { isStaple, withStaple } from "@/lib/shopping/staples";
 import { format } from "date-fns";
@@ -286,6 +287,44 @@ export function TaskEditorSheet({
                   </p>
                 </div>
               </div>
+
+              {sectionKind === "renewals" && (
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="grid gap-2">
+                    <Label>{t("renewalProvider")}</Label>
+                    <Input
+                      dir="auto"
+                      value={local.provider ?? ""}
+                      onChange={(e) => setLocal({ ...local, provider: e.target.value })}
+                      onBlur={(e) => commit({ provider: e.target.value.trim() || null })}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>{t("renewalAmount")}</Label>
+                    <Input
+                      type="number"
+                      inputMode="decimal"
+                      value={local.price ?? ""}
+                      onChange={(e) => setLocal({ ...local, price: e.target.value === "" ? null : Number(e.target.value) })}
+                      onBlur={(e) => commit({ price: e.target.value === "" ? null : Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>{t("renewalRepeat")}</Label>
+                    <select
+                      className="h-9 rounded-md border bg-transparent px-2 text-sm"
+                      value={local.repeat_months ?? ""}
+                      onChange={(e) => commit({ repeat_months: e.target.value === "" ? null : Number(e.target.value) })}
+                    >
+                      {RENEWAL_PERIODS.map((m) => (
+                        <option key={m ?? "once"} value={m ?? ""}>
+                          {renewalPeriodLabel(m, t)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
 
               {sectionKind === "shopping" && (
                 <div className="grid grid-cols-3 gap-3">

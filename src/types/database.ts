@@ -709,6 +709,9 @@ export type Database = {
           position: string
           price: number | null
           priority: number | null
+          provider: string | null
+          location: string | null
+          repeat_months: number | null
           quantity: number | null
           recurrence: Json | null
           section_id: string
@@ -743,6 +746,9 @@ export type Database = {
           position: string
           price?: number | null
           priority?: number | null
+          provider?: string | null
+          location?: string | null
+          repeat_months?: number | null
           quantity?: number | null
           recurrence?: Json | null
           section_id: string
@@ -777,6 +783,9 @@ export type Database = {
           position?: string
           price?: number | null
           priority?: number | null
+          provider?: string | null
+          location?: string | null
+          repeat_months?: number | null
           quantity?: number | null
           recurrence?: Json | null
           section_id?: string
