@@ -464,11 +464,12 @@ final class HomeStore: ObservableObject {
     }
     /// Adds a reminder for a task: at a time (once / "daily" / "weekly"), or `beforeDueMinutes` before its due date.
     /// Needs a connection: the server sends the reminder.
-    /// `forMember`: suggest it to another member; it starts only after they approve it.
+    /// `forMember`: suggest it to another member; it starts only after they approve it. The household admin sets it
+    /// for them directly instead (no approval; the server checks that the caller is the admin).
     func addReminder(_ task: HTask, at date: Date, repeatRule: String = "none", beforeDueMinutes: Int? = nil, forMember: String? = nil) async -> Bool {
         guard let app, let owner = app.session?.owner, let backend = app.backend, let me else { return false }
         do {
-            try await backend.addReminder(taskID: task.id, memberID: me.id, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDueMinutes, forMemberID: forMember == me.id ? nil : forMember, owner: owner)
+            try await backend.addReminder(taskID: task.id, memberID: me.id, at: date, repeatRule: repeatRule, beforeDueMinutes: beforeDueMinutes, forMemberID: forMember == me.id ? nil : forMember, direct: isAdmin, owner: owner)
             await loadReminders(); return true
         } catch { self.error = "לא הצלחנו לשמור את התזכורת. בדקו חיבור ונסו שוב."; return false }
     }
