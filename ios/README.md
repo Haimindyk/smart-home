@@ -126,19 +126,15 @@ Every merge to `main` that touches `ios/` uploads a new TestFlight build. If Tes
 
 - Texts: `ios/fastlane/metadata/he/` (the listing is Hebrew only; subtitle, description, keywords, promotional text, what's new, privacy and support links),
   plus category and copyright. The privacy and support pages are the site's public `/privacy` and `/support`.
-- Screenshots: `testAppStoreScreenshotsHousehold` and `testAppStoreScreenshotsHealth` run on a 6.9-inch iPhone simulator with sample data; every pull request that touches the app
-  keeps them as the `appstore-screenshots` artifact of the Native iOS checks run, to look at before merging.
+- Screenshots: `testAppStoreScreenshotsHousehold` and `testAppStoreScreenshotsHealth` run on a 6.9-inch iPhone simulator with sample data in the
+  "App Store information" workflow after a merge (pull requests no longer take them, to keep the checks short).
 - Review sign-in: the sign-in screen takes only a code. The 8-digit demo code `31415926` opens the sample household and health data on
   the phone, with no server connection (real codes are 4 digits). The lane gives Apple this code and the review notes.
 - Review contact: the `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE` and `APP_REVIEW_EMAIL` secrets of the `beta`
   environment (this repository is public, so they are not in the files). The email is also the TestFlight feedback address.
 - Still done by hand in App Store Connect: App Privacy answers, the age rating questionnaire, price and availability.
 
-## Installing from the website (ad-hoc, no TestFlight)
+## Test builds
 
-The website offers iPhone visitors who have not installed it as a PWA a button that installs the native app over the air
-(`itms-services`). The IPA and its manifest are served from `public/ios/` and `/ios/manifest.plist`. To ship a newer build,
-run `scripts/update-ios-ipa.sh <run-id>` with a "Native iOS checks" run whose `adhoc-ipa` artifact has not expired
-(3 days), and commit the result in a pull request. An ad-hoc build installs only on iPhones registered in the Apple
-developer account (the provisioning profile lists them); register a new family iPhone's UDID, then rebuild.
-
+Test builds go out only through TestFlight (the "iOS Beta (TestFlight)" workflow after a merge to `main`). Pull requests
+no longer build an ad-hoc IPA, so the website's over-the-air install button and `/install` page get no new builds.

@@ -5,9 +5,6 @@ on:
     paths:
       - 'ios/**'
       - 'scripts/boot-screenshot-simulator.sh'
-      - 'scripts/publish-test-build.sh'
-      - 'scripts/collect-appstore-screenshots.py'
-      - 'scripts/watch-appstore-screenshot.sh'
       - '.github/workflows/native-ios-checks.yml'
   workflow_dispatch:
 permissions:
@@ -36,13 +33,13 @@ jobs:
           -destination 'generic/platform=iOS Simulator'
           -derivedDataPath "$RUNNER_TEMP/WellnessDerivedData"
           CODE_SIGNING_ALLOWED=NO build
-      # The full simulator UI suite (~12 min) is not part of the PR checks; ui-smoke runs the App Review demo and the App Store screenshots.
+      # The full simulator UI suite (~12 min) is not part of the PR checks; ui-smoke runs the App Review demo and a few core flows.
 
-  # The App Review demo sign-in and the App Store screenshots, on the 6.9" iPhone the App Store asks for.
-  # The screenshots are kept as a short-lived artifact to look at before merging.
+  # The App Review demo sign-in and a few core flows. The App Store screenshots are taken only by the
+  # "App Store information" workflow after a merge, so pull requests do not wait for them.
   ui-smoke:
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Install project generator
@@ -53,36 +50,20 @@ jobs:
       - name: Start a 6.9-inch iPhone simulator
         id: sim
         run: scripts/boot-screenshot-simulator.sh >> "$GITHUB_OUTPUT"
-      - name: Demo sign-in and App Store screenshots
+      - name: Demo sign-in and core flows
         working-directory: ios/App
         run: >-
           xcodebuild -project SmartHomeWellness.xcodeproj
           -scheme SmartHomeWellness -configuration Debug
           -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}"
           -derivedDataPath "$RUNNER_TEMP/WellnessDerivedData"
-          -resultBundlePath "$RUNNER_TEMP/Smoke.xcresult"
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testDemoCodeOpensSampleHousehold
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testDemoReportBlockAndDeleteAccount
-          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHousehold
-          -only-testing:SmartHomeWellnessUITests/WellnessUITests/testAppStoreScreenshotsHealth
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testFirstHealthVisitSetsUpGoals
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testNotificationsOffBannerOffersToEnableOrStopReminding
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testShoppingDeleteCanBeUndoneAndRepeatsAreNotAddedTwice
           -only-testing:SmartHomeWellnessUITests/WellnessUITests/testTappingACategoryNameOpensItsSettings
           -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
-      - name: Collect the screenshots
-        if: always()
-        run: |
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Smoke.xcresult" --output-path "$RUNNER_TEMP/Attachments"
-          python3 -I scripts/collect-appstore-screenshots.py "$RUNNER_TEMP/Attachments" "$RUNNER_TEMP/AppStoreScreenshots"
-      - name: Apple Watch screenshot
-        run: scripts/watch-appstore-screenshot.sh "$RUNNER_TEMP/WellnessDerivedData" "$RUNNER_TEMP/AppStoreScreenshots"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: appstore-screenshots
-          path: ${{ runner.temp }}/AppStoreScreenshots/he
-          retention-days: 3
 
   # Validates the release toolchain (Xcode 27, cloud-managed signing, export) without uploading anything.
   release-build-check:
@@ -120,60 +101,3 @@ jobs:
           LC_ALL: en_US.UTF-8
         run: bundle exec fastlane build_check
         working-directory: ios/fastlane
-
-  # An ad-hoc signed IPA for the devices registered in the developer account. It is only kept as a short-lived
-  # workflow artifact (never published) so it can be installed straight onto a registered iPhone without TestFlight.
-  adhoc-ipa:
-    runs-on: xcode-27
-    environment: beta
-    permissions:
-      contents: read
-      id-token: write   # identity for the install page upload (scripts/publish-test-build.sh); no secret involved
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode 27.2
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          xcodebuild -version
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '3.3'
-      - name: Install Fastlane
-        run: |
-          rm -f Gemfile.lock
-          bundle install
-        working-directory: ios/fastlane
-      - name: Build and sign ad-hoc
-        env:
-          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          APP_STORE_CONNECT_API_KEY: ${{ secrets.ASC_API_KEY }}
-          APPLE_DEVELOPER_TEAM_ID: ${{ secrets.APPLE_DEVELOPER_TEAM_ID }}
-          SUPABASE_PUBLIC_KEY: ${{ secrets.SUPABASE_PUBLIC_KEY }}
-          GITHUB_RUN_NUMBER: "950"
-          FASTLANE_SETUP_CI: "1"
-          DEV_CERT_P12_BASE64: ${{ secrets.DEV_CERT_P12_BASE64 }}
-          DEV_CERT_P12_PASSWORD: ${{ secrets.DEV_CERT_P12_PASSWORD }}
-          LANG: en_US.UTF-8
-          LC_ALL: en_US.UTF-8
-        run: bundle exec fastlane adhoc
-        working-directory: ios/fastlane
-      - uses: actions/upload-artifact@v4
-        with:
-          name: adhoc-ipa
-          path: ios/SmartHomeWellness.ipa
-          retention-days: 3
-      # The admin installs this build from the site's /install page. Optional: a failure here (for example before
-      # the app-builds function is released) leaves the checks green and the artifact above still available.
-      - name: Publish to the install page
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        env:
-          BUILD_SHA: ${{ github.event.pull_request.head.sha }}
-          BUILD_BRANCH: ${{ github.event.pull_request.head.ref }}
-          BUILD_TITLE: ${{ github.event.pull_request.title }}
-          BUILD_PR: ${{ github.event.pull_request.number }}
-        run: scripts/publish-test-build.sh ios/SmartHomeWellness.ipa
