@@ -194,18 +194,25 @@ struct TaskEditorSheet: View {
 
     // MARK: Data
 
-    private var myReminders: [Backend.Reminder] {
-        (home.reminders[task.id] ?? []).filter { $0.memberID == home.me?.id && $0.status == "active" }
-    }
     private var pendingProposals: Int {
         (home.reminders[task.id] ?? []).filter { $0.status == "proposed" && $0.memberID == home.me?.id }.count
     }
+    /// Every reminder the reminders sheet lists: mine, and the ones I set for (or suggested to) other members.
+    private var shownReminders: [Backend.Reminder] {
+        let myID = home.me?.id
+        return (home.reminders[task.id] ?? []).filter { ($0.status == "active" && $0.memberID == myID) || ($0.proposedBy == myID && $0.memberID != myID) }
+    }
     private var reminderSummary: String {
         if pendingProposals > 0 { return "הצעה ממתינה לאישורך" }
-        switch myReminders.count {
+        let shown = shownReminders
+        switch shown.count {
         case 0: return "ללא"
-        case 1: return ReminderText.describe(myReminders[0])
-        default: return "\(myReminders.count) תזכורות"
+        case 1:
+            let r = shown[0]
+            guard r.memberID != home.me?.id else { return ReminderText.describe(r) }
+            let name = home.member(r.memberID)?.name ?? ""
+            return r.status == "proposed" ? "הוצעה ל\(name), ממתינה לאישור" : "\(ReminderText.describe(r)) · ל\(name)"
+        default: return "\(shown.count) תזכורות"
         }
     }
     private func load() {
