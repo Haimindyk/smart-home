@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// Progress photos, kept only on this phone (never sent to the server). Each photo is a JPEG in Application Support,
 /// named by its day, so any two can be compared side by side or with a slider, next to the weight of those days.
@@ -38,13 +39,32 @@ final class ProgressPhotoStore: ObservableObject {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let name = "\(Self.dayFormat.string(from: day))-\(UUID().uuidString.prefix(8)).jpg"
             try data.write(to: folder.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
-            reload(); return true
+            reload(); scheduleNextReminder(); return true
         } catch { return false }
+    }
+
+    /// A gentle reminder a month after the latest photo (at 10:00), only when notifications are already allowed.
+    /// Taking another photo moves it; deleting every photo cancels it.
+    func scheduleNextReminder() {
+        let center = UNUserNotificationCenter.current(), id = "progress-photo-reminder"
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        guard let last = photos.last?.date,
+              let due = Calendar.current.date(byAdding: .day, value: 30, to: Calendar.current.startOfDay(for: last)),
+              let at = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: due), at > Date() else { return }
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "תמונת התקדמות"
+            content.body = "עבר חודש מהתמונה האחרונה. תמונה באותה תאורה ובאותה תנוחה תראה את השינוי הכי טוב."
+            content.sound = .default
+            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
+            center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
+        }
     }
 
     func delete(_ photo: ProgressPhoto) {
         try? FileManager.default.removeItem(at: photo.url)
-        reload()
+        reload(); scheduleNextReminder()
     }
 
     private static func scaled(_ image: UIImage, maxSide: CGFloat) -> UIImage {

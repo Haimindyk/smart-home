@@ -550,6 +550,20 @@ final class AppStore: ObservableObject {
             if session?.owner == owner, let index = meals.firstIndex(where: { $0.id == row.id }) { meals[index] = saved }
         }
     }
+    /// The meals of the day before the selected one (all of them, or of one kind), in the order they were eaten.
+    func mealsDayBefore(kind: String? = nil) -> [HealthRow] {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
+        guard let day = cal.date(byAdding: .day, value: -1, to: selectedDate) else { return [] }
+        let key = Self.dateKey(day, zone: timeZone)
+        return meals.filter { $0.data["date"].stringValue == key && (kind == nil || $0.data["kind"].stringValue == kind) }
+            .sorted { ($0.data["time"].stringValue ?? "") < ($1.data["time"].stringValue ?? "") }
+    }
+    /// "כמו אתמול": the day before's meals (of one kind, or all) logged again on the selected day. Returns how many.
+    func copyDayBefore(kind: String? = nil) async -> Int {
+        var copied = 0
+        for meal in mealsDayBefore(kind: kind) where await copyMeal(meal, to: selectedDate) { copied += 1 }
+        return copied
+    }
     /// Copies a meal to another day (new item ids, same items and photo).
     func copyMeal(_ source: HealthRow, to date: Date) async -> Bool {
         guard !creatingMeal else { return false }; creatingMeal = true; defer { creatingMeal = false } // a double tap must not log the meal twice

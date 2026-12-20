@@ -185,7 +185,7 @@ export function MealCamera({
       return;
     capturing.current = true;
     const c = document.createElement("canvas"),
-      scale = Math.min(1, 1800 / Math.max(v.videoWidth, v.videoHeight));
+      scale = Math.min(1, 1400 / Math.max(v.videoWidth, v.videoHeight));
     c.width = v.videoWidth * scale;
     c.height = v.videoHeight * scale;
     c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
