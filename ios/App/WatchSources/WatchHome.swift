@@ -414,7 +414,7 @@ private struct WatchWorkoutsPage: View {
         return parts.joined(separator: " · ")
     }
     private static func parse(_ key: String) -> Date? {
-        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"; return f.date(from: key)
+        FormatterCache.posix("yyyy-MM-dd").date(from: key)
     }
 }
 

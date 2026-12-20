@@ -11,12 +11,10 @@ enum DateParsing {
     /// Calendar day strings (yyyy-MM-dd) are interpreted in the given zone.
     static func day(_ s: String?, zone: TimeZone) -> Date? {
         guard let s else { return nil }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: String(s.prefix(10)))
+        return FormatterCache.posix("yyyy-MM-dd", zone: zone).date(from: String(s.prefix(10)))
     }
     static func dayString(_ d: Date, zone: TimeZone) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: d)
+        FormatterCache.posix("yyyy-MM-dd", zone: zone).string(from: d)
     }
 }
 

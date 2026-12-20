@@ -1046,8 +1046,7 @@ final class AppStore: ObservableObject {
     /// AI is for adults only; the web app derives this from the profile's birth date.
     var aiEligible: Bool {
         guard let birth = profile["birthDate"].stringValue else { return false }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = timeZone; f.dateFormat = "yyyy-MM-dd"
-        guard let date = f.date(from: birth) else { return false }
+        guard let date = FormatterCache.posix("yyyy-MM-dd", zone: timeZone).date(from: birth) else { return false }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = timeZone
         return (calendar.dateComponents([.year], from: date, to: Date()).year ?? 0) >= 18
     }
@@ -1252,7 +1251,7 @@ final class AppStore: ObservableObject {
         return .failed("")
     }
     static func timeKey(_ date: Date, zone: TimeZone) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "HH:mm"; return f.string(from: date)
+        FormatterCache.posix("HH:mm", zone: zone).string(from: date)
     }
     static func mealKind(forTime time: String) -> String {
         let hour = Int(time.prefix(2)) ?? 12

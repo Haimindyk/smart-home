@@ -10,7 +10,9 @@ final class HomeStore: ObservableObject {
     @Published var openHealthRequested = false
     @Published var attachments: [HAttachment] = []
     @Published var sections: [HSection] = []
-    @Published var tasks: [HTask] = []
+    @Published var tasks: [HTask] = [] { didSet { tasksBySection = Dictionary(grouping: tasks, by: \.sectionID).mapValues { $0.sorted { $0.position < $1.position } } } }
+    /// `tasks` grouped and sorted once per change (rows ask for their category's tasks on every render).
+    private var tasksBySection: [String: [HTask]] = [:]
     @Published var chores: [HChore] = []
     @Published var events: [HEvent] = []
     @Published var members: [HMember] = []
@@ -55,13 +57,21 @@ final class HomeStore: ObservableObject {
     }
     var currentSection: HSection? { sections.first { $0.id == selectedSectionID } ?? sections.first }
     func member(_ id: String?) -> HMember? { id.flatMap { id in members.first { $0.id == id } } }
-    func tasks(in section: String) -> [HTask] { tasks.filter { $0.sectionID == section }.sorted { $0.position < $1.position } }
+    func tasks(in section: String) -> [HTask] { tasksBySection[section] ?? [] }
     func chores(in section: String) -> [HChore] { chores.filter { $0.sectionID == section }.sorted { ($0.nextDue ?? .distantFuture) < ($1.nextDue ?? .distantFuture) } }
 
     // MARK: Loading
     /// Background refresh: only against the real backend, and never while a write is in flight (it would flicker optimistic rows).
     private static let loadFailedMessage = "לא הצלחנו לטעון את נתוני הבית. אפשר למשוך לרענון."
-    func refreshIfLive() async { guard app?.backend != nil, !loading else { return }; await refresh() }
+    func refreshIfLive() async {
+        guard app?.backend != nil else { return }
+        // A load already running read the server before this change: read again when it ends instead of dropping it.
+        if loading { refreshAgain = true; return }
+        await refresh()
+    }
+    private var refreshAgain = false
+    /// Admin status does not change while signed in: asked once per session.
+    private var adminChecked = false
     /// `userInitiated`: the person pulled to refresh, so a failure is always reported. Automatic refreshes (realtime,
     /// polling, coming back to the app) retry once and stay quiet while household data is already on screen.
     func refresh(userInitiated: Bool = false) async {
@@ -70,8 +80,15 @@ final class HomeStore: ObservableObject {
         guard let backend = app.backend else { return }
         if sections.isEmpty, tasks.isEmpty { loadSnapshot(owner: owner) }   // open with the last known data, even offline
         await flushPendingWrites()                                          // queued changes go out before the fresh read
-        revision += 1; let request = revision; loading = true
+        revision += 1; let request = revision; loading = true; refreshAgain = false
         defer { if request == revision { loading = false } }
+        await load(request: request, owner: owner, backend: backend, app: app, userInitiated: userInitiated)
+        if refreshAgain, request == revision, app.session?.owner == owner {
+            refreshAgain = false; loading = false
+            await refresh()
+        }
+    }
+    private func load(request: Int, owner: String, backend: Backend, app: AppStore, userInitiated: Bool) async {
         do {
             async let s = backend.householdRows(table: "sections", owner: owner, order: "position.asc")
             async let t = backend.householdRows(table: "tasks", owner: owner, order: "position.asc")
@@ -80,20 +97,26 @@ final class HomeStore: ObservableObject {
             async let m = backend.householdRows(table: "members", owner: owner, columns: "id,display_name,avatar_emoji,color,avatar_photo_url", order: "display_name.asc")
             async let sg = backend.householdRows(table: "ai_suggestions", owner: owner, filters: [.init(name: "status", value: "eq.open")], order: "created_at.desc", limit: 20, singlePage: true)
             async let pn = backend.householdRows(table: "ai_private_messages", owner: owner, filters: [.init(name: "member_id", value: "eq.\(app.session?.member ?? "")"), .init(name: "read_at", value: "is.null")], order: "created_at.desc", limit: 20, singlePage: true)
-            let result = try await (s, t, c, e, m)
-            let assistant = (try? await (sg, pn)) ?? ([], [])
-            await loadRecentComments()     // counts and unread marks; quiet on failure
-            let files = (try? await backend.householdRows(table: "attachments", owner: owner, order: "created_at.asc")) ?? []
+            // Everything at once: the secondary reads are quiet on failure and do not hold up the main ones.
+            async let f = backend.householdRows(table: "attachments", owner: owner, order: "created_at.asc")
             async let boardRows = backend.householdRows(table: "boards", owner: owner, columns: "id,personal_member_id")
             async let boardMemberRows = backend.householdRows(table: "board_members", owner: owner, columns: "board_id,member_id")
+            async let comments: Void = loadRecentComments()     // counts and unread marks; quiet on failure
+            let checkAdmin = !adminChecked
+            async let admin: Bool? = checkAdmin ? (try? await backend.isAppAdmin(owner: owner)) : nil
+            let result = try await (s, t, c, e, m)
+            let assistant = (try? await (sg, pn)) ?? ([], [])
+            let files = (try? await f) ?? []
             let boardsLoaded = try? await (boardRows, boardMemberRows)
+            _ = await comments
+            let isAdminNow = await admin
             guard request == revision, app.session?.owner == owner else { return }
             snapshotFile.save(HouseholdSnapshot(owner: owner, sections: result.0, tasks: result.1, chores: result.2, events: result.3, members: result.4))
             sections = result.0.compactMap(HSection.init).sorted { $0.position < $1.position }
             tasks = result.1.compactMap(HTask.init); chores = result.2.compactMap(HChore.init)
             events = result.3.compactMap(HEvent.init); members = result.4.compactMap(HMember.init)
             if let boardsLoaded { boards = boardsLoaded.0.compactMap { HBoard($0, members: boardsLoaded.1) } }
-            if let admin = try? await backend.isAppAdmin(owner: owner), request == revision { isAdmin = admin }
+            if let isAdminNow { isAdmin = isAdminNow; adminChecked = true }
             suggestions = assistant.0.compactMap(HSuggestion.init); notes = assistant.1.compactMap(HPrivateNote.init); attachments = files.compactMap(HAttachment.init)
             if selectedSectionID == nil || !sections.contains(where: { $0.id == selectedSectionID }) { selectedSectionID = sections.first?.id }
             // A successful load makes an earlier load error obsolete.
@@ -112,7 +135,7 @@ final class HomeStore: ObservableObject {
                     retryingQuietly = true
                     try? await Task.sleep(for: .seconds(3))
                     retryingQuietly = false
-                    if request == revision, app.session?.owner == owner { await refresh() }
+                    if request == revision, app.session?.owner == owner { loading = false; await refresh() }
                 }
                 return
             }
@@ -121,7 +144,7 @@ final class HomeStore: ObservableObject {
     }
     private var retryingQuietly = false
     func reset() {
-        revision += 1; isAdmin = false; lastDeleted = nil; notice = nil; shoppingHistory = [:]; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
+        revision += 1; isAdmin = false; adminChecked = false; refreshAgain = false; lastDeleted = nil; notice = nil; shoppingHistory = [:]; sections = []; tasks = []; chores = []; events = []; members = []; suggestions = []; notes = []; recentComments = []; blocked = []; selectedSectionID = nil; error = nil
         stopRealtime(); realtime = nil; reminders = [:]; eventReminders = [:]
         snapshotFile.remove()   // household data does not stay on the phone after signing out
     }
@@ -141,11 +164,40 @@ final class HomeStore: ObservableObject {
             realtime = HouseholdRealtime(root: backend.realtimeRoot, publicKey: backend.realtimePublicKey,
                                          tables: ["sections", "tasks", "chores", "chore_completions", "family_events", "attachments", "members", "task_comments", "task_reminders"],
                                          token: { await backend.accessToken(owner: owner) },
-                                         onChange: { [weak self] in Task { @MainActor in self?.liveChanges += 1; await self?.refreshIfLive() } })
+                                         onChange: { [weak self] changes in Task { @MainActor in await self?.applyLive(changes) } })
         }
         realtime?.start()
     }
     func stopRealtime() { realtime?.stop() }
+    /// Applies what changed instead of reading the whole household again. Rows in tables kept elsewhere reload only
+    /// their own part; a batch the channel could not describe (nil) falls back to a full read.
+    private func applyLive(_ changes: [RealtimeChange]?) async {
+        liveChanges += 1
+        guard let changes, !loading else { await refreshIfLive(); return }
+        let tables = Set(changes.map(\.table))
+        func of(_ table: String) -> [RealtimeChange] { changes.filter { $0.table == table } }
+        if tables.contains("sections") {
+            sections = RealtimeDelta.apply(of("sections"), to: sections, id: \.id, make: HSection.init).sorted { $0.position < $1.position }
+            if selectedSectionID == nil || !sections.contains(where: { $0.id == selectedSectionID }) { selectedSectionID = sections.first?.id }
+        }
+        // A new due date re-arms the reminders on the server: reload mine only then.
+        let dueMoved = of("tasks").contains { change in
+            guard change.kind == .update, let old = tasks.first(where: { $0.id == change.id }) else { return false }
+            return old.dueAt != DateParsing.timestamp(change.record?["due_at"].stringValue)
+        }
+        if tables.contains("tasks") { tasks = RealtimeDelta.apply(of("tasks"), to: tasks, id: \.id, make: HTask.init) }
+        if tables.contains("chores") { chores = RealtimeDelta.apply(of("chores"), to: chores, id: \.id, make: HChore.init) }
+        if tables.contains("family_events") { events = RealtimeDelta.apply(of("family_events"), to: events, id: \.id, make: HEvent.init) }
+        if tables.contains("members") { members = RealtimeDelta.apply(of("members"), to: members, id: \.id, make: HMember.init) }
+        if tables.contains("attachments") { attachments = RealtimeDelta.apply(of("attachments"), to: attachments, id: \.id, make: HAttachment.init) }
+        if tables.contains("shopping_aisles") { await loadAisles() }
+        if tables.contains("chore_completions"), let app, let owner = app.session?.owner, let backend = app.backend,
+           let rows = try? await backend.householdRows(table: "chores", owner: owner, order: "next_due_at.asc"), app.session?.owner == owner {
+            chores = rows.compactMap(HChore.init)
+        }
+        if tables.contains("task_comments") { await loadRecentComments() }
+        if tables.contains("task_reminders") || dueMoved { await loadReminders() }
+    }
 
     // MARK: Offline queue
     enum WriteResult { case applied, queued, failed }

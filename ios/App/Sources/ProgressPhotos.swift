@@ -261,7 +261,7 @@ struct ProgressPhotosScreen: View {
         return weight(near: photo.date).map { "\(day) · \($0.formatted(.number.precision(.fractionLength(0...1)))) ק״ג" } ?? day
     }
     private func weight(near date: Date) -> Double? {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"
+        let f = FormatterCache.posix("yyyy-MM-dd")
         let logs = store.weightLogs.compactMap { row -> (Date, Double)? in
             guard let d = row.data["date"].stringValue.flatMap({ f.date(from: String($0.prefix(10))) }), let kg = row.data["weight"].doubleValue else { return nil }
             return (d, kg)

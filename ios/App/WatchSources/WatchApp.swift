@@ -361,8 +361,7 @@ final class WatchModel: ObservableObject {
     // MARK: Helpers
 
     static func dateKey(_ date: Date, zone: TimeZone) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        FormatterCache.posix("yyyy-MM-dd", zone: zone).string(from: date)
     }
     private static let fractional: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
     private static let plain = ISO8601DateFormatter()

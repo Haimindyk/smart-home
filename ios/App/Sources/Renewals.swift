@@ -239,14 +239,11 @@ struct RenewalSheet: View {
 }
 
 extension HomeStore {
-    /// The day after this period: the same day of the month, `repeat_months` later (in the local calendar, so an
-    /// all-day date stays at midnight). Nil for a one-time item.
+    /// The same day of the month, `repeat_months` later (month-end dates stay at month end). Nil for a one-time item.
     func nextRenewal(_ task: HTask) -> Date? {
         guard let months = task.repeatMonths, let due = task.dueAt else { return nil }
-        var next = Calendar.current.date(byAdding: .month, value: months, to: due) ?? due
-        // A date long past (renewed late): move on until the next one is still ahead.
-        while next < Calendar.current.startOfDay(for: Date()) { next = Calendar.current.date(byAdding: .month, value: months, to: next) ?? next.addingTimeInterval(86_400 * 30) }
-        return next
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = timeZone
+        return Renewal.next(after: due, months: months, calendar: calendar)
     }
     /// "חידשתי": a recurring item moves to its next date (its reminders follow); a one-time one is marked done.
     func renew(_ task: HTask) async {

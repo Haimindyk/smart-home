@@ -13,8 +13,7 @@ struct ProgressScreen: View {
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = store.timeZone; return c }
     private func parse(_ key: String?) -> Date? {
         guard let key else { return nil }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = store.timeZone; f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: key)
+        return FormatterCache.posix("yyyy-MM-dd", zone: store.timeZone).date(from: key)
     }
     private var weights: [(date: Date, kg: Double)] {
         store.weightLogs.compactMap { row in

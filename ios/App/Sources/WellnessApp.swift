@@ -18,9 +18,12 @@ struct WellnessApp: App {
                 // Widgets show what the app last saw; ticks made on a widget or a notification are sent from here.
                 .onReceive(home.objectWillChange.merge(with: store.objectWillChange).debounce(for: .seconds(1), scheduler: RunLoop.main)) { _ in
                     WidgetBridge.publish()
-                    HealthReminders.reschedule(store: store)
                     PhoneConnectivity.shared.publishHousehold(home: home, store: store)
                     Task { await WidgetBridge.drainInbox() }
+                }
+                // Meal and weigh-in reminders depend on health data only, not on every household change.
+                .onReceive(store.objectWillChange.debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
+                    HealthReminders.reschedule(store: store)
                 }
                 .onChange(of: store.phase) { _, phase in if phase != .signedIn { home.reset() } }
                 .environment(\.layoutDirection, .rightToLeft)

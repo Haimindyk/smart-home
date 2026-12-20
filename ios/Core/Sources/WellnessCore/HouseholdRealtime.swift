@@ -38,6 +38,23 @@ public enum RealtimeProtocol {
 
     public enum Incoming: Equatable { case change, joined, rejected, closed, other }
 
+    /// The changed row a `postgres_changes` message carries (nil when it carries none the app can use).
+    public static func change(_ message: JSONValue) -> RealtimeChange? {
+        let data = message["payload"]["data"]
+        guard let table = data["table"].stringValue, let type = data["type"].stringValue else { return nil }
+        let kind: RealtimeChange.Kind
+        switch type.uppercased() {
+        case "INSERT": kind = .insert
+        case "UPDATE": kind = .update
+        case "DELETE": kind = .delete
+        default: return nil
+        }
+        let record = data["record"].objectValue.map(JSONValue.object)
+        let old = data["old_record"].objectValue.map(JSONValue.object)
+        guard (kind == .delete ? old : record)?["id"].stringValue != nil else { return nil }
+        return RealtimeChange(table: table, kind: kind, record: record, oldRecord: old)
+    }
+
     public static func classify(_ message: JSONValue) -> Incoming {
         let event = message["event"].stringValue ?? ""
         switch event {
@@ -53,18 +70,52 @@ public enum RealtimeProtocol {
     }
 }
 
+/// One row change from the realtime channel.
+public struct RealtimeChange: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case insert, update, delete }
+    public let table: String; public let kind: Kind; public let record: JSONValue?; public let oldRecord: JSONValue?
+    public init(table: String, kind: Kind, record: JSONValue?, oldRecord: JSONValue?) {
+        self.table = table; self.kind = kind; self.record = record; self.oldRecord = oldRecord
+    }
+    public var id: String? { (kind == .delete ? oldRecord : record)?["id"].stringValue }
+    /// Gone for the app: deleted, or soft-deleted (`deleted_at` set).
+    public var removes: Bool {
+        if kind == .delete { return true }
+        if let deleted = record?["deleted_at"], deleted != .null { return true }
+        return false
+    }
+}
+
+/// Upserts and removals by id, in the order the changes arrived (the last change to a row wins).
+public enum RealtimeDelta {
+    public static func apply<T>(_ changes: [RealtimeChange], to list: [T], id: (T) -> String, make: (JSONValue) -> T?) -> [T] {
+        var result = list
+        for change in changes {
+            guard let key = change.id else { continue }
+            let index = result.firstIndex { id($0) == key }
+            if change.removes { if let index { result.remove(at: index) }; continue }
+            guard let record = change.record, let item = make(record) else { continue }
+            if let index { result[index] = item } else { result.append(item) }
+        }
+        return result
+    }
+}
+
 /// Keeps one realtime channel open and calls `onChange` (debounced) whenever another device changes household data.
+/// The changes that arrived are passed along; nil means "something may have been missed, read everything again"
+/// (after (re)joining, or a message without a usable row).
 /// Reconnects with backoff after drops; the caller refreshes from the server on change, so a missed event only delays.
 public final class HouseholdRealtime: @unchecked Sendable {
     private let url: URL
     private let tables: [String]
-    private let onChange: @Sendable () -> Void
+    private let onChange: @Sendable ([RealtimeChange]?) -> Void
     private let tokenProvider: @Sendable () async -> String?
     private let lock = NSLock()
     private var task: URLSessionWebSocketTask?
     private var heartbeat: Task<Void, Never>?
     private var reconnect: Task<Void, Never>?
     private var debounce: Task<Void, Never>?
+    private var batch: [RealtimeChange]? = []
     private var ref = 0
     private var failures = 0
     private var stopped = true
@@ -72,7 +123,7 @@ public final class HouseholdRealtime: @unchecked Sendable {
     private let session = URLSession(configuration: .ephemeral)
 
     /// `token` returns the current session's access token (nil when signed out); it is asked on every (re)connect.
-    public init?(root: URL, publicKey: String, tables: [String], token: @escaping @Sendable () async -> String?, onChange: @escaping @Sendable () -> Void) {
+    public init?(root: URL, publicKey: String, tables: [String], token: @escaping @Sendable () async -> String?, onChange: @escaping @Sendable ([RealtimeChange]?) -> Void) {
         guard let url = RealtimeProtocol.socketURL(root: root, publicKey: publicKey) else { return nil }
         self.url = url; self.tables = tables; self.tokenProvider = token; self.onChange = onChange
     }
@@ -172,19 +223,24 @@ public final class HouseholdRealtime: @unchecked Sendable {
         switch RealtimeProtocol.classify(message) {
         case .joined:
             lock.lock(); joined = true; failures = 0; lock.unlock()
-            changed()   // catch up on anything missed while connecting
-        case .change: changed()
+            changed(nil)   // catch up on anything missed while connecting
+        case .change: changed(RealtimeProtocol.change(message))
         case .rejected, .closed: dropped(socket)
         case .other: break
         }
     }
 
-    private func changed() {
+    /// Collects changes for a moment and hands them over together. A nil change turns the batch into a full reload.
+    private func changed(_ change: RealtimeChange?) {
         lock.lock()
+        if let change { batch?.append(change) } else { batch = nil }
         debounce?.cancel()
-        debounce = Task { [onChange] in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            if !Task.isCancelled { onChange() }
+        // Short pause: several rows written together (a reorder, a list added at once) arrive as one batch.
+        debounce = Task { [weak self, onChange] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.lock.lock(); let ready = self.batch; self.batch = []; self.lock.unlock()
+            if ready?.isEmpty != true { onChange(ready) }
         }
         lock.unlock()
     }

@@ -70,6 +70,34 @@ final class HouseholdQueueTests: XCTestCase {
 }
 
 final class RealtimeProtocolTests: XCTestCase {
+    private func message(_ type: String, record: [String: JSONValue]?, old: [String: JSONValue]? = nil) -> JSONValue {
+        var data: [String: JSONValue] = ["table": .string("tasks"), "type": .string(type), "schema": .string("public")]
+        if let record { data["record"] = .object(record) }
+        if let old { data["old_record"] = .object(old) }
+        return .object(["event": .string("postgres_changes"), "payload": .object(["data": .object(data)])])
+    }
+    func testChangeCarriesTheRow() {
+        let insert = RealtimeProtocol.change(message("INSERT", record: ["id": .string("a"), "title": .string("חלב")]))
+        XCTAssertEqual(insert?.kind, .insert); XCTAssertEqual(insert?.id, "a"); XCTAssertEqual(insert?.removes, false)
+        let delete = RealtimeProtocol.change(message("DELETE", record: nil, old: ["id": .string("b")]))
+        XCTAssertEqual(delete?.id, "b"); XCTAssertEqual(delete?.removes, true)
+        let soft = RealtimeProtocol.change(message("UPDATE", record: ["id": .string("c"), "deleted_at": .string("2026-12-20T10:00:00Z")]))
+        XCTAssertEqual(soft?.removes, true)
+        XCTAssertNil(RealtimeProtocol.change(message("UPDATE", record: ["title": .string("no id")])))
+    }
+    func testDeltaUpsertsAndRemovesInOrder() {
+        let rows: [JSONValue] = [.object(["id": .string("a"), "v": .number(1)]), .object(["id": .string("b"), "v": .number(1)])]
+        let changes = [
+            RealtimeChange(table: "tasks", kind: .update, record: .object(["id": .string("a"), "v": .number(2)]), oldRecord: nil),
+            RealtimeChange(table: "tasks", kind: .delete, record: nil, oldRecord: .object(["id": .string("b")])),
+            RealtimeChange(table: "tasks", kind: .insert, record: .object(["id": .string("c"), "v": .number(1)]), oldRecord: nil),
+            RealtimeChange(table: "tasks", kind: .update, record: .object(["id": .string("c"), "v": .number(5)]), oldRecord: nil),
+        ]
+        let result = RealtimeDelta.apply(changes, to: rows, id: { $0["id"].stringValue ?? "" }, make: { $0 })
+        XCTAssertEqual(result.map { $0["id"].stringValue }, ["a", "c"])
+        XCTAssertEqual(result.map { $0["v"].doubleValue }, [2, 5])
+    }
+
     func testSocketURLUsesTheRealtimeEndpoint() {
         let url = RealtimeProtocol.socketURL(root: URL(string: "https://abc.supabase.co")!, publicKey: "sb_publishable_x")
         XCTAssertEqual(url?.absoluteString, "wss://abc.supabase.co/realtime/v1/websocket?apikey=sb_publishable_x&vsn=1.0.0")
