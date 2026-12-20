@@ -67,7 +67,14 @@ enum WidgetBridge {
                 let amount = item.quantity.map { "×" + $0.formatted() + (item.unit.map { " " + $0 } ?? "") }
                 return WidgetTask(id: item.id, title: item.title, emoji: item.emoji, section: shoppingSection?.name ?? "", due: nil, detail: amount)
             },
-            shoppingCount: toBuy.count))
+            shoppingCount: toBuy.count,
+            shoppingLists: home.displaySections.filter { $0.kind == "shopping" }.prefix(8).map { section in
+                let open = home.tasks(in: section.id).filter { !$0.isCompleted && $0.parentID == nil && !$0.isNote && !waiting.contains($0.id) }
+                return WidgetShoppingList(id: section.id, name: section.name, items: open.prefix(12).map { item in
+                    let amount = item.quantity.map { "×" + $0.formatted() + (item.unit.map { " " + $0 } ?? "") }
+                    return WidgetTask(id: item.id, title: item.title, emoji: item.emoji, section: section.name, due: nil, detail: amount)
+                }, count: open.count)
+            }))
     }
 
     // MARK: Ticks from outside the app

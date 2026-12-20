@@ -316,3 +316,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261220090000','renewals',array['Applied from reviewed Git merge; see repository migration 20261220090000_renewals.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261221090000') as aisles_gifts_guests_applied \gset
+\if :aisles_gifts_guests_applied
+\echo 'Shared aisles, gift ideas and guest links already applied.'
+\else
+\ir ../supabase/migrations/20261221090000_shared_aisles_gifts_guest_links.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261221090000','shared_aisles_gifts_guest_links',array['Applied from reviewed Git merge; see repository migration 20261221090000_shared_aisles_gifts_guest_links.sql']);
+\endif

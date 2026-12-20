@@ -2,13 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useIdentity } from "@/lib/identity";
-import { CalendarPlus, Plus } from "lucide-react";
+import { CalendarPlus, Gift, Plus } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
 import { useHealthText } from "@/lib/health/i18n";
 import { useT, useLocaleStore } from "@/lib/i18n/store";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { EventDialog } from "@/components/calendar/event-dialog";
+import { GiftsDialog } from "@/components/gifts/gifts-dialog";
 import { useEventReminders } from "@/lib/reminders/event-store";
 import { SubscribeCalendarDialog } from "@/components/calendar/subscribe-calendar-dialog";
 import { nextOccurrence, dateKey, spanDays } from "@/lib/calendar/occurrences";
@@ -37,6 +38,7 @@ export function CalendarView() {
     if (actingMemberId) void loadEventReminders(actingMemberId);
   }, [actingMemberId, loadEventReminders]);
   const chores = useAppStore((s) => s.chores);
+  const [giftsOpen, setGiftsOpen] = useState(false);
   const locale = useLocaleStore((s) => s.locale);
   const t = useT();
   const h = useHealthText();
@@ -220,6 +222,9 @@ export function CalendarView() {
             <Plus className="size-4" />
             {t("addEvent")}
           </Button>
+          <Button variant="outline" size="icon" aria-label={t("gifts")} title={t("gifts")} onClick={() => setGiftsOpen(true)}>
+            <Gift className="size-4" />
+          </Button>
           <Button variant="outline" className="gap-2" onClick={() => setSubscribeDialogOpen(true)}>
             <CalendarPlus className="size-4" />
             {t("subscribeCalendar")}
@@ -279,6 +284,7 @@ export function CalendarView() {
 
       <EventDialog open={dialogOpen} onOpenChange={setDialogOpen} event={editingEvent} defaultDate={selectedDate} />
       <SubscribeCalendarDialog open={subscribeDialogOpen} onOpenChange={setSubscribeDialogOpen} />
+      <GiftsDialog open={giftsOpen} onOpenChange={setGiftsOpen} />
     </div>
   );
 }

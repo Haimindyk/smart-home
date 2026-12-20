@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 import WellnessCore
 
 @main
@@ -10,7 +11,18 @@ struct WellnessWatchApp: App {
                 .environmentObject(model)
                 .environment(\.layoutDirection, .rightToLeft)
                 .environment(\.locale, Locale(identifier: "he_IL"))
+                .onAppear { Self.scheduleRefresh() }
         }
+        // Keeps the watch face complications current while the app is closed (watchOS decides the exact time).
+        .backgroundTask(.appRefresh("glance")) {
+            await model.refresh()
+            await model.publishGlance()
+            await Self.scheduleRefresh()
+        }
+    }
+
+    @MainActor static func scheduleRefresh() {
+        WKApplication.shared().scheduleBackgroundRefresh(withPreferredDate: Date().addingTimeInterval(30 * 60), userInfo: nil) { _ in }
     }
 }
 
@@ -115,6 +127,7 @@ final class WatchModel: ObservableObject {
     private func endSession() {
         demo = false; session = nil; summary = nil; household = nil; taskRows = []; plans = []; sessions = []; ticked = []; added = []; pendingWater = 0; error = nil
         try? FileManager.default.removeItem(at: cacheURL)
+        WatchGlanceStore.save(.signedOut)
         phase = .signedOut
     }
     /// The server no longer accepts this sign-in (signed out elsewhere, or the admin disconnected it).
@@ -142,7 +155,7 @@ final class WatchModel: ObservableObject {
             let since = Self.dateKey(Date().addingTimeInterval(-21 * 86_400), zone: zone)
             async let sections = backend.householdRows(table: "sections", owner: owner, columns: "id,name,emoji,kind,position", order: "position.asc")
             async let tasks = backend.householdRows(table: "tasks", owner: owner,
-                columns: "id,section_id,title,emoji,due_at,quantity,unit,is_completed,position,assignee_member_id,assignee_member_ids",
+                columns: "id,section_id,title,emoji,due_at,quantity,unit,is_completed,completed_at,position,assignee_member_id,assignee_member_ids",
                 filters: [.init(name: "parent_task_id", value: "is.null"), .init(name: "is_note", value: "is.false")], order: "position.asc")
             async let meals = backend.rows(table: "meals", owner: owner, extra: [.init(name: "data->>date", value: "eq.\(today)")])
             async let water = backend.rows(table: "water_logs", owner: owner, extra: [.init(name: "data->>date", value: "eq.\(today)")])
@@ -187,12 +200,12 @@ final class WatchModel: ObservableObject {
     func tick(_ item: WatchHousehold.Item) {
         ticked.insert(item.id); feedback += 1
         if demo { return }
-        Task { if await !setDone(item.id, true) { ticked.remove(item.id) } }
+        Task { if await !setDone(item.id, true) { ticked.remove(item.id) }; publishGlance() }
     }
     func undoTick(_ item: WatchHousehold.Item) {
         ticked.remove(item.id)
         if demo { return }
-        Task { if await !setDone(item.id, false) { ticked.insert(item.id) } }
+        Task { if await !setDone(item.id, false) { ticked.insert(item.id) }; publishGlance() }
     }
     private func setDone(_ id: String, _ done: Bool) async -> Bool {
         guard let backend, let session else { return false }
@@ -252,6 +265,7 @@ final class WatchModel: ObservableObject {
                 _ = try await backend.save(table: "water_logs", owner: session.owner, payload: .object(["date": .string(date), "amount": .number(Double(ml))]))
                 if var s = summary, s.date == date { s.waterML += Double(ml); s.updatedAt = Date(); summary = s }
                 pendingWater = max(0, pendingWater - ml)
+                publishGlance()
             } catch { pendingWater = max(0, pendingWater - ml); handle(error, message: "לא הצלחנו לשמור את המים.") }
         }
     }
@@ -341,8 +355,20 @@ final class WatchModel: ObservableObject {
         }
         let recent = workouts.sorted { ($0.data["startedAt"].stringValue ?? $0.data["date"].stringValue ?? "") > ($1.data["startedAt"].stringValue ?? $1.data["date"].stringValue ?? "") }
             .prefix(8).map(workout)
+        // Bought before and not on the list now, most recent first: one tap on the watch adds it back.
+        var suggestions: [String: [String]] = [:]
+        for section in lists where section.kind == "shopping" {
+            let rows = tasks.filter { $0["section_id"].stringValue == section.id }
+            let open = Set(rows.filter { $0["is_completed"].boolValue != true }.compactMap { $0["title"].stringValue.map(fold) })
+            var seen = Set<String>()
+            suggestions[section.id] = rows.filter { $0["is_completed"].boolValue == true }
+                .sorted { ($0["completed_at"].stringValue ?? "") > ($1["completed_at"].stringValue ?? "") }
+                .compactMap { $0["title"].stringValue }
+                .filter { !open.contains(fold($0)) && seen.insert(fold($0)).inserted }
+                .prefix(8).map { String($0.prefix(80)) }
+        }
         return WatchHousehold(sections: orderedLists, items: items, meals: Array(mealItems), protein: nutrientTotal(meals: meals, nutrient: "protein"),
-                              proteinTarget: goal?.data["protein"].doubleValue, workouts: Array(recent), updatedAt: Date())
+                              proteinTarget: goal?.data["protein"].doubleValue, workouts: Array(recent), updatedAt: Date(), suggestions: suggestions)
     }
     private static func mealName(_ meal: HealthRow) -> String {
         let name = meal.data["name"].stringValue ?? ""
@@ -361,8 +387,7 @@ final class WatchModel: ObservableObject {
     // MARK: Helpers
 
     static func dateKey(_ date: Date, zone: TimeZone) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        FormatterCache.posix("yyyy-MM-dd", zone: zone).string(from: date)
     }
     private static let fractional: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f }()
     private static let plain = ISO8601DateFormatter()
@@ -381,6 +406,17 @@ final class WatchModel: ObservableObject {
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: cacheURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        publishGlance()
+    }
+    /// What the watch face complications show (kcal left, items to buy, tasks due today).
+    func publishGlance() {
+        guard !demo, session != nil else { return }
+        let shopping = household?.sections.filter { $0.kind == "shopping" }.reduce(0) { $0 + openItems(in: $1.id).count } ?? 0
+        let s = summary
+        WatchGlanceStore.save(WatchGlance(signedIn: true, date: s?.date ?? Self.dateKey(Date(), zone: timeZone),
+                                          kcalConsumed: s?.kcalConsumed ?? 0, kcalTarget: s?.kcalTarget,
+                                          waterML: s?.waterML ?? 0, waterTarget: s?.waterTarget ?? 0,
+                                          shoppingCount: shopping, tasksToday: dueToday().count, updatedAt: Date()))
     }
     private func loadCache(owner: String) {
         guard let data = try? Data(contentsOf: cacheURL), let cache = try? JSONDecoder().decode(Cache.self, from: data), cache.owner == owner else { return }

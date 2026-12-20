@@ -47,7 +47,7 @@ export async function prepareImage(file: File): Promise<Blob> {
     await image.decode();
     const scale = Math.min(
       1,
-      1800 / Math.max(image.naturalWidth, image.naturalHeight),
+      1400 / Math.max(image.naturalWidth, image.naturalHeight),
     );
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(image.naturalWidth * scale);

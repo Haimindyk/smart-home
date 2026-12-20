@@ -54,7 +54,7 @@ public actor Backend {
         config.urlCache = nil; config.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.network = network ?? URLSession(configuration: config)
     }
-    private func raw(_ path: String, method: String = "GET", token: String? = nil, body: JSONValue? = nil, query: [URLQueryItem] = [], binary: (Data, String)? = nil) async throws -> (Data, Int) {
+    private func raw(_ path: String, method: String = "GET", token: String? = nil, body: JSONValue? = nil, query: [URLQueryItem] = [], binary: (Data, String)? = nil, prefer: String = "return=representation") async throws -> (Data, Int) {
         var parts = URLComponents(url: root, resolvingAgainstBaseURL: false)!
         parts.path = path; parts.queryItems = query.isEmpty ? nil : query; parts.fragment = nil
         guard let url = parts.url else { throw BackendError.configuration }
@@ -62,7 +62,7 @@ public actor Backend {
         // Edge functions that call the AI provider (meal photos, coach, plans) routinely take 30-60 s.
         req.timeoutInterval = path.hasPrefix("/functions/v1/") ? 120 : 20
         req.setValue(key, forHTTPHeaderField: "apikey"); req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("return=representation", forHTTPHeaderField: "Prefer")
+        req.setValue(prefer, forHTTPHeaderField: "Prefer")
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         else if key.split(separator: ".").count == 3 { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         if let body { req.httpBody = try JSONEncoder().encode(body) }
@@ -188,22 +188,22 @@ public actor Backend {
               let exp = claims["exp"].doubleValue else { return nil }
         return Date(timeIntervalSince1970: exp).timeIntervalSince(now)
     }
-    private func authorized(_ path: String, method: String = "GET", expectedOwner: String, body: JSONValue? = nil, query: [URLQueryItem] = [], binary: (Data, String)? = nil) async throws -> (Data, Int) {
+    private func authorized(_ path: String, method: String = "GET", expectedOwner: String, body: JSONValue? = nil, query: [URLQueryItem] = [], binary: (Data, String)? = nil, prefer: String = "return=representation") async throws -> (Data, Int) {
         guard var session = current, session.owner == expectedOwner else { throw BackendError.sessionRequired }
         // After hours in the background the access token has long expired: renew it first instead of
         // sending a request that is bound to be rejected.
         if let left = Self.secondsToExpiry(session.accessToken), left < 60 { session = try await refreshed(session) }
-        var result = try await raw(path, method: method, token: session.accessToken, body: body, query: query, binary: binary)
+        var result = try await raw(path, method: method, token: session.accessToken, body: body, query: query, binary: binary, prefer: prefer)
         if result.1 == 401 || (result.1 == 403 && path.hasPrefix("/auth/v1/")) {
             session = try await refreshed(session)
-            result = try await raw(path, method: method, token: session.accessToken, body: body, query: query, binary: binary)
+            result = try await raw(path, method: method, token: session.accessToken, body: body, query: query, binary: binary, prefer: prefer)
         }
         guard current?.owner == expectedOwner else { throw BackendError.sessionChanged }
         return result
     }
     // MARK: - Household tables (shared, not owner-scoped: sections, tasks, chores, events, members)
-    public static let householdReadable: Set<String> = ["sections", "tasks", "chores", "chore_completions", "family_events", "members", "activity_log", "barcode_products", "ai_suggestions", "ai_private_messages", "attachments", "boards", "board_members"]
-    public static let householdWritable: Set<String> = ["sections", "tasks", "chores", "family_events", "ai_suggestions", "ai_private_messages", "attachments"]
+    public static let householdReadable: Set<String> = ["sections", "tasks", "chores", "chore_completions", "family_events", "members", "activity_log", "barcode_products", "ai_suggestions", "ai_private_messages", "attachments", "boards", "board_members", "shopping_aisles", "gift_ideas", "guest_links"]
+    public static let householdWritable: Set<String> = ["sections", "tasks", "chores", "family_events", "ai_suggestions", "ai_private_messages", "attachments", "gift_ideas"]
     private static let householdRPCs: Set<String> = ["complete_chore"]
     private static let readRPCs: Set<String> = ["search_barcode_products"]
 
@@ -585,6 +585,33 @@ public actor Backend {
             let (_, created) = try await authorized("/rest/v1/notification_prefs", method: "POST", expectedOwner: owner, body: .object(fields))
             guard (200..<300).contains(created) else { throw BackendError.server(created) }
         }
+    }
+    /// Supermarket mode's learned departments and walking order for one list, shared by the household.
+    public func saveShoppingAisles(sectionID: String, data: JSONValue, memberID: String, owner: String) async throws {
+        guard UUID(uuidString: sectionID) != nil else { throw BackendError.invalidResponse }
+        let body: JSONValue = .object(["section_id": .string(sectionID), "data": data, "updated_by": .string(memberID), "updated_at": .string(ISO8601DateFormatter().string(from: Date()))])
+        let (_, status) = try await authorized("/rest/v1/shopping_aisles", method: "POST", expectedOwner: owner, body: body,
+                                               query: [.init(name: "on_conflict", value: "section_id")], prefer: "resolution=merge-duplicates,return=minimal")
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    public func deleteGiftIdea(id: String, owner: String) async throws {
+        guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/rest/v1/gift_ideas", method: "DELETE", expectedOwner: owner, query: [.init(name: "id", value: "eq.\(id)")])
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
+    }
+    /// A view-only link to one list for someone without an account; returns its secret token.
+    public func createGuestLink(sectionID: String, days: Int, owner: String) async throws -> String {
+        let (data, status) = try await authorized("/rest/v1/rpc/create_guest_link", method: "POST", expectedOwner: owner,
+                                                  body: .object(["p_section": .string(sectionID), "p_days": .number(Double(days))]))
+        guard status == 200 else { throw BackendError.server(status) }
+        guard let token = try json(data).stringValue, token.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { throw BackendError.invalidResponse }
+        return token
+    }
+    public func revokeGuestLink(id: String, owner: String) async throws {
+        guard UUID(uuidString: id) != nil else { throw BackendError.invalidResponse }
+        let (_, status) = try await authorized("/rest/v1/guest_links", method: "PATCH", expectedOwner: owner,
+                                               body: .object(["revoked_at": .string(ISO8601DateFormatter().string(from: Date()))]), query: [.init(name: "id", value: "eq.\(id)")])
+        guard (200..<300).contains(status) else { throw BackendError.server(status) }
     }
     /// Whether the signed-in member is the household admin (admin-only actions such as messages to the whole house).
     public func isAppAdmin(owner: String) async throws -> Bool {

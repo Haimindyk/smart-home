@@ -24,6 +24,14 @@ struct WidgetTask: Codable, Hashable, Identifiable {
     var display: String { [emoji, title].compactMap { $0 }.joined(separator: " ") }
 }
 
+/// One shopping list as the widget shows it (the widget can be set to any of them).
+struct WidgetShoppingList: Codable, Hashable, Identifiable {
+    let id: String
+    var name: String
+    var items: [WidgetTask]
+    var count: Int
+}
+
 struct WidgetSnapshot: Codable, Equatable {
     var signedIn: Bool
     /// The member's open tasks, the most urgent first (overdue and due today, then the rest).
@@ -42,6 +50,15 @@ struct WidgetSnapshot: Codable, Equatable {
     var shoppingListID: String? = nil
     var shopping: [WidgetTask]? = nil
     var shoppingCount: Int? = nil
+    /// Every shopping list, in the home screen's order (for a widget set to a particular list).
+    var shoppingLists: [WidgetShoppingList]? = nil
+
+    /// The list a shopping widget shows: the one it was set to, or the first with something to buy.
+    func shoppingList(id: String?) -> WidgetShoppingList? {
+        if let id, let chosen = shoppingLists?.first(where: { $0.id == id }) { return chosen }
+        if let first = shoppingListID, let list = shoppingLists?.first(where: { $0.id == first }) { return list }
+        return shoppingList.map { WidgetShoppingList(id: shoppingListID ?? "", name: $0, items: shopping ?? [], count: shoppingCount ?? 0) }
+    }
 
     static let signedOut = WidgetSnapshot(signedIn: false, tasks: [], openCount: 0, date: "", kcal: 0, kcalTarget: nil, protein: 0, proteinTarget: nil, updatedAt: .distantPast)
     static let preview = WidgetSnapshot(
@@ -87,6 +104,13 @@ enum WidgetStore {
             if let items = snapshot.shopping, items.contains(where: { $0.id == taskID }) {
                 snapshot.shopping = items.filter { $0.id != taskID }
                 snapshot.shoppingCount = max(0, (snapshot.shoppingCount ?? items.count) - 1); changed = true
+            }
+            if let lists = snapshot.shoppingLists, lists.contains(where: { $0.items.contains { $0.id == taskID } }) {
+                snapshot.shoppingLists = lists.map { list in
+                    guard list.items.contains(where: { $0.id == taskID }) else { return list }
+                    var l = list; l.items.removeAll { $0.id == taskID }; l.count = max(0, l.count - 1); return l
+                }
+                changed = true
             }
             if changed { write(snapshot) }
         }

@@ -126,13 +126,49 @@ struct TasksWidgetView: View {
 
 // MARK: - Shopping
 
+/// A shopping list the widget can be set to (from the lists the app last published).
+struct ShoppingListEntity: AppEntity {
+    let id: String
+    let name: String
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "רשימת קניות" }
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+    static var defaultQuery = ShoppingListQuery()
+}
+struct ShoppingListQuery: EntityQuery {
+    private var all: [ShoppingListEntity] { (WidgetStore.load()?.shoppingLists ?? []).map { ShoppingListEntity(id: $0.id, name: $0.name) } }
+    func entities(for identifiers: [String]) async throws -> [ShoppingListEntity] { all.filter { identifiers.contains($0.id) } }
+    func suggestedEntities() async throws -> [ShoppingListEntity] { all }
+    func defaultResult() async -> ShoppingListEntity? { nil }
+}
+struct ShoppingListIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "רשימת קניות"
+    static var description = IntentDescription("איזו רשימה הווידג׳ט מציג. בלי בחירה: הראשונה שיש בה מה לקנות.")
+    @Parameter(title: "רשימה") var list: ShoppingListEntity?
+    init() {}
+}
+struct ShoppingEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WidgetSnapshot
+    let listID: String?
+}
+struct ShoppingProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> ShoppingEntry { ShoppingEntry(date: Date(), snapshot: .preview, listID: nil) }
+    func snapshot(for configuration: ShoppingListIntent, in context: Context) async -> ShoppingEntry {
+        ShoppingEntry(date: Date(), snapshot: context.isPreview ? .preview : (WidgetStore.load() ?? .signedOut), listID: configuration.list?.id)
+    }
+    func timeline(for configuration: ShoppingListIntent, in context: Context) async -> Timeline<ShoppingEntry> {
+        Timeline(entries: [ShoppingEntry(date: Date(), snapshot: WidgetStore.load() ?? .signedOut, listID: configuration.list?.id)], policy: .never)
+    }
+}
+
 struct ShoppingWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetShared.shoppingKind, provider: SnapshotProvider()) { entry in
-            ShoppingWidgetView(entry: entry)
+        AppIntentConfiguration(kind: WidgetShared.shoppingKind, intent: ShoppingListIntent.self, provider: ShoppingProvider()) { entry in
+            let list = entry.snapshot.shoppingList(id: entry.listID)
+            ShoppingWidgetView(signedIn: entry.snapshot.signedIn, list: list)
                 .environment(\.layoutDirection, .rightToLeft)
                 .containerBackground(.fill.tertiary, for: .widget)
-                .widgetURL(URL(string: entry.snapshot.shoppingListID.map { "khome://shopping/\($0)" } ?? "khome://home"))
+                .widgetURL(URL(string: list.map { $0.id.isEmpty ? "khome://home" : "khome://shopping/\($0.id)" } ?? "khome://home"))
         }
         .configurationDisplayName("רשימת קניות")
         .description("מה צריך לקנות, עם סימון \"נקנה\" ישר מהמסך.")
@@ -141,15 +177,15 @@ struct ShoppingWidget: Widget {
 }
 
 struct ShoppingWidgetView: View {
-    let entry: SnapshotEntry
+    let signedIn: Bool
+    let list: WidgetShoppingList?
     @Environment(\.widgetFamily) private var family
-    private var snapshot: WidgetSnapshot { entry.snapshot }
-    private var items: [WidgetTask] { snapshot.shopping ?? [] }
-    private var count: Int { snapshot.shoppingCount ?? items.count }
-    private var title: String { snapshot.shoppingList ?? "קניות" }
+    private var items: [WidgetTask] { list?.items ?? [] }
+    private var count: Int { list?.count ?? items.count }
+    private var title: String { list?.name ?? "קניות" }
 
     var body: some View {
-        if !snapshot.signedIn { SignedOutView() }
+        if !signedIn { SignedOutView() }
         else {
             switch family {
             case .accessoryInline:

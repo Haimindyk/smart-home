@@ -482,6 +482,81 @@ export type Database = {
         }
         Relationships: []
       }
+      gift_ideas: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          event_id: string | null
+          for_member_id: string | null
+          for_name: string | null
+          id: string
+          notes: string | null
+          price: number | null
+          taken_by: string | null
+          title: string
+          updated_at: string
+          url: string | null
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          event_id?: string | null
+          for_member_id?: string | null
+          for_name?: string | null
+          id?: string
+          notes?: string | null
+          price?: number | null
+          taken_by?: string | null
+          title?: string
+          updated_at?: string
+          url?: string | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          event_id?: string | null
+          for_member_id?: string | null
+          for_name?: string | null
+          id?: string
+          notes?: string | null
+          price?: number | null
+          taken_by?: string | null
+          title?: string
+          updated_at?: string
+          url?: string | null
+        }
+        Relationships: []
+      }
+      guest_links: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          expires_at: string
+          id: string
+          revoked_at: string | null
+          section_id: string
+          token: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          expires_at?: string
+          id?: string
+          revoked_at?: string | null
+          section_id?: string
+          token?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          expires_at?: string
+          id?: string
+          revoked_at?: string | null
+          section_id?: string
+          token?: string
+        }
+        Relationships: []
+      }
       members: {
         Row: {
           avatar_emoji: string | null
@@ -683,6 +758,27 @@ export type Database = {
           },
         ]
       }
+      shopping_aisles: {
+        Row: {
+          data: Json
+          section_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          data?: Json
+          section_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          data?: Json
+          section_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       tasks: {
         Row: {
           assignee_kind: string
@@ -709,6 +805,9 @@ export type Database = {
           position: string
           price: number | null
           priority: number | null
+          provider: string | null
+          location: string | null
+          repeat_months: number | null
           quantity: number | null
           recurrence: Json | null
           section_id: string
@@ -743,6 +842,9 @@ export type Database = {
           position: string
           price?: number | null
           priority?: number | null
+          provider?: string | null
+          location?: string | null
+          repeat_months?: number | null
           quantity?: number | null
           recurrence?: Json | null
           section_id: string
@@ -777,6 +879,9 @@ export type Database = {
           position?: string
           price?: number | null
           priority?: number | null
+          provider?: string | null
+          location?: string | null
+          repeat_months?: number | null
           quantity?: number | null
           recurrence?: Json | null
           section_id?: string
@@ -836,6 +941,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      create_guest_link: {
+        Args: { p_section: string; p_days?: number }
+        Returns: string
+      }
+      guest_list: {
+        Args: { p_token: string }
+        Returns: Json
+      }
       complete_chore: {
         Args: { p_chore_id: string; p_completed_by: string }
         Returns: undefined

@@ -3,16 +3,17 @@ import AVFoundation
 import PhotosUI
 import WellnessCore
 
-/// Resizes and compresses a photo for upload (max edge 1800 px, JPEG up to 5 MB).
+/// Resizes and compresses a photo for upload (max edge 1400 px, JPEG up to 5 MB). The model reads the photo at well
+/// under this size, so a smaller upload only saves time (upload, download in the function) without losing detail.
 enum MealPhoto {
     static func jpeg(from image: UIImage) -> Data? {
-        let scale = min(1, 1800 / max(image.size.width, image.size.height))
+        let scale = min(1, 1400 / max(image.size.width, image.size.height))
         let size = CGSize(width: (image.size.width * scale).rounded(), height: (image.size.height * scale).rounded())
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
         let resized = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size)); image.draw(in: CGRect(origin: .zero, size: size))
         }
-        var quality = 0.86, jpeg = resized.jpegData(compressionQuality: quality)
+        var quality = 0.82, jpeg = resized.jpegData(compressionQuality: quality)
         while let current = jpeg, current.count > 5_000_000, quality > 0.3 { quality -= 0.15; jpeg = resized.jpegData(compressionQuality: quality) }
         return jpeg
     }

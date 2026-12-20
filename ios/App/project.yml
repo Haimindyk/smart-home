@@ -136,6 +136,7 @@ targets:
     sources:
       - WatchSources
       - Shared
+      - WatchShared
     info:
       path: Config/WatchInfo.plist
       properties:
@@ -150,6 +151,13 @@ targets:
         WKRunsIndependentlyOfCompanionApp: true
         SUPABASE_HOST: $(SUPABASE_HOST)
         SUPABASE_PUBLIC_KEY: $(SUPABASE_PUBLIC_KEY)
+        KHWatchKeychainGroup: $(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.watchshared
+    entitlements:
+      path: Config/Watch.entitlements
+      properties:
+        # The app's own group first (the default, where the sign-in already is), then the group shared with the
+        # watch face complications.
+        keychain-access-groups: ['$(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.watchkitapp', '$(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.watchshared']
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness.watchkitapp
@@ -160,3 +168,33 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - package: WellnessCore
+      - target: SmartHomeWellnessWatchWidgets
+  SmartHomeWellnessWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - WatchWidgets
+      - WatchShared
+    info:
+      path: Config/WatchWidgetsInfo.plist
+      properties:
+        CFBundleDisplayName: K&H
+        CFBundleDevelopmentRegion: he
+        CFBundleLocalizations: [he]
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        KHWatchKeychainGroup: $(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.watchshared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Config/WatchWidgets.entitlements
+      properties:
+        keychain-access-groups: ['$(AppIdentifierPrefix)com.haimindyk.smarthome.wellness.watchshared']
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.haimindyk.smarthome.wellness.watchkitapp.widgets
+        MARKETING_VERSION: '1.1.3'
+        CURRENT_PROJECT_VERSION: '1'
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES

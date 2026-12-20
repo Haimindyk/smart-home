@@ -305,6 +305,8 @@ struct CalendarScreen: View {
                         // A new event, on the chosen day when one is selected.
                         Button { adding = true } label: { Image(systemName: "plus").font(.headline).frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }
                             .accessibilityLabel(selected == nil ? "אירוע חדש" : "אירוע חדש ביום הזה").accessibilityIdentifier("calendar-add-event")
+                        NavigationLink { GiftListView().environmentObject(home) } label: { Image(systemName: "gift").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }
+                            .accessibilityLabel("רשימת מתנות").accessibilityIdentifier("calendar-gifts")
                         Button { subscribing = true } label: { Image(systemName: "calendar.badge.plus").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("הוספה ליומן שלי").accessibilityIdentifier("calendar-subscribe")
                         Button { step(-1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("חודש קודם")
                         Button { step(1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("חודש הבא")
@@ -502,6 +504,12 @@ struct EventEditorSheet: View {
                     }
                 }
                 Section("סוג") { Picker("סוג", selection: $kind) { Text("יום הולדת").tag("birthday"); Text("רפואי").tag("medical"); Text("אחר").tag("other") }.pickerStyle(.segmented).onChange(of: kind) { _, k in if event == nil { yearly = k == "birthday" } } }
+                if let event, kind == "birthday" {
+                    Section {
+                        NavigationLink { GiftListView(event: event) } label: { Label("רשימת מתנות", systemImage: "gift") }
+                            .accessibilityIdentifier("event-gifts")
+                    } footer: { Text("רעיונות למתנה שכל הבית רואה, חוץ מבעל/ת השמחה.") }
+                }
                 if event != nil { Section { Button("מחיקה", role: .destructive) { confirmDelete = true }.frame(maxWidth: .infinity) } }
             }
             .wellnessList().navigationTitle(event == nil ? "אירוע חדש" : "עריכת אירוע").navigationBarTitleDisplayMode(.inline)

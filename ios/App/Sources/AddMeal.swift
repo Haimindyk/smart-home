@@ -6,6 +6,7 @@ private struct FoodChoice: Identifiable { let id = UUID(); let food: JSONValue }
 
 /// Search (name or barcode) -> pick a product -> choose a portion -> saved as a meal.
 struct AddMealSheet: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     var autoScan = false
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -38,6 +39,7 @@ struct AddMealSheet: View {
                 if searching { ProgressView().padding(.top, 30) }
                 else if results.isEmpty && !searched && query.isEmpty && (!store.recentMeals.isEmpty || !store.recipes.isEmpty || !store.personalFoods.isEmpty) {
                     ScrollView { LazyVStack(alignment: .leading, spacing: 10) {
+                        sameAsYesterday
                         if !store.recipes.isEmpty {
                             Text("המתכונים שלי").sectionTitle()
                             ForEach(store.recipes) { recipe in
@@ -100,6 +102,31 @@ struct AddMealSheet: View {
             }
         }
     }
+    /// One tap re-logs the day before's breakfast (or whichever meal it is now), or the whole day.
+    @ViewBuilder private var sameAsYesterday: some View {
+        let kind = currentKind()
+        let sameKind = store.mealsDayBefore(kind: kind), all = store.mealsDayBefore()
+        if !all.isEmpty {
+            Text("כמו אתמול").sectionTitle()
+            // Side by side, or one above the other at the largest text sizes.
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))) {
+                if !sameKind.isEmpty {
+                    Button { Task { copyingDay = true; if await store.copyDayBefore(kind: kind) > 0 { dismiss() }; copyingDay = false } } label: {
+                        Label("\(Self.kindNames[kind] ?? "הארוחה") של אתמול" + (sameKind.count > 1 ? " (\(sameKind.count))" : ""), systemImage: "arrow.uturn.forward")
+                            .font(.hb(.subheadline, .semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                    }.buttonStyle(PrimaryButton()).accessibilityIdentifier("same-as-yesterday-kind")
+                }
+                if all.count > sameKind.count {
+                    Button { Task { copyingDay = true; if await store.copyDayBefore() > 0 { dismiss() }; copyingDay = false } } label: {
+                        Label("כל היום (\(all.count))", systemImage: "calendar").font(.hb(.subheadline, .semibold)).frame(maxWidth: .infinity, minHeight: 56)
+                            .foregroundStyle(Color.wellnessInk).background(Color.wellnessChip, in: Capsule())
+                    }.buttonStyle(PressableStyle()).accessibilityIdentifier("same-as-yesterday-all")
+                }
+            }.disabled(copyingDay)
+        }
+    }
+    private static let kindNames = ["breakfast": "ארוחת הבוקר", "lunch": "ארוחת הצהריים", "dinner": "ארוחת הערב", "snack": "הנשנוש"]
+    @State private var copyingDay = false
     private func currentKind() -> String {
         let hour = Calendar.current.component(.hour, from: Date())
         return hour < 11 ? "breakfast" : hour < 16 ? "lunch" : hour < 21 ? "dinner" : "snack"

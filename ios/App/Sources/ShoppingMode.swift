@@ -68,13 +68,13 @@ struct ShoppingModeScreen: View {
         }
         .onAppear {
             openedAt = Date()
-            memory = ShoppingMemoryStore.load(section.id)
+            memory = home.aisleMemory(for: section.id)
             UIApplication.shared.isIdleTimerDisabled = true
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
             memory.record(trip: trip)
-            ShoppingMemoryStore.save(memory, for: section.id)
+            home.saveAisleMemory(memory, for: section.id)
         }
     }
 
@@ -151,7 +151,7 @@ struct ShoppingModeScreen: View {
             ForEach(ShoppingAisles.all) { aisle in
                 Button("\(aisle.emoji) \(aisle.name)") {
                     withAnimation(.snappy) { memory.assign(task.title, to: aisle) }
-                    ShoppingMemoryStore.save(memory, for: section.id)
+                    home.saveAisleMemory(memory, for: section.id)
                 }
             }
         }
@@ -193,14 +193,3 @@ struct ShoppingModeScreen: View {
 }
 
 /// What supermarket mode learned for each list, kept on this phone.
-enum ShoppingMemoryStore {
-    private static func key(_ sectionID: String) -> String { "shopping-aisles.\(sectionID)" }
-    static func load(_ sectionID: String) -> ShoppingAisles.Memory {
-        guard let data = UserDefaults.standard.data(forKey: key(sectionID)),
-              let memory = try? JSONDecoder().decode(ShoppingAisles.Memory.self, from: data) else { return .init() }
-        return memory
-    }
-    static func save(_ memory: ShoppingAisles.Memory, for sectionID: String) {
-        if let data = try? JSONEncoder().encode(memory) { UserDefaults.standard.set(data, forKey: key(sectionID)) }
-    }
-}

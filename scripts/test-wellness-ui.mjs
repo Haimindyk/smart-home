@@ -1092,8 +1092,8 @@ try {
   assert.deepEqual(
     preserved.map((r) => [r.w, r.h]),
     [
-      [1800, 600],
-      [600, 1800],
+      [1400, 467],
+      [467, 1400],
     ],
     "upload resizing preserves wide and tall aspect ratios",
   );

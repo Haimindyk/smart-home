@@ -11,12 +11,10 @@ enum DateParsing {
     /// Calendar day strings (yyyy-MM-dd) are interpreted in the given zone.
     static func day(_ s: String?, zone: TimeZone) -> Date? {
         guard let s else { return nil }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "yyyy-MM-dd"
-        return f.date(from: String(s.prefix(10)))
+        return FormatterCache.posix("yyyy-MM-dd", zone: zone).date(from: String(s.prefix(10)))
     }
     static func dayString(_ d: Date, zone: TimeZone) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone; f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: d)
+        FormatterCache.posix("yyyy-MM-dd", zone: zone).string(from: d)
     }
 }
 
@@ -209,5 +207,25 @@ struct HAttachment: Identifiable, Equatable {
     static func safeName(_ name: String) -> String {
         let cleaned = String(name.unicodeScalars.map { $0.value < 32 || "/\\?#%".unicodeScalars.contains($0) ? "_" : Character($0) }).trimmingCharacters(in: .whitespaces)
         return String((cleaned.isEmpty ? "file" : cleaned).suffix(80))
+    }
+}
+
+/// A gift idea (gift_ideas): for a member (hidden from them by the server), a calendar event, or a named person.
+struct HGuestLink: Identifiable, Equatable {
+    let id: String; let token: String; let expiresAt: Date
+    var url: URL? { HomeStore.guestURL(token: token) }
+    init?(_ j: JSONValue) {
+        guard let id = j.str("id"), let token = j.str("token"), let exp = DateParsing.timestamp(j.str("expires_at")) else { return nil }
+        self.id = id; self.token = token; expiresAt = exp
+    }
+}
+
+struct HGift: Identifiable, Equatable {
+    let id: String; var title: String; var forMemberID: String?; var forName: String?; var eventID: String?
+    var price: Double?; var url: URL?; var notes: String?; var takenBy: String?; var createdBy: String?
+    init?(_ j: JSONValue) {
+        guard let id = j.str("id"), let title = j.str("title") else { return nil }
+        self.id = id; self.title = title; forMemberID = j.str("for_member_id"); forName = j.str("for_name"); eventID = j.str("event_id")
+        price = j.num("price"); url = j.str("url").flatMap(URL.init(string:)); notes = j.str("notes"); takenBy = j.str("taken_by"); createdBy = j.str("created_by")
     }
 }
