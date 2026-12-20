@@ -245,7 +245,7 @@ final class HomeStore: ObservableObject {
               let token = try? await backend.createGuestLink(sectionID: section.id, days: days, owner: owner) else { return nil }
         return URL(string: "https://smart-home-kh-home.vercel.app/g/\(token)")
     }
-    static func guestURL(token: String) -> URL? { URL(string: "https://smart-home-kh-home.vercel.app/g/\(token)") }
+    nonisolated static func guestURL(token: String) -> URL? { URL(string: "https://smart-home-kh-home.vercel.app/g/\(token)") }
     /// The list's links that still work (not revoked, not expired), newest first.
     func guestLinks(for section: HSection) async -> [HGuestLink] {
         guard let app, let owner = app.session?.owner, let backend = app.backend,
