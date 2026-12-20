@@ -18,11 +18,12 @@ import {
 
 type SearchItem = {
   id: string;
-  kind: "section" | "task" | "chore";
+  kind: "section" | "task" | "chore" | "event" | "file";
   title: string;
   subtitle?: string;
   sectionId: string;
   tags?: string[];
+  emoji?: string;
 };
 
 export function GlobalSearch() {
@@ -32,6 +33,8 @@ export function GlobalSearch() {
   const tasks = useAppStore((s) => s.tasks);
   const chores = useAppStore((s) => s.chores);
   const members = useAppStore((s) => s.members);
+  const familyEvents = useAppStore((s) => s.familyEvents);
+  const attachments = useAppStore((s) => s.attachments);
   const router = useRouter();
   const pathname = usePathname();
   const t = useT();
@@ -52,13 +55,18 @@ export function GlobalSearch() {
       .filter((s) => !s.deleted_at)
       .map((s) => ({ id: s.id, kind: "section" as const, title: s.name, sectionId: s.id }));
 
+    // Every task-like row: tasks, shopping items, renewals (with their provider), appointments (with where).
     const taskItems = Object.values(tasks)
-      .filter((tsk) => !tsk.deleted_at)
+      .filter((tsk) => !tsk.deleted_at && (!tsk.section_id || !sections[tsk.section_id]?.deleted_at))
       .map((tsk) => ({
         id: tsk.id,
         kind: "task" as const,
         title: tsk.title,
+        emoji: tsk.emoji ?? undefined,
         subtitle: [
+          sections[tsk.section_id]?.name ?? "",
+          tsk.provider ?? "",
+          tsk.location ?? "",
           tsk.notes ?? "",
           tsk.assignee_member_id ? members[tsk.assignee_member_id]?.display_name : "",
         ]
@@ -72,8 +80,30 @@ export function GlobalSearch() {
       .filter((c) => !c.deleted_at)
       .map((c) => ({ id: c.id, kind: "chore" as const, title: c.title, sectionId: c.section_id }));
 
-    return [...sectionItems, ...taskItems, ...choreItems];
-  }, [sections, tasks, chores, members]);
+    const eventItems = Object.values(familyEvents)
+      .filter((e) => !e.deleted_at)
+      .map((e) => ({
+        id: e.id,
+        kind: "event" as const,
+        title: e.title,
+        emoji: e.emoji ?? undefined,
+        subtitle: [e.event_date, e.location ?? "", e.notes ?? ""].filter(Boolean).join(" · "),
+        sectionId: "",
+      }));
+
+    // Files attached to a task (documents, receipts): found by their name.
+    const fileItems = Object.values(attachments)
+      .filter((a) => a.task_id && tasks[a.task_id] && !tasks[a.task_id].deleted_at)
+      .map((a) => ({
+        id: a.id,
+        kind: "file" as const,
+        title: a.file_name,
+        subtitle: tasks[a.task_id!]?.title ?? "",
+        sectionId: tasks[a.task_id!]?.section_id ?? "",
+      }));
+
+    return [...sectionItems, ...taskItems, ...choreItems, ...eventItems, ...fileItems];
+  }, [sections, tasks, chores, members, familyEvents, attachments]);
 
   const fuse = useMemo(
     () => new Fuse(items, { keys: ["title", "subtitle", "tags"], threshold: 0.35 }),
@@ -88,6 +118,10 @@ export function GlobalSearch() {
     setQuery("");
     const scroll = () =>
       document.getElementById(`section-${item.sectionId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (item.kind === "event") {
+      router.push("/calendar");
+      return;
+    }
     if (pathname === "/") {
       scroll();
     } else {
@@ -106,7 +140,7 @@ export function GlobalSearch() {
             {results.map((item) => (
               <CommandItem key={`${item.kind}-${item.id}`} value={`${item.kind}-${item.id}`} onSelect={() => go(item)}>
                 <span className="me-2 text-xs text-muted-foreground">
-                  {item.kind === "section" ? "📁" : item.kind === "chore" ? "🏠" : "✓"}
+                  {item.emoji ?? (item.kind === "section" ? "📁" : item.kind === "chore" ? "🏠" : item.kind === "event" ? "📅" : item.kind === "file" ? "📎" : "✓")}
                 </span>
                 <span dir="auto">{item.title}</span>
                 {item.subtitle && <span className="ms-auto truncate text-xs text-muted-foreground">{item.subtitle}</span>}

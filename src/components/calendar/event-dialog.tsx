@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { format, parseISO } from "date-fns";
-import { Bell, CalendarIcon, Clock, MapPin, Trash2 } from "lucide-react";
+import { Bell, CalendarIcon, Clock, Gift, MapPin, Trash2 } from "lucide-react";
 import { MemberAvatar } from "@/components/identity/member-avatar";
 import { useAppStore } from "@/lib/store/app-store";
+import { GiftsDialog } from "@/components/gifts/gifts-dialog";
 import { useIdentity } from "@/lib/identity";
 import { useT } from "@/lib/i18n/store";
 import { EVENT_REMINDER_OPTIONS, useEventReminders } from "@/lib/reminders/event-store";
@@ -63,6 +64,7 @@ export function EventDialog({
 
   const [title, setTitle] = useState(event?.title ?? "");
   const [kind, setKind] = useState<EventKind>(event?.kind ?? "other");
+  const [giftsOpen, setGiftsOpen] = useState(false);
   const [date, setDate] = useState<Date>(() => {
     if (event) return parseISO(event.event_date);
     return defaultDate ?? new Date();
@@ -310,11 +312,18 @@ export function EventDialog({
           ) : (
             <span />
           )}
+          {event && kind === "birthday" && (
+            <Button variant="outline" size="sm" className="gap-2" onClick={() => setGiftsOpen(true)}>
+              <Gift className="size-4" />
+              {t("gifts")}
+            </Button>
+          )}
           <Button onClick={submit} disabled={!title.trim()}>
             {event ? t("save") : t("addEvent")}
           </Button>
         </DialogFooter>
       </DialogContent>
+      {event && <GiftsDialog open={giftsOpen} onOpenChange={setGiftsOpen} event={event} />}
     </Dialog>
   );
 }

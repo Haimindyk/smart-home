@@ -273,20 +273,36 @@ struct SearchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     private struct Hit: Identifiable { let id: String; let icon: String; let title: String; let subtitle: String; let sectionID: String?; let tab: Int }
+    /// Everything in the household by name: lists, tasks and items (with their notes, tags, provider and place),
+    /// chores, events, attached files and gift ideas. Case and accents do not matter.
     private var hits: [Hit] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard q.count >= 1 else { return [] }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return [] }
+        func has(_ texts: String?...) -> Bool { texts.contains { $0?.localizedStandardContains(q) == true } }
+        func sectionName(_ id: String?) -> String { home.sections.first { $0.id == id }?.name ?? "" }
         var list: [Hit] = []
-        for t in home.tasks where t.title.lowercased().contains(q) || (t.notes ?? "").lowercased().contains(q) {
-            list.append(Hit(id: "t" + t.id, icon: t.isCompleted ? "checkmark.circle" : "circle", title: t.title, subtitle: home.sections.first { $0.id == t.sectionID }?.name ?? "", sectionID: t.sectionID, tab: 0))
+        for s in home.sections where has(s.name) {
+            list.append(Hit(id: "s" + s.id, icon: s.kindIcon, title: [s.emoji, s.name].compactMap { $0 }.joined(separator: " "), subtitle: "קטגוריה", sectionID: s.id, tab: 0))
         }
-        for c in home.chores where c.title.lowercased().contains(q) {
-            list.append(Hit(id: "c" + c.id, icon: "arrow.triangle.2.circlepath", title: c.title, subtitle: home.sections.first { $0.id == c.sectionID }?.name ?? "", sectionID: c.sectionID, tab: 0))
+        for t in home.tasks where has(t.title, t.notes, t.provider, t.location) || t.tags.contains(where: { has($0) }) {
+            let detail = [sectionName(t.sectionID), t.provider, t.location].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            list.append(Hit(id: "t" + t.id, icon: t.isCompleted ? "checkmark.circle" : "circle", title: [t.emoji, t.title].compactMap { $0 }.joined(separator: " "), subtitle: detail, sectionID: t.sectionID, tab: 0))
         }
-        for e in home.events where e.title.lowercased().contains(q) || (e.notes ?? "").lowercased().contains(q) {
+        for c in home.chores where has(c.title) {
+            list.append(Hit(id: "c" + c.id, icon: "arrow.triangle.2.circlepath", title: c.title, subtitle: sectionName(c.sectionID), sectionID: c.sectionID, tab: 0))
+        }
+        for e in home.events where has(e.title, e.notes, e.location) {
             list.append(Hit(id: "e" + e.id, icon: "calendar", title: e.title, subtitle: e.eventDate, sectionID: nil, tab: 1))
         }
-        return list
+        for a in home.attachments where has(a.fileName) {
+            guard let task = home.tasks.first(where: { $0.id == a.taskID }) else { continue }
+            list.append(Hit(id: "a" + a.id, icon: "paperclip", title: a.fileName, subtitle: task.title, sectionID: task.sectionID, tab: 0))
+        }
+        for g in home.gifts where has(g.title, g.notes) {
+            let who = g.forMemberID.flatMap { id in home.members.first { $0.id == id }?.name } ?? g.forName ?? ""
+            list.append(Hit(id: "g" + g.id, icon: "gift", title: g.title, subtitle: "מתנה · " + who, sectionID: nil, tab: 1))
+        }
+        return Array(list.prefix(80))
     }
     var body: some View {
         NavigationStack {
@@ -301,7 +317,7 @@ struct SearchSheet: View {
                     }.accessibilityElement(children: .combine)
                 }
             }
-            .wellnessList().searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "חיפוש משימות, מטלות ואירועים")
+            .wellnessList().searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "חיפוש בכל הבית")
             .navigationTitle("חיפוש").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("סגור") { dismiss() } } }
         }

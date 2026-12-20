@@ -108,15 +108,15 @@ async function issue(admin: ReturnType<typeof adminClient>, member: Member, plat
     // One sign-in per code on each kind of client (20261213120000_single_sign_in.sql, 20261214120000_watch_sign_in.sql):
     // the iPhone app, the Apple Watch app and the website. Apps that do not say which they are (earlier versions) are
     // the iPhone app.
-    const { data: taken, error: takenError } = await admin.rpc("pin_login_slot_taken", {
-      p_member: member.id,
-      p_platform: platform,
-    });
+    // Both reads at once: each is a round trip to the database, and sign-in waits for them.
+    const [slot, pepperResult] = await Promise.all([
+      admin.rpc("pin_login_slot_taken", { p_member: member.id, p_platform: platform }),
+      admin.rpc("get_pin_login_pepper"),
+    ]);
+    const { data: taken, error: takenError } = slot;
     if (takenError) return json({ error: "not_configured" });
     if (taken) return json({ error: "already_signed_in" });
-    const { data: pepper, error: pepperError } = await admin.rpc(
-      "get_pin_login_pepper",
-    );
+    const { data: pepper, error: pepperError } = pepperResult;
     if (pepperError || !pepper) return json({ error: "not_configured" });
     const password = await derivePassword(pepper, member.id);
     let userId = member.user_id;

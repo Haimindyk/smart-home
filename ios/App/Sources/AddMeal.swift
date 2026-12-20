@@ -6,6 +6,7 @@ private struct FoodChoice: Identifiable { let id = UUID(); let food: JSONValue }
 
 /// Search (name or barcode) -> pick a product -> choose a portion -> saved as a meal.
 struct AddMealSheet: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     var autoScan = false
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -107,7 +108,8 @@ struct AddMealSheet: View {
         let sameKind = store.mealsDayBefore(kind: kind), all = store.mealsDayBefore()
         if !all.isEmpty {
             Text("כמו אתמול").sectionTitle()
-            HStack(spacing: 8) {
+            // Side by side, or one above the other at the largest text sizes.
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))) {
                 if !sameKind.isEmpty {
                     Button { Task { copyingDay = true; if await store.copyDayBefore(kind: kind) > 0 { dismiss() }; copyingDay = false } } label: {
                         Label("\(Self.kindNames[kind] ?? "הארוחה") של אתמול" + (sameKind.count > 1 ? " (\(sameKind.count))" : ""), systemImage: "arrow.uturn.forward")
