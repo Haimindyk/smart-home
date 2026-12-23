@@ -29,7 +29,11 @@ final class PlaceSearch: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
     }
     @Published private(set) var results: [Result] = []
     @Published private(set) var searching = false
+    /// The query the current results answer; "no places found" is shown only for it, so it does not flash while typing.
+    @Published private(set) var answered = ""
     private let completer = MKLocalSearchCompleter()
+    private var pending: Task<Void, Never>?
+    private var asked = ""
 
     override init() {
         super.init()
@@ -39,19 +43,37 @@ final class PlaceSearch: NSObject, ObservableObject, MKLocalSearchCompleterDeleg
         completer.region = MKCoordinateRegion(center: .init(latitude: 31.6, longitude: 34.9), span: .init(latitudeDelta: 4, longitudeDelta: 4))
     }
 
+    /// Asks Apple Maps a quarter second after the last keystroke, and keeps the previous suggestions on screen until the
+    /// new ones arrive, so the list does not empty and refill (and jump) with every letter.
     func search(_ text: String) {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard query.count >= 2 else { completer.cancel(); results = []; searching = false; return }
+        pending?.cancel()
+        guard query.count >= 2 else { completer.cancel(); asked = ""; results = []; answered = ""; searching = false; return }
+        guard query != asked else { return }
         searching = true
-        completer.queryFragment = query
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled else { return }
+            self.asked = query
+            self.completer.queryFragment = query
+        }
     }
 
     nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        let fragment = completer.queryFragment
         let found = completer.results.prefix(12).map { Result(title: $0.title, subtitle: $0.subtitle) }
-        Task { @MainActor in self.results = Array(found); self.searching = false }
+        Task { @MainActor in self.finish(fragment, Array(found)) }
     }
     nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
-        Task { @MainActor in self.results = []; self.searching = false }
+        let fragment = completer.queryFragment
+        Task { @MainActor in self.finish(fragment, []) }
+    }
+    /// Applies results only for the latest question (late answers for an earlier fragment are dropped).
+    private func finish(_ fragment: String, _ found: [Result]) {
+        guard fragment == asked else { return }
+        if found != results { results = found }
+        answered = fragment
+        searching = false
     }
 }
 
@@ -115,6 +137,7 @@ struct PlacePickerSheet: View {
     @StateObject private var search = PlaceSearch()
     @State private var query = ""
     @FocusState private var focused: Bool
+    @State private var started = false
 
     private var typed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -126,14 +149,17 @@ struct PlacePickerSheet: View {
                         Image(systemName: "magnifyingglass").foregroundStyle(Color.wellnessSecondary)
                         TextField("חיפוש כתובת או מקום", text: $query).focused($focused).submitLabel(.search)
                             .autocorrectionDisabled().accessibilityIdentifier("place-search")
-                        if search.searching { ProgressView().controlSize(.small) }
+                        // A fixed slot, so the row keeps its size while a search runs.
+                        ProgressView().controlSize(.small).opacity(search.searching ? 1 : 0).frame(width: 20)
                     }
-                }
-                if !typed.isEmpty {
-                    Section {
+                    if !typed.isEmpty {
                         Button { choose(typed) } label: {
-                            Label { Text("שימוש ב„\(typed)”").foregroundStyle(Color.wellnessInk) } icon: { Image(systemName: "text.cursor") }
+                            Label { Text("שימוש ב„\(typed)”").foregroundStyle(Color.wellnessInk).lineLimit(1) } icon: { Image(systemName: "text.cursor") }
                         }.accessibilityIdentifier("place-use-typed")
+                    }
+                } footer: {
+                    if typed.count >= 2, search.results.isEmpty, search.answered == typed, !search.searching {
+                        Text("לא נמצאו מקומות. אפשר לשמור את מה שכתבת.")
                     }
                 }
                 if !search.results.isEmpty {
@@ -143,21 +169,22 @@ struct PlacePickerSheet: View {
                                 HStack(spacing: 10) {
                                     Image(systemName: "mappin.circle.fill").font(.title3).foregroundStyle(Color.fatCoral)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(r.title).font(.hb(.callout, .semibold)).foregroundStyle(Color.wellnessInk)
-                                        if !r.subtitle.isEmpty { Text(r.subtitle).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) }
+                                        Text(r.title).font(.hb(.callout, .semibold)).foregroundStyle(Color.wellnessInk).lineLimit(1)
+                                        if !r.subtitle.isEmpty { Text(r.subtitle).font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary).lineLimit(1) }
                                     }
                                 }
                             }.accessibilityIdentifier("place-result")
                         }
                     }
-                } else if typed.count >= 2 && !search.searching {
-                    Section { Text("לא נמצאו מקומות. אפשר לשמור את מה שכתבת.").font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary) }
                 }
             }
+            // New suggestions replace the old ones in place, without row animations that make the list jump.
+            .transaction { $0.animation = nil }
+            .scrollDismissesKeyboard(.never)
             .wellnessList().navigationTitle("מיקום").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("ביטול") { dismiss() } } }
             .onChange(of: query) { _, q in search.search(q) }
-            .onAppear { query = place; focused = true }
+            .onAppear { guard !started else { return }; started = true; query = place; focused = true }
         }
         .presentationDetents([.large]).presentationDragIndicator(.visible)
     }
