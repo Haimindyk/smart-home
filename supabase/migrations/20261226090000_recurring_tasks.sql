@@ -2,7 +2,7 @@
 -- Completing a recurring task that has a due date creates its next time: a copy with the due date (and the end of a
 -- multi-day range) moved forward, in Israel time so the time of day and the day of the month are kept (the 31st falls
 -- back to the month's last day). An early completion moves on one period; a late one skips to the first time after now.
--- The copy keeps the "before the due date" reminders. Unchecking the task again removes the copy, if no one touched it.
+-- The copy keeps the "before the due date" reminders, and its checklist comes back unticked. Unchecking the task again removes the copy, if no one touched it.
 alter table public.tasks add column if not exists recurred_from uuid references public.tasks(id) on delete set null;
 create index if not exists tasks_recurred_from_idx on public.tasks(recurred_from) where recurred_from is not null;
 
@@ -79,6 +79,12 @@ begin
       new.brand, new.image_url, new.provider, new.location, coalesce(new.completed_by, new.updated_by, new.created_by),
       coalesce(new.completed_by, new.updated_by, new.created_by), new.id
     ) returning id into v_id;
+    -- Its checklist comes back unticked.
+    insert into public.tasks (section_id, parent_task_id, position, title, notes, emoji, tags, is_note, assignee_member_id,
+      assignee_kind, assignee_member_ids, quantity, unit, created_by, updated_by)
+      select section_id, v_id, position, title, notes, emoji, tags, is_note, assignee_member_id, assignee_kind,
+        assignee_member_ids, quantity, unit, created_by, coalesce(new.completed_by, new.updated_by, new.created_by)
+      from public.tasks where parent_task_id = new.id and deleted_at is null;
     perform set_config('app.recurring_copy', 'on', true);
     insert into public.task_reminders (task_id, member_id, remind_at, repeat, before_due_minutes, status, proposed_by)
       select v_id, member_id, now(), 'none', before_due_minutes, status, proposed_by
@@ -86,8 +92,13 @@ begin
       where task_id = new.id and before_due_minutes is not null and status = 'active';
     perform set_config('app.recurring_copy', 'off', true);
   else
+    with removed as (
+      update public.tasks set deleted_at = now()
+        where recurred_from = new.id and deleted_at is null and not is_completed and updated_at = created_at
+        returning id
+    )
     update public.tasks set deleted_at = now()
-      where recurred_from = new.id and deleted_at is null and not is_completed and updated_at = created_at;
+      where parent_task_id in (select id from removed) and deleted_at is null;
   end if;
   return null;
 end;

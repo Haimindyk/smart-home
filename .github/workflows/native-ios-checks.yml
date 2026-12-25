@@ -12,10 +12,12 @@ permissions:
 concurrency:
   group: native-ios-${{ github.ref }}
   cancel-in-progress: true
+# build and ui-smoke run on the free Intel macOS image: the arm64 macOS pool has been short of capacity (jobs were
+# cancelled after waiting with no runner), and these checks do not need Apple silicon.
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 45
+    runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Test portable authentication and import logic
@@ -38,8 +40,8 @@ jobs:
   # The App Review demo sign-in and a few core flows. The App Store screenshots are taken only by the
   # "App Store information" workflow after a merge, so pull requests do not wait for them.
   ui-smoke:
-    runs-on: macos-15
-    timeout-minutes: 25
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install project generator

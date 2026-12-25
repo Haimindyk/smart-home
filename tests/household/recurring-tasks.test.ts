@@ -100,6 +100,20 @@ describe("completing a recurring task", () => {
     expect((await copies(id)).rows.filter((c) => !c.deleted).map((c) => c.title)).toEqual(["water the plants and herbs"]);
   });
 
+  it("brings the checklist back unticked, and removes it with the untouched next time", async () => {
+    const [{ id }] = await as<{ id: string }>("authenticated", userA,
+      "insert into public.tasks(section_id, title, due_at, recurrence) values ($1, 'weekly clean', now() + interval '2 days', '{\"freq\":\"weekly\"}') returning id",
+      [householdSection]);
+    await db.query("insert into public.tasks(section_id, parent_task_id, title, is_completed, completed_at) values ($1, $2, 'kitchen', true, now()), ($1, $2, 'bathroom', false, null)", [householdSection, id]);
+    await as("authenticated", userA, "update public.tasks set is_completed = true where id = $1", [id]);
+    const [copy] = (await copies(id)).rows;
+    const items = (await db.query<{ title: string; done: boolean }>(
+      "select title, is_completed done from public.tasks where parent_task_id = $1 and deleted_at is null order by title", [copy.id])).rows;
+    expect(items).toEqual([{ title: "bathroom", done: false }, { title: "kitchen", done: false }]);
+    await as("authenticated", userA, "update public.tasks set is_completed = false where id = $1", [id]);
+    expect((await db.query("select id from public.tasks where parent_task_id = $1 and deleted_at is null", [copy.id])).rows).toHaveLength(0);
+  });
+
   it("does nothing for tasks without a rule or without a due date", async () => {
     const [{ id: plain }] = await as<{ id: string }>("authenticated", userA,
       "insert into public.tasks(section_id, title, due_at) values ($1, 'once', now()) returning id", [householdSection]);

@@ -172,17 +172,13 @@ final class LeaveNow: NSObject, CLLocationManagerDelegate {
         search.region = MKCoordinateRegion(center: here.coordinate, latitudinalMeters: 200_000, longitudinalMeters: 200_000)
         guard let destination = try? await MKLocalSearch(request: search).start().mapItems.first else { return nil }
         let request = MKDirections.Request()
-        request.source = Self.mapItem(here)
+        request.source = MKMapItem.forCurrentLocation()
         request.destination = destination
         request.transportType = .automobile
         request.arrivalDate = arriving
         guard let eta = try? await MKDirections(request: request).calculateETA() else { return nil }
         etaCache[place] = (eta.expectedTravelTime, Date())
         return eta.expectedTravelTime
-    }
-    private static func mapItem(_ location: CLLocation) -> MKMapItem {
-        if #available(iOS 26.0, *) { return MKMapItem(location: location, address: nil) }
-        return MKMapItem(placemark: MKPlacemark(coordinate: location.coordinate))
     }
 
     // MARK: Notification actions

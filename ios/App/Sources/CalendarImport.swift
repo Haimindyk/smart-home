@@ -7,7 +7,7 @@ import SwiftUI
 struct CalendarImportSheet: View {
     @EnvironmentObject private var home: HomeStore
     @Environment(\.dismiss) private var dismiss
-    private let eventStore = EKEventStore()
+    @State private var eventStore = EKEventStore()
 
     enum Phase: Equatable { case asking, denied, loaded }
     struct Item: Identifiable {
