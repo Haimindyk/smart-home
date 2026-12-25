@@ -190,10 +190,15 @@ final class WellnessUITests: XCTestCase {
         let bread = app.buttons["task-open-b0000000-0000-4000-8000-000000000005"]
         var scrolls = 0
         while !bread.isHittable && scrolls < 6 { app.swipeUp(); scrolls += 1 }
-        bread.press(forDuration: 1.2)
+        // On a slow simulator the context menu can still be animating in when "מחיקה" is tapped, and the tap is lost
+        // (the menu stays open and the app never goes idle). Open it again and tap once more in that case.
         let delete = app.buttons["מחיקה"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 5)); delete.tap()
         let undo = app.buttons["undo-delete"]
+        for _ in 0..<2 where !undo.exists {
+            if !delete.exists { bread.press(forDuration: 1.2) }
+            XCTAssertTrue(delete.waitForExistence(timeout: 5)); delete.tap()
+            if undo.waitForExistence(timeout: 5) { break }
+        }
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "A deletion can be undone for a few seconds")
         capture(app, name: "native-undo-delete")
         undo.tap()
