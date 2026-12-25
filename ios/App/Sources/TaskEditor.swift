@@ -29,6 +29,7 @@ struct TaskEditorSheet: View {
     @State private var location = ""
     @State private var amount = ""
     @State private var repeatMonths: Int?
+    @State private var repeatRule: TaskRepeat?
 
     private var isInfo: Bool { section.kind == "info" }
     private var isMedical: Bool { section.kind == "medical" }
@@ -36,6 +37,8 @@ struct TaskEditorSheet: View {
     private var isRenewal: Bool { section.kind == "renewals" }
     /// Tasks that can have a place (where to go): everything except shopping items, notes and documents.
     private var hasPlace: Bool { !isInfo && !isDocument && section.kind != "shopping" }
+    /// Tasks that can repeat (renewals have their own period; shopping has regular items).
+    private var canRepeat: Bool { !isInfo && !isDocument && !isRenewal && section.kind != "shopping" && !task.isNote }
 
     var body: some View {
         NavigationStack {
@@ -70,6 +73,7 @@ struct TaskEditorSheet: View {
                     Section {
                         DetailRow(icon: isDocument ? "hourglass" : "calendar", tint: .proteinBlue, title: isDocument ? "בתוקף עד" : isRenewal ? "מועד החידוש" : "מועד", value: TaskDates.summary(hasDue ? due : nil, hasDue && hasEnd ? dueEnd : nil) ?? "ללא") { pickingDate = true }
                             .accessibilityIdentifier("task-date")
+                        if canRepeat { repeatRow }
                         if !task.isCompleted {
                             DetailRow(icon: "bell.fill", tint: .kcalAmber, title: "תזכורת", value: reminderSummary, badge: pendingProposals > 0) { editingReminders = true }
                                 .accessibilityIdentifier("task-reminders")
@@ -129,6 +133,20 @@ struct TaskEditorSheet: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("task-chat-open")
         }
+    }
+
+    private var repeatRow: some View {
+        Menu {
+            Picker("חוזרת", selection: $repeatRule) {
+                ForEach(TaskRepeat.options + (TaskRepeat.options.contains(repeatRule) ? [] : [repeatRule]), id: \.self) { rule in
+                    Text(TaskRepeat.name(rule)).tag(rule)
+                }
+            }
+        } label: {
+            DetailRowLabel(icon: "repeat", tint: .kindChores, title: "חוזרת",
+                           value: repeatRule != nil && !hasDue ? "\(TaskRepeat.name(repeatRule)) · צריך מועד" : TaskRepeat.name(repeatRule))
+        }
+        .accessibilityIdentifier("task-repeat")
     }
 
     private var priorityRow: some View {
@@ -222,6 +240,7 @@ struct TaskEditorSheet: View {
         assignees = Set(task.assigneeIDs); quantity = task.quantity.map { $0.formatted() } ?? ""; unit = task.unit ?? ""
         provider = task.provider ?? ""; location = task.location ?? ""
         amount = task.price.map { $0.formatted(.number.grouping(.never)) } ?? ""; repeatMonths = task.repeatMonths
+        repeatRule = task.repeatRule
     }
     @MainActor private func save() async {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -239,6 +258,7 @@ struct TaskEditorSheet: View {
         if isMedical { fields["provider"] = cleanProvider.isEmpty ? .null : .string(String(cleanProvider.prefix(120))) }
         if hasPlace { fields["location"] = cleanPlace.isEmpty ? .null : .string(String(cleanPlace.prefix(200))) }
         let price = Double(amount.replacingOccurrences(of: ",", with: ".")).flatMap { $0 > 0 ? $0 : nil }
+        if canRepeat { fields["recurrence"] = repeatRule?.json ?? .null }
         if isRenewal {
             fields["provider"] = cleanProvider.isEmpty ? .null : .string(String(cleanProvider.prefix(120)))
             fields["price"] = price.map { .number($0) } ?? .null
@@ -253,6 +273,7 @@ struct TaskEditorSheet: View {
             if section.kind == "shopping" { t.quantity = qty; t.unit = unit.isEmpty ? nil : unit }
             if isMedical { t.provider = cleanProvider.isEmpty ? nil : cleanProvider }
             if hasPlace { t.location = cleanPlace.isEmpty ? nil : cleanPlace }
+            if canRepeat { t.repeatRule = repeatRule }
             if isRenewal { t.provider = cleanProvider.isEmpty ? nil : cleanProvider; t.price = price; t.repeatMonths = repeatMonths }
         }
     }

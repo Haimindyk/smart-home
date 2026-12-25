@@ -12,10 +12,13 @@ permissions:
 concurrency:
   group: native-ios-${{ github.ref }}
   cancel-in-progress: true
+# build runs on the free Intel macOS image: the arm64 macOS pool has been short of capacity (jobs were cancelled after
+# waiting with no runner), and a compile check does not need Apple silicon. ui-smoke stays on arm64: on Intel the
+# simulator boot and the build alone took over 40 minutes.
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 45
+    runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Test portable authentication and import logic
@@ -39,7 +42,7 @@ jobs:
   # "App Store information" workflow after a merge, so pull requests do not wait for them.
   ui-smoke:
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install project generator

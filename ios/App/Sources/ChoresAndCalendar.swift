@@ -225,6 +225,7 @@ struct CalendarScreen: View {
     @State private var editingTask: HTask?
     @State private var editingChore: HChore?
     @State private var subscribing = false
+    @State private var importing = false
     @State private var adding = false
     private var cal: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = home.timeZone; c.firstWeekday = 1; c.locale = Locale(identifier: "he_IL"); return c }
     /// Everything with a date shows here, like the web calendar: events (including several-day ones), tasks with a
@@ -307,7 +308,12 @@ struct CalendarScreen: View {
                             .accessibilityLabel(selected == nil ? "אירוע חדש" : "אירוע חדש ביום הזה").accessibilityIdentifier("calendar-add-event")
                         NavigationLink { GiftListView().environmentObject(home) } label: { Image(systemName: "gift").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }
                             .accessibilityLabel("רשימת מתנות").accessibilityIdentifier("calendar-gifts")
-                        Button { subscribing = true } label: { Image(systemName: "calendar.badge.plus").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("הוספה ליומן שלי").accessibilityIdentifier("calendar-subscribe")
+                        Menu {
+                            Button { importing = true } label: { Label("ייבוא אירועים מהיומן באייפון", systemImage: "square.and.arrow.down") }
+                                .accessibilityIdentifier("calendar-import")
+                            Button { subscribing = true } label: { Label("הוספת לוח הבית ליומן שלי", systemImage: "calendar.badge.plus") }
+                        } label: { Image(systemName: "calendar.badge.plus").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }
+                            .accessibilityLabel("יומן באייפון").accessibilityIdentifier("calendar-subscribe")
                         Button { step(-1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("חודש קודם")
                         Button { step(1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).background(Color.wellnessCard, in: Circle()) }.accessibilityLabel("חודש הבא")
                     }.foregroundStyle(Color.wellnessInk)
@@ -326,6 +332,7 @@ struct CalendarScreen: View {
                 }.padding(20).padding(.bottom, 90)
             }.wellnessScreen().toolbar(.hidden, for: .navigationBar).refreshable { await Task { await home.refresh(userInitiated: true) }.value }
             .sheet(isPresented: $subscribing) { SubscribeCalendarSheet().environmentObject(store) }
+            .sheet(isPresented: $importing) { CalendarImportSheet().environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(item: $editing) { EventEditorSheet(event: $0).environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(isPresented: $adding) { EventEditorSheet(event: nil, defaultDate: selected).environmentObject(home).presentationDragIndicator(.visible) }
             .sheet(item: $editingTask) { task in

@@ -35,8 +35,10 @@ jobs:
   screenshots:
     name: Take the App Store screenshots
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
-    timeout-minutes: 40
+    # Free Intel image (the arm64 macOS pool has been short of capacity). New screenshots are a bonus: when this job
+    # cannot run, the page keeps its current ones and the upload and the review submission still go ahead.
+    runs-on: macos-15-intel
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install project generator
@@ -73,7 +75,9 @@ jobs:
   upload:
     name: Update App Store Connect
     needs: screenshots
-    runs-on: macos-15
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    # Only App Store Connect API calls (fastlane deliver and spaceship): no Mac needed.
+    runs-on: ubuntu-latest
     environment: beta
     timeout-minutes: 30
     outputs:
@@ -96,6 +100,7 @@ jobs:
             echo "submit=false" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: appstore-screenshots
           path: ios/fastlane/screenshots
@@ -125,8 +130,9 @@ jobs:
   submit:
     name: Submit for App Review
     needs: upload
-    if: needs.upload.outputs.submit == 'true'
-    runs-on: macos-15
+    # Also when the page update failed: the submission re-sends the texts itself and does not need the screenshots.
+    if: ${{ !cancelled() && needs.upload.outputs.submit == 'true' }}
+    runs-on: ubuntu-latest
     environment: beta
     timeout-minutes: 100
     steps:

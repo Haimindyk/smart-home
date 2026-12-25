@@ -54,6 +54,8 @@ struct HTask: Identifiable, Equatable {
     var provider: String?; var location: String?
     /// Renewals ("renewals" categories): how many months until it comes back (12 = yearly); nil = once.
     var repeatMonths: Int?
+    /// A repeating task: completing it makes the server create its next time (tasks_recur_on_complete).
+    var repeatRule: TaskRepeat?
     /// The tag that marks a regular shopping item (shared with the web app).
     static let stapleTag = "קבוע"
     var isStaple: Bool { tags.contains(Self.stapleTag) }
@@ -67,6 +69,34 @@ struct HTask: Identifiable, Equatable {
         position = j.str("position") ?? ""; isNote = j.flag("is_note"); tags = j.strings("tags")
         provider = j.str("provider"); location = j.str("location")
         repeatMonths = j.num("repeat_months").map { Int($0) }
+        repeatRule = TaskRepeat(j["recurrence"])
+    }
+}
+
+/// How a task repeats: {"freq": "daily" | "weekly" | "monthly" | "yearly", "interval": n} (shared with the web app).
+struct TaskRepeat: Equatable, Hashable {
+    var freq: String; var interval: Int
+    init(freq: String, interval: Int = 1) { self.freq = freq; self.interval = max(1, interval) }
+    init?(_ j: JSONValue?) {
+        guard let j, let freq = j.str("freq"), ["daily", "weekly", "monthly", "yearly"].contains(freq) else { return nil }
+        self.init(freq: freq, interval: j.num("interval").map { Int($0) } ?? 1)
+    }
+    var json: JSONValue { interval == 1 ? .object(["freq": .string(freq)]) : .object(["freq": .string(freq), "interval": .number(Double(interval))]) }
+    /// The choices offered in the editor (nil = does not repeat).
+    static let options: [TaskRepeat?] = [nil, TaskRepeat(freq: "daily"), TaskRepeat(freq: "weekly"), TaskRepeat(freq: "weekly", interval: 2), TaskRepeat(freq: "monthly"), TaskRepeat(freq: "yearly")]
+    static func name(_ rule: TaskRepeat?) -> String {
+        guard let rule else { return "לא חוזרת" }
+        switch (rule.freq, rule.interval) {
+        case ("daily", 1): return "כל יום"
+        case ("weekly", 1): return "כל שבוע"
+        case ("weekly", 2): return "כל שבועיים"
+        case ("monthly", 1): return "כל חודש"
+        case ("yearly", 1): return "כל שנה"
+        case ("daily", let n): return "כל \(n) ימים"
+        case ("weekly", let n): return "כל \(n) שבועות"
+        case ("monthly", let n): return "כל \(n) חודשים"
+        default: return "כל \(rule.interval) שנים"
+        }
     }
 }
 

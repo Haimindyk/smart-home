@@ -851,7 +851,14 @@ final class HomeStore: ObservableObject {
         tasks[index].isCompleted = willComplete; tasks[index].completedAt = willComplete ? Date() : nil
         var fields: [String: JSONValue] = ["is_completed": .bool(willComplete), "completed_at": willComplete ? .string(now()) : .null, "completed_by": willComplete ? (me.map { .string($0.id) } ?? .null) : .null]
         if let me { fields["updated_by"] = .string(me.id) }
-        _ = await write("לא הצלחנו לעדכן את המשימה.", rollback: { [weak self] in if let i = self?.tasks.firstIndex(where: { $0.id == old.id }) { self?.tasks[i] = old } }, [.update(table: "tasks", id: task.id, fields: fields)])
+        let result = await write("לא הצלחנו לעדכן את המשימה.", rollback: { [weak self] in if let i = self?.tasks.firstIndex(where: { $0.id == old.id }) { self?.tasks[i] = old } }, [.update(table: "tasks", id: task.id, fields: fields)])
+        // A repeating task: the server made (or, when unchecked, removed) its next time. Show it without waiting for realtime.
+        if result == .applied, old.repeatRule != nil, old.dueAt != nil {
+            await refreshIfLive()
+            if willComplete, let next = tasks.first(where: { $0.title == old.title && $0.sectionID == old.sectionID && !$0.isCompleted && $0.repeatRule != nil && ($0.dueAt ?? .distantPast) > (old.dueAt ?? .distantFuture) })?.dueAt {
+                notice = "״\(old.title)״ חוזרת · הפעם הבאה " + (TaskDates.summary(next, nil) ?? "")
+            }
+        }
     }
     func update(_ task: HTask, fields: [String: JSONValue], apply: (inout HTask) -> Void) async {
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }

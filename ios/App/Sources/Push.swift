@@ -24,6 +24,7 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
     /// "בוצע" / "הזכר לי בעוד שעה" on a reminder.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         if await TaskReminderActions.handle(response) { return }
+        if await LeaveNow.handle(response) { return }
         // A message: open its conversation.
         let info = response.notification.request.content.userInfo
         if let id = info["chat_task_id"] as? String, !id.isEmpty { await MainActor.run { ChatRouter.shared.route = .task(id) } }

@@ -3,7 +3,8 @@
 import { useRef, useState } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Bell, ChevronDown, ChevronRight, GripVertical, MapPin, Paperclip, Plus, Trash2 } from "lucide-react";
+import { repeatLabel } from "@/lib/tasks/recurrence";
+import { Bell, ChevronDown, ChevronRight, GripVertical, MapPin, Paperclip, Plus, Repeat, Trash2 } from "lucide-react";
 import { useReminders } from "@/lib/reminders/store";
 import { useAppStore } from "@/lib/store/app-store";
 import { useIdentity } from "@/lib/identity";
@@ -321,7 +322,7 @@ function TaskRowContent({
                 className="line-clamp-2 w-full break-words text-xs text-muted-foreground"
               />
             ) : null}
-            {(node.quantity || node.due_at || node.location || attachmentCount > 0) && (
+            {(node.quantity || node.due_at || node.location || node.recurrence || attachmentCount > 0) && (
               <span className="flex flex-wrap items-center gap-1.5">
                 {attachmentCount > 0 && (
                   <Badge variant="secondary" className="h-5 gap-1 text-xs" aria-label={t("attachments")}>
@@ -329,6 +330,12 @@ function TaskRowContent({
                     {attachmentCount}
                   </Badge>
                 )}
+                {node.recurrence ? (
+                  <Badge variant="secondary" className="h-5 gap-1 text-xs" aria-label={t("taskRepeat")}>
+                    <Repeat className="size-3 shrink-0" />
+                    {repeatLabel(node.recurrence, t)}
+                  </Badge>
+                ) : null}
                 {node.location ? (
                   <Badge variant="secondary" className="h-5 max-w-40 gap-1 text-xs" aria-label={t("taskLocation")}>
                     <MapPin className="size-3 shrink-0" />

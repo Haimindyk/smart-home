@@ -334,3 +334,12 @@ select exists(select 1 from supabase_migrations.schema_migrations where version=
 insert into supabase_migrations.schema_migrations(version,name,statements)
 values('20261222090000','admin_sets_reminders',array['Applied from reviewed Git merge; see repository migration 20261222090000_admin_sets_reminders.sql']);
 \endif
+
+select exists(select 1 from supabase_migrations.schema_migrations where version='20261226090000') as recurring_tasks_applied \gset
+\if :recurring_tasks_applied
+\echo 'Recurring tasks already applied.'
+\else
+\ir ../supabase/migrations/20261226090000_recurring_tasks.sql
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('20261226090000','recurring_tasks',array['Applied from reviewed Git merge; see repository migration 20261226090000_recurring_tasks.sql']);
+\endif
