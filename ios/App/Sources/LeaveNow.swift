@@ -12,7 +12,7 @@ import UserNotifications
 final class LeaveNow: NSObject, CLLocationManagerDelegate {
     static let shared = LeaveNow()
     static let enabledKey = "leaveNow.enabled"
-    static let category = "LEAVE_NOW", wazeAction = "LEAVE_WAZE", mapsAction = "LEAVE_MAPS"
+    nonisolated static let category = "LEAVE_NOW", wazeAction = "LEAVE_WAZE", mapsAction = "LEAVE_MAPS"
     private static let prefix = "leave-now-"
     /// Minutes kept spare on top of the drive.
     static let spareMinutes = 10
@@ -194,7 +194,7 @@ final class LeaveNow: NSObject, CLLocationManagerDelegate {
 
     // MARK: Notification actions
 
-    static var notificationCategory: UNNotificationCategory {
+    nonisolated static var notificationCategory: UNNotificationCategory {
         let waze = UNNotificationAction(identifier: wazeAction, title: "ניווט ב־Waze", options: [.foreground], icon: UNNotificationActionIcon(systemImageName: "car.fill"))
         let maps = UNNotificationAction(identifier: mapsAction, title: "מפות", options: [.foreground], icon: UNNotificationActionIcon(systemImageName: "map"))
         return UNNotificationCategory(identifier: category, actions: [waze, maps], intentIdentifiers: [], options: [])
