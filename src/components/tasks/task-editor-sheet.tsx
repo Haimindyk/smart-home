@@ -1,10 +1,11 @@
 "use client";
 
 import { RENEWAL_PERIODS, renewalPeriodLabel } from "@/lib/renewals/next";
+import { TASK_REPEATS, repeatKey, repeatLabel } from "@/lib/tasks/recurrence";
 import { useRef, useState } from "react";
 import { isStaple, withStaple } from "@/lib/shopping/staples";
 import { format } from "date-fns";
-import { CalendarIcon, MapPin, Paperclip, Trash2, X } from "lucide-react";
+import { CalendarIcon, MapPin, Paperclip, Repeat, Trash2, X } from "lucide-react";
 import { useAppStore } from "@/lib/store/app-store";
 import { useIdentity } from "@/lib/identity";
 import { useLocaleStore, useT } from "@/lib/i18n/store";
@@ -254,6 +255,32 @@ export function TaskEditorSheet({
                     className="w-full [--cell-size:--spacing(9)]"
                     classNames={{ root: "w-full", month: "w-full" }}
                   />
+                </div>
+              )}
+
+              {sectionKind !== "renewals" && sectionKind !== "shopping" && sectionKind !== "info" && sectionKind !== "documents" && !local.is_note && (
+                <div className="grid gap-2">
+                  <Label className="gap-1"><Repeat className="size-3.5" />{t("taskRepeat")}</Label>
+                  <select
+                    className="h-9 rounded-md border bg-transparent px-2 text-sm"
+                    value={repeatKey(local.recurrence)}
+                    onChange={(e) => {
+                      const picked = TASK_REPEATS.find((r) => r.key === e.target.value);
+                      if (picked) commit({ recurrence: picked.rule });
+                    }}
+                  >
+                    {repeatKey(local.recurrence) === "custom" && (
+                      <option value="custom">{repeatLabel(local.recurrence, t)}</option>
+                    )}
+                    {TASK_REPEATS.map((r) => (
+                      <option key={r.key} value={r.key}>{repeatLabel(r.rule, t)}</option>
+                    ))}
+                  </select>
+                  {local.recurrence && (
+                    <p className="text-xs text-muted-foreground">
+                      {local.due_at ? t("taskRepeatHint") : t("taskRepeatNeedsDate")}
+                    </p>
+                  )}
                 </div>
               )}
 

@@ -8,8 +8,11 @@ export type Section = Omit<Tables<"sections">, "kind"> & { kind: SectionKind };
 export type AssigneeKind = "unassigned" | "member" | "anyone" | "louis";
 export type Task = Omit<Tables<"tasks">, "assignee_kind" | "recurrence"> & {
   assignee_kind: AssigneeKind;
-  recurrence: { freq?: string } | null;
+  recurrence: TaskRecurrence | null;
 };
+
+export type TaskRepeatFreq = "daily" | "weekly" | "monthly" | "yearly";
+export type TaskRecurrence = { freq: TaskRepeatFreq; interval?: number };
 
 export type ChoreFreq = "daily" | "weekly" | "monthly" | "custom" | "as_needed";
 export type ChoreAssigneeKind = "member" | "anyone" | "louis";

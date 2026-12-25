@@ -808,6 +808,7 @@ export type Database = {
           provider: string | null
           location: string | null
           repeat_months: number | null
+          recurred_from: string | null
           quantity: number | null
           recurrence: Json | null
           section_id: string
@@ -845,6 +846,7 @@ export type Database = {
           provider?: string | null
           location?: string | null
           repeat_months?: number | null
+          recurred_from?: string | null
           quantity?: number | null
           recurrence?: Json | null
           section_id: string
@@ -882,6 +884,7 @@ export type Database = {
           provider?: string | null
           location?: string | null
           repeat_months?: number | null
+          recurred_from?: string | null
           quantity?: number | null
           recurrence?: Json | null
           section_id?: string

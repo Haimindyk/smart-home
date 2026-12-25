@@ -601,6 +601,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       due_end_at: null,
       due_notified_at: null,
       recurrence: null,
+      recurred_from: null,
       tags: [],
       detected_links: [],
       is_note: false,

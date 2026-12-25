@@ -783,6 +783,7 @@ struct TaskRow: View {
         }
         if let price = task.price { list.append(Badge(text: "₪\(price.formatted())", fg: Color.wellnessSecondary, bg: Color.wellnessChip, stroke: .clear)) }
         if let place = task.location, !place.isEmpty { list.append(Badge(text: "📍 " + (place.count > 22 ? String(place.prefix(21)) + "…" : place), fg: Color.wellnessSecondary, bg: Color.wellnessChip, stroke: .clear)) }
+        if let rule = task.repeatRule { list.append(Badge(text: "🔁 " + TaskRepeat.name(rule), fg: Color.wellnessSecondary, bg: Color.wellnessChip, stroke: .clear)) }
         if task.isStaple { list.append(Badge(text: "קבוע", fg: Color.proteinBlue, bg: Color.proteinBlue.opacity(0.12), stroke: .clear)) }
         let myID = home.me?.id
         let reminders = (home.reminders[task.id] ?? []).filter { ($0.status == "active" && $0.memberID == myID) || ($0.proposedBy == myID && $0.memberID != myID) }.count
