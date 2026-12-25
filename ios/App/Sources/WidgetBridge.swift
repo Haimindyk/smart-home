@@ -125,7 +125,8 @@ enum TaskReminderActions {
         let doneAction = UNNotificationAction(identifier: done, title: "בוצע", options: [], icon: UNNotificationActionIcon(systemImageName: "checkmark.circle"))
         let snoozeAction = UNNotificationAction(identifier: snooze, title: "הזכר לי בעוד שעה", options: [], icon: UNNotificationActionIcon(systemImageName: "clock"))
         UNUserNotificationCenter.current().setNotificationCategories([
-            UNNotificationCategory(identifier: category, actions: [doneAction, snoozeAction], intentIdentifiers: [], options: [])
+            UNNotificationCategory(identifier: category, actions: [doneAction, snoozeAction], intentIdentifiers: [], options: []),
+            LeaveNow.notificationCategory,
         ])
     }
 

@@ -25,6 +25,10 @@ struct WellnessApp: App {
                 .onReceive(store.objectWillChange.debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
                     HealthReminders.reschedule(store: store)
                 }
+                // "Time to leave": events and tasks with a place and a time (worked out on the phone, at most every 15 minutes).
+                .onReceive(home.objectWillChange.debounce(for: .seconds(5), scheduler: RunLoop.main)) { _ in
+                    Task { await LeaveNow.shared.reschedule(home: home) }
+                }
                 .onChange(of: store.phase) { _, phase in if phase != .signedIn { home.reset() } }
                 .environment(\.layoutDirection, .rightToLeft)
                 .environment(\.locale, Locale(identifier: "he_IL"))

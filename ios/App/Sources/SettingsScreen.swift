@@ -81,6 +81,7 @@ struct SettingsScreen: View {
                     }.wellnessCard(padding: 16)
 
                     HealthRemindersCard()
+                    LeaveNowCard()
 
                     // Privacy
                     VStack(alignment: .leading, spacing: 10) {
