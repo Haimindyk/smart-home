@@ -60,6 +60,8 @@ targets:
             CFBundleURLSchemes: [khome]
         UIAppFonts: [Fonts/Heebo-Regular.ttf, Fonts/Heebo-Medium.ttf, Fonts/Heebo-SemiBold.ttf, Fonts/Heebo-Bold.ttf, Fonts/Heebo-ExtraBold.ttf]
         NSCameraUsageDescription: המצלמה משמשת לסריקת ברקוד של מוצר, לסריקת מסמכים וקבלות שתבחר לשמור, לצילום ארוחה לניתוח תזונתי בבינה מלאכותית ולתמונות התקדמות. תמונת ארוחה נשלחת לניתוח רק כשתבחר לנתח אותה; תמונות התקדמות נשמרות רק בטלפון.
+        NSCalendarsFullAccessUsageDescription: הגישה ליומן משמשת רק כשתבחר לייבא אירועים מהיומן באייפון ללוח של הבית. מועתקים רק האירועים שתבחר, ושום דבר לא נכתב ליומן שלך.
+        NSCalendarsUsageDescription: הגישה ליומן משמשת רק כשתבחר לייבא אירועים מהיומן באייפון ללוח של הבית.
         NSLocationWhenInUseUsageDescription: המיקום משמש רק כשתפעיל את ״הגיע הזמן לצאת״, כדי לחשב בטלפון את זמן הנסיעה לאירוע או למשימה עם מיקום. הוא לא נשמר ולא נשלח אלינו.
         NSHealthUpdateUsageDescription: האפליקציה לא כותבת נתונים ל־Apple Health; ההרשאה נדרשת על ידי Apple עבור גישת HealthKit לקריאה בלבד.
         NSHealthShareUsageDescription: הצגת פעילות, שינה ודופק, ייבוא האימונים שלך מ־Apple Health ליומן האימונים (אפשר לכבות ולהסיר כל אימון) ותובנות אישיות. לא נכתוב נתונים ל־Apple Health.
