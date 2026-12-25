@@ -88,7 +88,11 @@ struct CalendarImportSheet: View {
     private func alreadyThere(_ item: Item) -> Bool {
         let day = DateParsing.dayString(item.start, zone: home.timeZone)
         let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return home.events.contains { $0.eventDate == day && $0.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == title }
+        // A yearly event keeps its first date (a birthday's birth year): compare its month and day.
+        return home.events.contains { e in
+            guard e.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == title else { return false }
+            return e.recurrence == "yearly" ? e.eventDate.suffix(5) == day.suffix(5) : e.eventDate == day
+        }
     }
 
     @ViewBuilder private func row(_ item: Item) -> some View {

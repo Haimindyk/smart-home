@@ -75,7 +75,7 @@ jobs:
   upload:
     name: Update App Store Connect
     needs: screenshots
-    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     # Only App Store Connect API calls (fastlane deliver and spaceship): no Mac needed.
     runs-on: ubuntu-latest
     environment: beta
@@ -131,7 +131,7 @@ jobs:
     name: Submit for App Review
     needs: upload
     # Also when the page update failed: the submission re-sends the texts itself and does not need the screenshots.
-    if: ${{ always() && needs.upload.outputs.submit == 'true' }}
+    if: ${{ !cancelled() && needs.upload.outputs.submit == 'true' }}
     runs-on: ubuntu-latest
     environment: beta
     timeout-minutes: 100

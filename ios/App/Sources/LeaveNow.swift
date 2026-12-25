@@ -65,9 +65,11 @@ final class LeaveNow: NSObject, CLLocationManagerDelegate {
         let me = home.me?.id
         let horizon = now.addingTimeInterval(36 * 3600)
         var cal = Calendar(identifier: .gregorian); cal.timeZone = home.timeZone
+        // A due time of midnight (in the household's zone) means an all-day task: no trip.
+        func hasTime(_ d: Date) -> Bool { let c = cal.dateComponents([.hour, .minute], from: d); return (c.hour ?? 0) != 0 || (c.minute ?? 0) != 0 }
         var list: [Trip] = []
         for task in home.tasks where !task.isCompleted && task.parentID == nil {
-            guard let due = task.dueAt, due > now, due < horizon, TaskDates.hasTime(due),
+            guard let due = task.dueAt, due > now, due < horizon, hasTime(due),
                   let place = task.location?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty else { continue }
             guard task.assigneeIDs.isEmpty || task.assigneeIDs.contains(me ?? "") else { continue }
             list.append(Trip(id: "t-" + task.id, title: task.title, start: due, place: place))
@@ -104,18 +106,27 @@ final class LeaveNow: NSObject, CLLocationManagerDelegate {
         let signature = trips.map { "\($0.key)|\($0.place)" }.joined(separator: ",")
         guard force || signature != lastSignature || Date().timeIntervalSince(lastRun) > 15 * 60 else { return }
         running = true; defer { running = false }
-        lastRun = Date(); lastSignature = signature
-        guard !trips.isEmpty else { await removePending(keeping: []); return }
+        // Trips that are gone (deleted, done, moved) lose their notification first, whatever happens next.
+        let ids = Set(trips.map { Self.prefix + $0.key })
+        await removePending(keeping: Array(ids))
+        guard !trips.isEmpty else { lastRun = Date(); lastSignature = signature; return }
+        // Without a location now, try again on the next change instead of waiting 15 minutes.
         guard let here = await currentLocation() else { return }
+        lastRun = Date(); lastSignature = signature
+        let pendingNow = Set(await center.pendingNotificationRequests().map(\.identifier))
 
         var fired = Set(UserDefaults.standard.stringArray(forKey: Self.firedKey) ?? [])
         var keep: [String] = []
         for trip in trips {
-            guard let seconds = await driveTime(from: here, to: trip.place, arriving: trip.start) else { continue }
+            let id = Self.prefix + trip.key
+            // No route right now (no signal, a search error): keep the notification already set from the last time.
+            guard let seconds = await driveTime(from: here, to: trip.place, arriving: trip.start) else {
+                if pendingNow.contains(id) { keep.append(id) }
+                continue
+            }
             if seconds < 3 * 60 { continue }   // already there, or around the corner
             let minutes = Int((seconds / 60 / 5).rounded(.up)) * 5
             let leaveAt = trip.start.addingTimeInterval(-Double(minutes + Self.spareMinutes) * 60)
-            let id = Self.prefix + trip.key
             let content = UNMutableNotificationContent()
             content.title = "הגיע הזמן לצאת · \(trip.title)"
             content.body = "מתחיל ב־\(trip.start.formatted(.dateTime.hour().minute().locale(TaskDates.locale))) ב\(trip.place). הנסיעה כ־\(minutes) דק׳ עכשיו."
