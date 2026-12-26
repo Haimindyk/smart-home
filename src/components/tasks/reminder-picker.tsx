@@ -14,6 +14,7 @@ import { BEFORE_DUE_OPTIONS, firstOccurrence, reminderBase, reminderPresets, toL
 import { useReminders, type NewReminder, type Reminder } from "@/lib/reminders/store";
 import { useAppStore } from "@/lib/store/app-store";
 import { BROADCAST_SENDER_EMAIL } from "@/components/push/broadcast-message-dialog";
+import { MemberAvatar } from "@/components/identity/member-avatar";
 
 const isFuture = (at: Date) => at.getTime() > Date.now();
 const WEEKDAYS: MessageKey[] = ["day_sun", "day_mon", "day_tue", "day_wed", "day_thu", "day_fri", "day_sat"];
@@ -183,17 +184,30 @@ export function ReminderPicker({ taskId, dueAt }: { taskId: string; dueAt: strin
       )}
 
       {others.length > 0 && (
-        <label className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">{t("reminderFor")}</span>
-          <select className="h-8 rounded-md border bg-transparent px-2 text-sm" value={forMember ?? memberId} onChange={(e) => setForMember(e.target.value)}>
-            <option value={memberId}>{t("reminderForMe")}</option>
-            {others.map((m) => (
-              <option key={m.id} value={m.id}>
-                {isAdmin ? m.display_name : `${m.display_name} (${t("reminderNeedsApproval")})`}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="grid gap-1.5">
+          <span className="text-xs text-muted-foreground">{t("reminderFor")}</span>
+          <div role="radiogroup" aria-label={t("reminderFor")} className="flex flex-wrap gap-3">
+            {[{ id: memberId, name: t("reminderForMe") }, ...others.map((m) => ({ id: m.id, name: m.display_name }))].map((p) => {
+              const on = (forMember ?? memberId) === p.id;
+              return (
+                <button
+                  key={p.id ?? "me"}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setForMember(p.id)}
+                  className={`flex w-14 flex-col items-center gap-1 text-xs transition-opacity ${on ? "font-semibold" : "text-muted-foreground opacity-60 hover:opacity-100"}`}
+                >
+                  <MemberAvatar member={p.id ? members[p.id] : undefined} className={`size-9 ${on ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""}`} />
+                  <span className="max-w-full truncate">{p.name}</span>
+                </button>
+              );
+            })}
+          </div>
+          {forMember && forMember !== memberId && (
+            <p className="text-xs text-muted-foreground">{isAdmin ? t("reminderAdminSetsNow") : t("reminderNeedsApproval")}</p>
+          )}
+        </div>
       )}
       <div role="tablist" className="flex flex-wrap gap-1">
         {modes.map((m) => (

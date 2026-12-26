@@ -554,50 +554,53 @@ struct TaskReminderSheet: View {
         }
     }
 
+    /// "לי" or "לנועה", for the buttons ("להזכיר לי בזמן הזה").
+    private var targetName: String { forMember.isEmpty ? "לי" : "ל\(home.member(forMember)?.name ?? "בן הבית")" }
+
     var body: some View {
         NavigationStack {
             List {
                 let proposals = all.filter { $0.status == "proposed" && $0.memberID == myID }
                 if !proposals.isEmpty {
-                    Section("הצעות לאישורך") {
+                    Section {
                         ForEach(proposals) { r in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("\(home.member(r.proposedBy)?.name ?? "") מציע/ה: \(ReminderText.describe(r))").font(.hb(.subheadline))
-                                HStack {
-                                    Button("אישור") { run { await home.approveReminder(r) } }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary)
-                                    Button("לא תודה", role: .destructive) { run { await home.removeReminder(r) } }.buttonStyle(.bordered)
+                            HStack(alignment: .top, spacing: 12) {
+                                MemberAvatar(member: home.member(r.proposedBy), size: 36)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("\(home.member(r.proposedBy)?.name ?? "") מציע/ה להזכיר לך").font(.hb(.subheadline, .semibold))
+                                    Text(ReminderText.describe(r)).font(.hb(.subheadline)).foregroundStyle(Color.wellnessSecondary)
+                                    HStack {
+                                        Button("אישור") { run { await home.approveReminder(r) } }.buttonStyle(.borderedProminent).tint(Color.wellnessPrimary)
+                                        Button("לא תודה", role: .destructive) { run { await home.removeReminder(r) } }.buttonStyle(.bordered)
+                                    }
                                 }
                             }.padding(.vertical, 4)
                         }
-                    }
+                    } header: { Label("מחכות לאישור שלך", systemImage: "hand.raised.fill") }
                 }
-                let active = all.filter { ($0.status == "active" && $0.memberID == myID) || ($0.proposedBy == myID && $0.memberID != myID) }
-                if !active.isEmpty {
-                    Section(active.count > 1 ? "מוגדרות \(active.count) תזכורות" : "מוגדר") {
-                        ForEach(active) { r in
-                            let waiting = r.status == "proposed"
-                            let forOther = r.memberID != myID
-                            // Set for me by the admin: it stays until the admin removes it.
-                            let setByAdmin = !forOther && r.proposedBy != nil && r.proposedBy != myID
-                            let text = waiting ? "\(ReminderText.describe(r)) · ממתין ל\(home.member(r.memberID)?.name ?? "")"
-                                : forOther ? "\(ReminderText.describe(r)) · ל\(home.member(r.memberID)?.name ?? "")"
-                                : setByAdmin ? "\(ReminderText.describe(r)) · נקבעה ע״י \(home.member(r.proposedBy)?.name ?? "")"
-                                : ReminderText.describe(r)
-                            HStack {
-                                Label(text, systemImage: waiting ? "hourglass" : r.repeatRule == "none" ? "bell.fill" : "repeat")
-                                    .foregroundStyle(waiting ? Color.wellnessSecondary : Color.wellnessInk)
-                                Spacer()
-                                if !setByAdmin {
-                                    Button { run { await home.removeReminder(r) } } label: { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(Color.wellnessSecondary) }
-                                        .buttonStyle(.plain).accessibilityLabel("ביטול")
-                                }
-                            }
+
+                // 1. Who gets it: the same avatars as when assigning a task.
+                let others = home.members.filter { $0.id != myID }
+                if !others.isEmpty {
+                    Section {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 14) {
+                                personButton(id: "", member: home.me, name: "אני")
+                                ForEach(others) { m in personButton(id: m.id, member: m, name: m.name) }
+                            }.padding(.vertical, 4).padding(.horizontal, 2)
+                        }.accessibilityIdentifier("reminder-for")
+                        if !forMember.isEmpty {
+                            Label(home.isAdmin ? "התזכורת תיקבע ל\(home.member(forMember)?.name ?? "בן הבית") מיד, והוא/היא יקבל/תקבל הודעה."
+                                               : "זו הצעה: היא תפעל אחרי ש\(home.member(forMember)?.name ?? "בן הבית") יאשר/תאשר אותה.",
+                                  systemImage: home.isAdmin ? "checkmark.seal.fill" : "paperplane.fill")
+                                .font(.hb(.footnote)).foregroundStyle(Color.wellnessSecondary)
                         }
-                    }
+                    } header: { Text("למי להזכיר") }
                 }
+
+                // 2. When: tap a time to set it, tap again to remove it.
                 Section {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        // Tap to add, tap again to remove: several can be on at once.
                         ForEach(suggestions, id: \.label) { s in
                             let set = existing(s)
                             Button { if let set { run { await home.removeReminder(set) } } else { add(s.at, beforeDue: s.beforeDue) } } label: {
@@ -608,31 +611,58 @@ struct TaskReminderSheet: View {
                                         .font(.hb(.caption2)).foregroundStyle(set != nil ? Color.wellnessOnPrimary.opacity(0.85) : Color.wellnessSecondary)
                                 }.frame(maxWidth: .infinity, minHeight: 84).padding(.vertical, 4)
                                     .background(set != nil ? Color.wellnessPrimary : Color.wellnessCanvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(set != nil ? .clear : Color.wellnessHairline))
                             }.buttonStyle(.plain).disabled(busy)
                                 .accessibilityAddTraits(set != nil ? .isSelected : [])
                         }
                     }.listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
-                    DisclosureGroup("זמן אחר", isExpanded: $showCustom) {
-                        DatePicker("מתי", selection: $custom, in: Date()..., displayedComponents: [.date, .hourAndMinute]).environment(\.locale, ReminderText.locale)
-                        Button("קבע תזכורת") { add(custom) }.disabled(busy)
-                    }
-                    DisclosureGroup("תזכורת חוזרת", isExpanded: $showRepeat) {
+                } header: { Text("מתי להזכיר") } footer: {
+                    Text("נגיעה קובעת, נגיעה נוספת מבטלת. אפשר לבחור כמה." + (task.dueAt != nil ? " תזכורת לפני המועד זזה איתו אם משנים את התאריך." : ""))
+                }
+
+                // 3. Another time, or every day / week.
+                Section {
+                    DisclosureGroup(isExpanded: $showCustom) {
+                        DatePicker("תאריך ושעה", selection: $custom, in: Date()..., displayedComponents: [.date, .hourAndMinute]).environment(\.locale, ReminderText.locale)
+                        Button { add(custom) } label: { Label("להזכיר \(targetName) בזמן הזה", systemImage: "bell.badge.fill").frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent).tint(Color.wellnessPrimary).disabled(busy)
+                    } label: { Label("בזמן אחר", systemImage: "calendar.badge.clock") }
+                    DisclosureGroup(isExpanded: $showRepeat) {
                         Picker("כל", selection: $repeatRule) { Text("כל יום").tag("daily"); Text("כל שבוע").tag("weekly") }.pickerStyle(.segmented)
                         if repeatRule == "weekly" { Picker("ביום", selection: $weekday) { ForEach(1...7, id: \.self) { Text(ReminderText.days[$0 - 1]).tag($0) } } }
                         DatePicker("בשעה", selection: $repeatTime, displayedComponents: .hourAndMinute).environment(\.locale, ReminderText.locale)
-                        Button("קבע תזכורת חוזרת") { add(firstRepeat(), repeatRule: repeatRule) }.disabled(busy).accessibilityIdentifier("reminder-repeat-set")
-                    }
-                } header: { Text(task.dueAt.map { $0 > Date() } == true ? "להזכיר לפני המועד · אפשר לבחור כמה" : "להזכיר · אפשר לבחור כמה") } footer: {
-                    Text(forMember.isEmpty ? (task.dueAt != nil ? "תזכורת לפני המועד זזה איתו אם משנים את התאריך. כל תזכורת מגיעה רק אליך, פעם אחת, ואפשר לסמן ממנה \"בוצע\"." : "כל תזכורת מגיעה רק אליך, פעם אחת, ואפשר לסמן ממנה \"בוצע\".") : home.isAdmin ? "התזכורת נקבעת ל\(home.member(forMember)?.name ?? "בן הבית") מיד, בלי צורך באישור, ותישלח אליו/ה הודעה." : "זו הצעה: היא תפעל רק אחרי ש\(home.member(forMember)?.name ?? "בן הבית") יאשר/תאשר אותה.")
+                        Button { add(firstRepeat(), repeatRule: repeatRule) } label: { Label("להזכיר \(targetName) \(repeatRule == "daily" ? "כל יום" : "כל שבוע")", systemImage: "repeat").frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent).tint(Color.wellnessPrimary).disabled(busy).accessibilityIdentifier("reminder-repeat-set")
+                    } label: { Label("תזכורת חוזרת", systemImage: "repeat") }
                 }
-                let others = home.members.filter { $0.id != myID }
-                if !others.isEmpty {
+
+                // 4. What is already set, with whom it is for.
+                let active = all.filter { ($0.status == "active" && $0.memberID == myID) || ($0.proposedBy == myID && $0.memberID != myID) }
+                if !active.isEmpty {
                     Section {
-                        Picker("בשביל", selection: $forMember) {
-                            Text("אני").tag("")
-                            ForEach(others) { m in Text(m.name).tag(m.id) }
-                        }.accessibilityIdentifier("reminder-for")
-                    }
+                        ForEach(active) { r in
+                            let waiting = r.status == "proposed"
+                            let forOther = r.memberID != myID
+                            // Set for me by the admin: it stays until the admin removes it.
+                            let setByAdmin = !forOther && r.proposedBy != nil && r.proposedBy != myID
+                            HStack(spacing: 12) {
+                                MemberAvatar(member: home.member(r.memberID), size: 32).opacity(waiting ? 0.5 : 1)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Label(ReminderText.describe(r), systemImage: r.repeatRule == "none" ? "bell.fill" : "repeat")
+                                        .font(.hb(.subheadline, .semibold)).foregroundStyle(Color.wellnessInk)
+                                    Text(waiting ? "ממתינה לאישור של \(home.member(r.memberID)?.name ?? "")"
+                                         : forOther ? "ל\(home.member(r.memberID)?.name ?? "")"
+                                         : setByAdmin ? "לך · נקבעה ע״י \(home.member(r.proposedBy)?.name ?? "")" : "לך")
+                                        .font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary)
+                                }
+                                Spacer()
+                                if !setByAdmin {
+                                    Button { run { await home.removeReminder(r) } } label: { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(Color.wellnessSecondary) }
+                                        .buttonStyle(.plain).accessibilityLabel("ביטול התזכורת")
+                                }
+                            }
+                        }
+                    } header: { Text(active.count > 1 ? "נקבעו \(active.count) תזכורות" : "נקבעה תזכורת") }
                 }
             }
             .wellnessList().navigationTitle("תזכורת").navigationBarTitleDisplayMode(.inline)
@@ -645,6 +675,22 @@ struct TaskReminderSheet: View {
                 await home.loadReminders()
             }
         }
+    }
+
+    /// A person to remind, as an avatar (like choosing who a task is on). Empty id = me.
+    private func personButton(id: String, member: HMember?, name: String) -> some View {
+        let on = forMember == id
+        return Button { withAnimation(.snappy) { forMember = id } } label: {
+            VStack(spacing: 4) {
+                MemberAvatar(member: member, size: 44)
+                    .overlay(Circle().strokeBorder(on ? Color.wellnessPrimary : .clear, lineWidth: 2.5).padding(-3))
+                    .opacity(on ? 1 : 0.5)
+                Text(name).font(.hb(.caption, on ? .bold : .regular)).foregroundStyle(on ? Color.wellnessInk : Color.wellnessSecondary).lineLimit(1)
+            }.frame(minWidth: 56)
+        }
+        .buttonStyle(.plain).accessibilityLabel(name).accessibilityAddTraits(on ? [.isSelected] : [])
+        .accessibilityIdentifier(id.isEmpty ? "reminder-for-me" : "reminder-for-\(id)")
+        .sensoryFeedback(.selection, trigger: on)
     }
 
     private func firstRepeat() -> Date {
