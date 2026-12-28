@@ -25,7 +25,22 @@ type CalendarItem = {
   emoji: string | null;
   kind: "event" | "task" | "chore";
   event?: FamilyEvent;
+  /** "18:30" or "18:30–20:00"; null for an all-day item. */
+  time: string | null;
 };
+
+/** A task's due time, when it has one (a due date at local midnight is all-day). */
+function taskTime(iso: string): string | null {
+  const d = new Date(iso);
+  if (d.getHours() === 0 && d.getMinutes() === 0) return null;
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function eventTime(event: FamilyEvent): string | null {
+  if (!event.start_time) return null;
+  return event.start_time.slice(0, 5) + (event.end_time ? `–${event.end_time.slice(0, 5)}` : "");
+}
+/** All-day items first, then by time. */
+const byTime = (a: CalendarItem, b: CalendarItem) => (a.time ?? "").localeCompare(b.time ?? "");
 
 export function CalendarView() {
   const familyEvents = useAppStore((s) => s.familyEvents);
@@ -70,7 +85,7 @@ export function CalendarView() {
       // days in this month at all, or just some of them.
       for (const day of eachDayOfInterval({ start, end })) {
         if (isInMonth(day)) {
-          add({ id: event.id, date: day, title: event.title, emoji: event.emoji, kind: "event", event });
+          add({ id: event.id, date: day, title: event.title, emoji: event.emoji, kind: "event", event, time: eventTime(event) });
         }
       }
     }
@@ -81,7 +96,7 @@ export function CalendarView() {
       const end = task.due_end_at ? new Date(task.due_end_at) : start;
       for (const day of eachDayOfInterval({ start, end })) {
         if (isInMonth(day)) {
-          add({ id: task.id, date: day, title: task.title, emoji: task.emoji, kind: "task" });
+          add({ id: task.id, date: day, title: task.title, emoji: task.emoji, kind: "task", time: taskTime(task.due_at) });
         }
       }
     }
@@ -90,7 +105,7 @@ export function CalendarView() {
     for (const chore of Object.values(chores)) {
       if (chore.deleted_at || !chore.next_due_at) continue;
       const due = new Date(chore.next_due_at);
-      if (isInMonth(due)) add({ id: chore.id, date: due, title: chore.title, emoji: chore.emoji, kind: "chore" });
+      if (isInMonth(due)) add({ id: chore.id, date: due, title: chore.title, emoji: chore.emoji, kind: "chore", time: null });
     }
 
     return map;
@@ -114,10 +129,10 @@ export function CalendarView() {
         if (item.date > existing.end) existing.end = item.date;
       }
     }
-    return Array.from(grouped.values()).sort((a, b) => a.start.getTime() - b.start.getTime());
+    return Array.from(grouped.values()).sort((a, b) => dateKey(a.start).localeCompare(dateKey(b.start)) || byTime(a.item, b.item));
   }, [itemsByDate]);
 
-  const selectedItems = itemsByDate.get(dateKey(selectedDate)) ?? [];
+  const selectedItems = [...(itemsByDate.get(dateKey(selectedDate)) ?? [])].sort(byTime);
 
   // Marks each day with an item as the start/middle/end of a contiguous run
   // (or a standalone single day) purely from day-to-day adjacency, so a
@@ -174,6 +189,7 @@ export function CalendarView() {
                 >
                   <span>{item.emoji ?? (item.kind === "chore" ? "🧹" : "✅")}</span>
                   <span dir="auto" className="flex-1">{item.title}</span>
+                  {item.time && <span className="shrink-0 text-xs font-semibold tabular-nums">🕒 {item.time}</span>}
                   <span className="shrink-0 text-xs text-muted-foreground">{t(item.kind === "chore" ? "fromChores" : "fromTasks")}</span>
                 </div>
               ) : (
@@ -196,9 +212,7 @@ export function CalendarView() {
                     {item.event && (item.event.start_time || item.event.location || item.event.participant_ids.length > 0) && (
                       <span dir="auto" className="text-xs text-muted-foreground">
                         {[
-                          item.event.start_time
-                            ? item.event.start_time.slice(0, 5) + (item.event.end_time ? `–${item.event.end_time.slice(0, 5)}` : "")
-                            : null,
+                          item.time ? `🕒 ${item.time}` : null,
                           item.event.location,
                           item.event.participant_ids.map((id) => members[id]?.display_name).filter(Boolean).join(", ") || null,
                         ].filter(Boolean).join(" · ")}
@@ -255,7 +269,7 @@ export function CalendarView() {
                   <span>{item.emoji ?? (item.kind === "task" ? "✅" : item.kind === "chore" ? "🧹" : "📌")}</span>
                   <span dir="auto" className="flex-1">{item.title}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">
-                    {dateKey(start) === dateKey(end) ? fmt(start) : `${fmt(start)} – ${fmt(end)}`}
+                    {(dateKey(start) === dateKey(end) ? fmt(start) : `${fmt(start)} – ${fmt(end)}`) + (item.time ? ` · ${item.time}` : "")}
                   </span>
                 </button>
                 <Button
