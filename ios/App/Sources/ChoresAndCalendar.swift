@@ -271,7 +271,20 @@ struct CalendarScreen: View {
             guard let due = c.nextDue else { continue }
             list += days(from: due, to: due, monthEnd: end).map { Occurrence(item: .chore(c), key: "c-" + c.id, date: $0, start: due, end: due) }
         }
-        return list.sorted { $0.date < $1.date }
+        // Within a day: all-day items first, then by time.
+        return list.sorted { $0.date != $1.date ? $0.date < $1.date : (clock($0) ?? "") < (clock($1) ?? "") }
+    }
+    /// "18:30" or "18:30–20:00", in the household's time zone; nil for an all-day item.
+    private func clock(_ occ: Occurrence) -> String? {
+        switch occ.item {
+        case .event(let e): return e.timeText
+        case .task(let t):
+            guard let due = t.dueAt else { return nil }
+            let parts = cal.dateComponents([.hour, .minute], from: due)
+            guard parts.hour != 0 || parts.minute != 0 else { return nil }
+            return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        case .chore: return nil
+        }
     }
     /// A chosen day lists what falls on it. The month list shows each item once (on its first day this month),
     /// with its date range, instead of repeating a several-day item on every day.
@@ -374,7 +387,7 @@ struct CalendarScreen: View {
         case .event(let e):
             tint = e.kind == "birthday" ? .fatCoral : e.kind == "medical" ? .proteinBlue : .carbsGold
             emoji = e.emoji ?? (e.kind == "birthday" ? "🎂" : e.kind == "medical" ? "🩺" : "📌"); title = e.title; done = false
-            subtitle = ([e.timeText.map { "🕒 " + $0 } ?? (e.kind == "birthday" ? "יום הולדת" : e.kind == "medical" ? "רפואי" : "אירוע"), e.location.map { "📍 " + $0 },
+            subtitle = ([e.kind == "birthday" ? "יום הולדת" : e.kind == "medical" ? "רפואי" : "אירוע", e.location.map { "📍 " + $0 },
                          e.recurrence == "yearly" ? "כל שנה" : nil, isRange(occ) ? rangeText(occ) : nil, home.eventReminders[e.id] != nil ? "🔔" : nil] as [String?]).compactMap { $0 }.joined(separator: " · ")
         case .task(let t):
             tint = .proteinBlue; emoji = t.emoji ?? "✅"; title = t.title; done = t.isCompleted
@@ -388,7 +401,14 @@ struct CalendarScreen: View {
                 .frame(width: 52, height: 56).background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous)).foregroundStyle(Color.wellnessInk)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) { Text(emoji); Text(title).font(.hb(.headline, .semibold)).foregroundStyle(done ? Color.wellnessSecondary : Color.wellnessInk).strikethrough(done) }
-                Text(subtitle).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).lineLimit(2)
+                HStack(spacing: 6) {
+                    if let time = clock(occ) {
+                        Label(time, systemImage: "clock.fill").font(.hb(.caption, .bold)).monospacedDigit().foregroundStyle(Color.wellnessInk)
+                            .padding(.horizontal, 8).padding(.vertical, 3).background(tint.opacity(0.16), in: Capsule())
+                            .accessibilityLabel("בשעה " + time)
+                    }
+                    Text(subtitle).font(.hb(.caption)).foregroundStyle(Color.wellnessSecondary).lineLimit(2)
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if case .event(let e) = occ.item {
                 let people = e.participantIDs.compactMap { id in home.members.first { $0.id == id } }
